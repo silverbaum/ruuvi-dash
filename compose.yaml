@@ -1,0 +1,12 @@
+services:
+  ruuvi-dash:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      RUUVIDASH_DATABASE_PATH: /data/ruuvidata.db
+    volumes:
+      - ruuvi-data:/data
+
+volumes:
+  ruuvi-data:
