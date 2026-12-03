@@ -9,6 +9,10 @@ class RuuviTag(BaseModel):
     accelX: float | None = None
     accelY: float | None = None
     accelZ: float | None = None
+    timestamp: int | None = Field(
+        default=None,
+        description="When the gateway heard this advertisement (unix seconds), if sent",
+    )
 
 
 class GatewayData(BaseModel):

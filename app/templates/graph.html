@@ -92,6 +92,62 @@
 
         var SERIES = ["--s1", "--s2", "--s3", "--s4", "--s5"];
 
+        // Hover mode that picks, for each sensor, its own reading closest in
+        // time to the cursor. Chart.js's "index" mode pairs the Nth point of
+        // every series, which only lines up when all sensors share the same
+        // timestamps; ours don't (sensors come and go, and long ranges are
+        // thinned per sensor). A sensor with no reading near the cursor (a gap,
+        // or a range where it wasn't around) is left out of the tooltip.
+        if (typeof Chart !== "undefined" && !Chart.Interaction.modes.nearestInTime) {
+            Chart.Interaction.modes.nearestInTime = function (chart, e, options, useFinalPosition) {
+                var pos = Chart.helpers.getRelativePosition(e, chart);
+                var area = chart.chartArea;
+                if (pos.x < area.left || pos.x > area.right) { return []; }
+
+                var xScale = chart.scales.x;
+                var cursor = xScale.getValueForPixel(pos.x);
+                // Never demand closer than a few pixels, however dense the series.
+                var minTol = Math.abs(xScale.getValueForPixel(pos.x + 12) - cursor);
+                var items = [];
+
+                chart.getSortedVisibleDatasetMetas().forEach(function (meta) {
+                    var data = meta._parsed;
+                    var n = data.length;
+                    if (!n) { return; }
+
+                    // Binary search for the first point at or after the cursor.
+                    var lo = 0, hi = n - 1;
+                    while (lo < hi) {
+                        var mid = (lo + hi) >> 1;
+                        if (data[mid].x < cursor) { lo = mid + 1; } else { hi = mid; }
+                    }
+                    var best = lo;
+                    if (lo > 0 && Math.abs(data[lo - 1].x - cursor) <= Math.abs(data[lo].x - cursor)) {
+                        best = lo - 1;
+                    }
+
+                    // Accept the point if it's within this sensor's usual spacing
+                    // of the cursor, so gaps in reporting show as gaps.
+                    var step = meta._typicalStep;
+                    if (step === undefined) {
+                        var gaps = [];
+                        for (var i = 1; i < n; i++) { gaps.push(data[i].x - data[i - 1].x); }
+                        gaps.sort(function (a, b) { return a - b; });
+                        step = meta._typicalStep = gaps.length ? gaps[gaps.length >> 1] : 0;
+                    }
+                    var tol = Math.max(minTol, step * 1.5);
+                    if (Math.abs(data[best].x - cursor) > tol) { return; }
+
+                    items.push({
+                        element: meta.data[best],
+                        datasetIndex: meta.index,
+                        index: best
+                    });
+                });
+                return items;
+            };
+        }
+
         function palette() {
             return {
                 text: cssVar("--text-dim"),
@@ -140,7 +196,7 @@
                     responsive: true,
                     maintainAspectRatio: false,
                     animation: { duration: 300 },
-                    interaction: { mode: "index", intersect: false },
+                    interaction: { mode: "nearestInTime", intersect: false },
                     layout: { padding: { top: 4, right: 8 } },
                     scales: {
                         x: {

@@ -7,6 +7,7 @@ import logging
 import secrets
 import sqlite3
 from os import getenv
+from time import monotonic
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -56,6 +57,16 @@ updata_counter: int = 0
 # gateway report order. Missing entries fall back to f"tag {mac}".
 tag_names: dict[str, str] = json.loads(getenv("TAG_NAMES", "{}"))
 RTags: dict[str, RuuviTag] = {}
+# Macs that delivered a new reading since the last database write. Only these
+# get stored, so a tag that stops reporting (out of range, battery dead, taken
+# away) isn't recorded over and over with its last known value.
+fresh_tags: set[str] = set()
+# Last gateway timestamp seen per tag, to spot the gateway resending an old reading.
+last_tag_timestamp: dict[str, int] = {}
+# time.monotonic() of each tag's last new reading, and how old one may be
+# before the tag counts as gone for "live" purposes.
+tag_last_seen: dict[str, float] = {}
+LIVE_STALE_SECONDS: int = int(getenv("RUUVIDASH_LIVE_STALE_SECONDS", "600"))
 
 gateway_mac: str | None = None
 
@@ -171,11 +182,16 @@ def build_analysis_input(
 
 def update_database():
     try:
-        for mac, tag in RTags.items():
+        for mac in sorted(fresh_tags):
+            tag = RTags[mac]
             cur.execute(
                 "INSERT INTO data(mac, temperature, humidity, pressure, date) VALUES (?, ?, ?, ?, datetime('now', 'localtime'));",
                 (mac, tag.temperature, tag.humidity, tag.pressure),
             )
+        stale = sorted(set(RTags) - fresh_tags)
+        if stale:
+            log.info(" No new readings since last write, not storing: %s", ", ".join(stale))
+        fresh_tags.clear()
         cur.execute(
             "DELETE FROM data WHERE date < datetime('now', 'localtime', '-1 years');"
         )
@@ -190,6 +206,12 @@ def update_data(data: dict[str, RuuviTag]) -> dict[str, dict[str, float | str]]:
     global updata_counter
 
     for mac, tag in data.items():
+        if tag.timestamp is not None:
+            if last_tag_timestamp.get(mac) == tag.timestamp:
+                continue  # gateway resent a reading we already have
+            last_tag_timestamp[mac] = tag.timestamp
+        fresh_tags.add(mac)
+        tag_last_seen[mac] = monotonic()
         RTags[mac] = RuuviTag(
             id=tag.id,
             temperature=tag.temperature or 0.0,
@@ -372,14 +394,20 @@ def analyze_live():
     if not check_analysis_password():
         return jsonify({"status": "error", "message": "Invalid password"}), 401
     try:
-        if not RTags:
+        now = monotonic()
+        live_tags = {
+            mac: tag
+            for mac, tag in RTags.items()
+            if now - tag_last_seen.get(mac, float("-inf")) <= LIVE_STALE_SECONDS
+        }
+        if not live_tags:
             return jsonify(
                 {"status": "error", "message": "No live readings available"}
             ), 400
 
         rows = [
             f"{mac},{tag_label(mac)},{tag.temperature},{tag.humidity},{tag.pressure}"
-            for mac, tag in RTags.items()
+            for mac, tag in live_tags.items()
         ]
         live = "## Live readings right now\nmac,name,temperature,humidity,pressure\n" + "\n".join(rows)
         history = build_analysis_input(
