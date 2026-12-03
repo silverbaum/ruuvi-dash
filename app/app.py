@@ -57,6 +57,8 @@ updata_counter: int = 0
 tag_names: dict[str, str] = json.loads(getenv("TAG_NAMES", "{}"))
 RTags: dict[str, RuuviTag] = {}
 
+gateway_mac: str | None = None
+
 # Metric slug -> (heading, unit) used by the graph page.
 METRICS = {
     "temperature": ("Temperature", "°C"),
@@ -79,6 +81,92 @@ MAX_POINTS = 800
 def tag_label(mac: str) -> str:
     """Display name for a sensor, falling back to its mac address."""
     return tag_names.get(mac) or f"tag {mac}"
+
+
+# How far back the AI analysis looks to establish each sensor's normal range.
+ANALYSIS_DAYS: int = max(1, int(getenv("RUUVIDASH_ANALYSIS_DAYS", "30")))
+# Hours of hourly-mean detail sent for the most recent period.
+ANALYSIS_RECENT_HOURS = 48
+
+
+def build_analysis_input(
+    metrics: list[str], window_hours: int, focus: str | None = None
+) -> str | None:
+    """Summarize stored readings into a compact text for the AI analysis.
+
+    The raw table holds a sample every few seconds, far too much to send.
+    Instead this produces, per named sensor:
+      - long-term min/mean/max per day (or per week for windows > 60 days),
+      - hourly means for the last ANALYSIS_RECENT_HOURS hours,
+      - the latest reading.
+    Returns None when there's no data in the window."""
+    cols = ", ".join(metrics)
+    df = pd.read_sql(
+        f"SELECT mac, {cols}, date FROM data "
+        f"WHERE date > datetime('now', 'localtime', '-{int(window_hours)} hours') ORDER BY date;",
+        dbconn,
+    )
+    if df.empty:
+        return None
+
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df = df.dropna(subset=["date"])
+    df["sensor"] = df["mac"].map(tag_label)
+
+    long_freq, long_label = ("D", "day") if window_hours <= 60 * 24 else ("W", "week_ending")
+    window_days = round(window_hours / 24)
+
+    sections: list[str] = []
+    if focus:
+        sections.append(f"Focus of this analysis: {focus}.")
+    sections.append(
+        f"Analysis window: last {window_days} days, "
+        f"from {df['date'].min():%Y-%m-%d %H:%M} to {df['date'].max():%Y-%m-%d %H:%M} (local time)."
+    )
+
+    # Sensor legend with latest readings.
+    latest = df.groupby("mac").tail(1)
+    legend = ["mac,name,last_seen," + ",".join(metrics)]
+    for row in latest.itertuples(index=False):
+        mac = str(row.mac)
+        name = tag_names.get(mac) or "(unnamed, location unknown)"
+        values = ",".join(f"{getattr(row, m):.2f}" for m in metrics)
+        legend.append(f"{mac},{name},{row.date:%Y-%m-%d %H:%M},{values}")
+    sections.append("## Sensors and latest readings\n" + "\n".join(legend))
+
+    # Long-term per-day / per-week statistics.
+    grouped = df.set_index("date").groupby(
+        ["sensor", pd.Grouper(freq=long_freq)]
+    )
+    stats = grouped[metrics].agg(["min", "mean", "max"]).round(1)
+    stats.columns = [f"{m}_{s}" for m, s in stats.columns]
+    stats["samples"] = grouped.size()
+    stats = stats.dropna(how="all", subset=[c for c in stats.columns if c != "samples"])
+    stats = stats.reset_index().rename(columns={"date": long_label})
+    stats[long_label] = stats[long_label].dt.strftime("%Y-%m-%d")
+    sections.append(
+        f"## Long-term statistics per {'day' if long_freq == 'D' else 'week'}\n" + stats.to_csv(index=False).strip()
+    )
+
+    # Recent hourly means.
+    cutoff = df["date"].max() - pd.Timedelta(hours=ANALYSIS_RECENT_HOURS)
+    recent = (
+        df[df["date"] > cutoff]
+        .set_index("date")
+        .groupby(["sensor", pd.Grouper(freq="h")])[metrics]
+        .mean()
+        .round(2)
+        .dropna(how="all")
+        .reset_index()
+        .rename(columns={"date": "hour"})
+    )
+    recent["hour"] = recent["hour"].dt.strftime("%Y-%m-%d %H:00")
+    sections.append(
+        f"## Hourly means, last {ANALYSIS_RECENT_HOURS} hours\n"
+        + recent.to_csv(index=False).strip()
+    )
+
+    return "\n\n".join(sections)
 
 
 def update_database():
@@ -129,12 +217,15 @@ def graph(item):
             item = "temperature"
         metric_label, unit = METRICS[item]
 
-        timevalue = request.args.get("value", 1, type=int)
-        timevalue = max(1, min(timevalue or 1, 520))
         interval = request.args.get("interval", "hours", type=str)
         if interval not in ("hours", "days", "weeks"):
             interval = "hours"
+
+        timevalue = request.args.get("value", 6 if interval == "hours" else 1, type=int)
+        timevalue = max(1, min(timevalue or 1, 520))
+
         log.debug(f"item: {item}, timevalue: {timevalue}, interval: {interval}")
+
 
         time = timevalue
         if interval == "weeks":
@@ -208,6 +299,7 @@ def graph(item):
             range_label=range_label,
             time_unit=time_unit,
             point_count=sum(len(v) for v in all_values),
+            analysis_days=ANALYSIS_DAYS,
         )
     except Exception as e:
         log.error(e)
@@ -244,16 +336,24 @@ def analyze_graph(item):
         elif interval == "days":
             time = time * 24
 
-        df = pd.read_sql(
-            f"SELECT mac, {item}, date FROM data where date > datetime('now', 'localtime', '-{time} hours') ORDER BY date;",
-            dbconn,
+        # Always look back at least ANALYSIS_DAYS so the model can tell
+        # whether the displayed range is normal for each location.
+        range_label = (
+            f"the last {interval[:-1]}"
+            if timevalue == 1
+            else f"the last {timevalue} {interval}"
         )
-        if df.empty:
+        data = build_analysis_input(
+            [item],
+            max(time, ANALYSIS_DAYS * 24),
+            focus=f"{item} over {range_label}, compared to the longer-term baseline",
+        )
+        if data is None:
             return jsonify(
                 {"status": "error", "message": "No data available for this range"}
             ), 400
 
-        result = analyze_trends(df.to_csv(index=False))
+        result = analyze_trends(data)
         return jsonify({"status": "success", "data": result.model_dump()}), 200
     except AnalysisException as e:
         log.error(e)
@@ -281,9 +381,14 @@ def analyze_live():
             f"{mac},{tag_label(mac)},{tag.temperature},{tag.humidity},{tag.pressure}"
             for mac, tag in RTags.items()
         ]
-        csv_data = "mac,name,temperature,humidity,pressure\n" + "\n".join(rows)
+        live = "## Live readings right now\nmac,name,temperature,humidity,pressure\n" + "\n".join(rows)
+        history = build_analysis_input(
+            list(METRICS),
+            ANALYSIS_DAYS * 24,
+            focus="the current live readings, compared to the longer-term baseline",
+        )
 
-        result = analyze_trends(csv_data)
+        result = analyze_trends(live if history is None else f"{history}\n\n{live}")
         return jsonify({"status": "success", "data": result.model_dump()}), 200
     except AnalysisException as e:
         log.error(e)
@@ -350,7 +455,11 @@ def admin_logout():
 def dashboard():
     data = {mac: tag.model_dump() for (mac, tag) in RTags.items()}
     return render_template(
-        "dashboard.html", data=data, tag_names=tag_names, active="dashboard"
+        "dashboard.html",
+        data=data,
+        tag_names=tag_names,
+        active="dashboard",
+        analysis_days=ANALYSIS_DAYS,
     )
 
 
@@ -359,10 +468,16 @@ def request_data():
     """
     Receives gateway data in json and sends processed data to clients through websocket
     """
+    global gateway_mac
     try:
         json = request.get_json()
         print(json, "\n\n")
         gateway_req: GatewayHTTPrequest = GatewayHTTPrequest(data=json["data"])
+        if gateway_mac is None:
+            gateway_mac = gateway_req.data.gw_mac
+        else:
+            if gateway_req.data.gw_mac != gateway_mac:
+                raise AnalysisException("Invalid request")
         tags: dict[str, RuuviTag] = gateway_req.data.tags
         packets = update_data(tags)
 
