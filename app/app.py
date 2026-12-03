@@ -28,7 +28,6 @@ logging.basicConfig(level=logging.DEBUG)
 
 dbconn = sqlite3.connect(getenv("RUUVIDASH_DATABASE_PATH", "ruuvidata.db"))
 cur = dbconn.cursor()
-# _ = cur.execute("DROP TABLE IF EXISTS data")
 _ = cur.execute(
     "CREATE TABLE IF NOT EXISTS data(mac text, temperature float, humidity float, pressure float, date timestamptz)"
 )
