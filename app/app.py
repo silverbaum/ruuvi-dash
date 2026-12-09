@@ -6,11 +6,22 @@ import json
 import logging
 import secrets
 import sqlite3
+from datetime import timedelta
 from os import getenv
 
 import pandas as pd
 from dotenv import load_dotenv
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_socketio import SocketIO
 
 from app.types import GatewayHTTPrequest, RuuviTag
@@ -31,7 +42,15 @@ cur = dbconn.cursor()
 _ = cur.execute(
     "CREATE TABLE IF NOT EXISTS data(mac text, temperature float, humidity float, pressure float, date timestamptz)"
 )
+_ = cur.execute("CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY, value blob)")
+_ = cur.execute(
+    "INSERT OR IGNORE INTO settings(key, value) VALUES ('secret_key', ?)",
+    (secrets.token_bytes(32),),
+)
 dbconn.commit()
+stored_secret: bytes = cur.execute(
+    "SELECT value FROM settings WHERE key = 'secret_key'"
+).fetchone()[0]
 
 # Since the Ruuvi Gateway sends data very unpredictably
 # This interval is just how many requests to skip before
@@ -48,6 +67,16 @@ def check_analysis_password() -> bool:
         return False
     supplied = request.headers.get("X-Analysis-Password", "")
     return hmac.compare_digest(supplied, ANALYSIS_PASSWORD)
+
+# Mixing in the password means changing it signs out every existing session.
+app.config.update(
+    SECRET_KEY=hmac.digest(stored_secret, (ADMIN_PASSWORD or "").encode(), "sha256"),
+    SESSION_COOKIE_NAME="__Host-ruuvidash-admin",
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=90),
+    SESSION_REFRESH_EACH_REQUEST=False,
+)
 
 
 updata_counter: int = 0
@@ -293,56 +322,78 @@ def analyze_live():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
-def admin_authenticated() -> bool:
-    return bool(ADMIN_PASSWORD) and session.get("admin_authenticated") is True
+@app.after_request
+def protect_admin_response(response):
+    if request.endpoint == "admin":
+        response.cache_control.no_store = True
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+        )
+    return response
 
 
 @app.route("/supersecretadmin", methods=["GET", "POST"])
 def admin():
-    global tag_names
+    if not ADMIN_PASSWORD or not ADMIN_PASSWORD.strip():
+        abort(404)
 
-    if request.method == "POST" and "pass" in request.form:
-        passwd = request.form.get("pass", "", type=str)
-        if ADMIN_PASSWORD and hmac.compare_digest(passwd, ADMIN_PASSWORD):
-            session["admin_authenticated"] = True
-        else:
+    if request.method != "POST":
+        if "csrf_token" not in session:
+            session["csrf_token"] = secrets.token_urlsafe(32)
+        if not session.get("admin"):
+            return render_template("admin_login.html", active="admin")
+        session.modified = True
+        return render_template(
+            "admin.html", active="admin", tags=RTags, tag_names=tag_names
+        )
+
+    token = session.get("csrf_token")
+    submitted_token = request.form.get("csrf_token", "")
+    if not token or not secrets.compare_digest(
+        token.encode(), submitted_token.encode()
+    ):
+        abort(403)
+
+    action = request.form.get("action")
+    if action == "login":
+        password = request.form.get("password", "")
+        if not secrets.compare_digest(password.encode(), ADMIN_PASSWORD.encode()):
             return render_template(
-                "admin.html", active="admin", authenticated=False, login_error=True
-            )
-        return redirect(url_for("admin"))
-
-    if not admin_authenticated():
-        return render_template("admin.html", active="admin", authenticated=False)
-
-    for mac in RTags:
-        name = request.args.get(f"tag:{mac}", "", type=str).strip()
-        if name != "":
-            tag_names[mac] = name
-
-    weeks: int | None = request.args.get("weeks", type=int)
-    if weeks is not None and weeks >= 0:
+                "admin_login.html", active="admin", error="Incorrect password."
+            ), 401
+        session.clear()
+        session.permanent = True
+        session["admin"] = True
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    elif not session.get("admin"):
+        abort(403)
+    elif action == "logout":
+        session.clear()
+    elif action == "rename":
+        for mac in RTags:
+            name = request.form.get(f"tag:{mac}", "").strip()
+            if name:
+                tag_names[mac] = name
+        flash("Sensor names saved.")
+    elif action == "prune":
         try:
-            _ = cur.execute(
-                f"DELETE FROM data WHERE date < datetime('now', 'localtime', '-{weeks * 7} days');"
+            weeks = int(request.form.get("weeks", ""))
+            cutoff = f"-{weeks * 7} days"
+        except ValueError:
+            abort(400, "Enter a whole number of weeks.")
+        if weeks < 0:
+            abort(400, "Enter zero or more weeks.")
+        with dbconn:
+            dbconn.execute(
+                "DELETE FROM data WHERE date < datetime('now', 'localtime', ?)",
+                (cutoff,),
             )
-            dbconn.commit()
-            log.info(f"successfully deleted data older than {weeks} weeks")
-        except Exception as e:
-            log.error(e)
-            return jsonify({"status": "error", "message": str(e)}), 500
-    return render_template(
-        "admin.html",
-        active="admin",
-        authenticated=True,
-        tags=RTags,
-        tag_names=tag_names,
-    )
-
-
-@app.route("/supersecretadmin/logout", methods=["POST"])
-def admin_logout():
-    session.pop("admin_authenticated", None)
-    return redirect(url_for("admin"))
+        log.info("Pruned readings older than %d weeks", weeks)
+        flash("Old readings removed.")
+    else:
+        abort(400)
+    return redirect(url_for("admin"), code=303)
 
 
 @app.route("/")
@@ -373,7 +424,7 @@ def request_data():
 
 
 if __name__ == "__main__":
-    socketio.run(app, debug=True, host="0.0.0.0", port=5000)
+    socketio.run(app, host="0.0.0.0", port=5000)
 
 # command for gunicorn(for docker place in dockerfile CMD[]):
 # gunicorn --worker-class geventwebsocket.gunicorn.workers.GeventWebSocketWorker --workers 1 --bind 0.0.0.0:5000 app.app:app

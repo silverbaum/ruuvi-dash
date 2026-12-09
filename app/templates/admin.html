@@ -5,60 +5,37 @@
 {% block title %}Admin · Ruuvi Dashboard{% endblock %}
 
 {% block content %}
-    {% if not authenticated %}
     <header class="page-head">
         <h1 class="page-title">Admin</h1>
-        <div class="page-meta">Sign in required</div>
+        <div class="page-meta">Housekeeping and sensor labels</div>
     </header>
 
     <div class="stack">
-        <section class="panel login-panel">
-            <h2>Sign in</h2>
-            <p class="panel-note">Enter the admin password to manage sensor names and prune history.</p>
-            <form method="post">
-                <div class="form-row">
-                    <label for="pass">Password</label>
-                    <input class="field" type="password" id="pass" name="pass"
-                           autocomplete="current-password" autofocus>
-                </div>
-                <button class="btn" type="submit">Sign in</button>
-            </form>
-            {% if login_error %}
-            <div class="notice show">Incorrect password.</div>
-            {% endif %}
-        </section>
-    </div>
-    {% else %}
-    <header class="page-head">
-        <h1 class="page-title">Admin</h1>
-        <div class="page-meta">
-            Housekeeping and sensor labels
-            <form method="post" action="{{ url_for('admin_logout') }}" class="logout-form">
-                <button class="btn btn-ghost" type="submit">Sign out</button>
-            </form>
-        </div>
-    </header>
-
-    <div class="stack">
+        {% for message in get_flashed_messages() %}
+        <div class="notice show" role="status">{{ message }}</div>
+        {% endfor %}
         <section class="panel">
             <h2>Prune history</h2>
             <p class="panel-note">Permanently deletes stored readings older than the given age.</p>
-            <form id="del" method="get">
+            <form method="post" action="{{ url_for('admin') }}">
+                <input type="hidden" name="action" value="prune">
+                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
                 <div class="form-row">
                     <label for="weeks">Delete older than</label>
-                    <input class="field num" type="number" id="weeks" name="weeks" min="0" style="max-width: 110px">
+                    <input class="field num" type="number" id="weeks" name="weeks" min="0" required style="max-width: 110px">
                     <span class="suffix">weeks</span>
                 </div>
                 <button class="btn" type="submit">Delete data</button>
             </form>
-            <div class="notice" id="thankyou">Done — old readings were removed.</div>
         </section>
 
         <section class="panel">
             <h2>Sensor names</h2>
             <p class="panel-note">Labels shown on the dashboard cards and in the graph legend.
                Leave a field empty to keep the current name.</p>
-            <form id="tags" method="get">
+            <form method="post" action="{{ url_for('admin') }}">
+                <input type="hidden" name="action" value="rename">
+                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
                 {% for mac in tags %}
                 <div class="form-row">
                     <label for="tag-{{ mac }}">{{ mac }}</label>
@@ -71,28 +48,10 @@
                 <button class="btn" type="submit">Save names</button>
             </form>
         </section>
+        <form method="post" action="{{ url_for('admin') }}">
+            <input type="hidden" name="action" value="logout">
+            <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+            <button class="btn" type="submit">Sign out</button>
+        </form>
     </div>
-    {% endif %}
-{% endblock %}
-
-{% block scripts %}
-{% if authenticated %}
-<script>
-    (function () {
-        var form = document.getElementById("del");
-        var notice = document.getElementById("thankyou");
-
-        form.addEventListener("submit", function () {
-            try { localStorage.setItem("pruned", "true"); } catch (e) { /* ignore */ }
-        });
-
-        try {
-            if (localStorage.getItem("pruned") === "true") {
-                notice.classList.add("show");
-                localStorage.removeItem("pruned");
-            }
-        } catch (e) { /* ignore */ }
-    })();
-</script>
-{% endif %}
 {% endblock %}
