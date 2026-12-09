@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 
 # /// script
-# dependencies = ["requests"]
+# dependencies = ["requests>=2.33.1", "urllib3>=2.8.0"]
 # ///
 
 import os

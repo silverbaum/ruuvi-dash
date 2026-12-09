@@ -230,7 +230,7 @@ def insert_history(db_path, rows: list[tuple[float | str, ...]]) -> None:
 
 def client_analyze(app, window: str):
     return app.test_client().post(
-        f"/analyze?window={window}", headers={"X-Analysis-Password": "secret"}
+        f"/analyze?window={window}", data={"password": "secret"}
     )
 
 
@@ -249,12 +249,12 @@ def test_analyze_compares_focus_period_against_preceding_baseline(tmp_path):
         analyzer=fake_analyzer,
     )
     client = app.test_client()
-    password = {"X-Analysis-Password": "secret"}
+    password = {"password": "secret"}
 
     assert client.post("/analyze").status_code == 401
-    wrong = client.post("/analyze", headers={"X-Analysis-Password": "wrong"})
+    wrong = client.post("/analyze", data={"password": "wrong"})
     assert wrong.status_code == 401
-    assert client.post("/analyze", headers=password).status_code == 400
+    assert client.post("/analyze", data=password).status_code == 400
     assert captured_inputs == []
 
     client.post(
@@ -268,7 +268,7 @@ def test_analyze_compares_focus_period_against_preceding_baseline(tmp_path):
         + [(99.0, 99.0, 99.0, "-10 days")],
     )
 
-    response = client.post("/analyze?window=day", headers=password)
+    response = client.post("/analyze?window=day", data=password)
     assert response.status_code == 200
     assert response.get_json()["data"] == {
         "deviation": True,
@@ -330,7 +330,7 @@ def test_analyze_compares_focus_period_against_preceding_baseline(tmp_path):
     assert "99.0" not in captured_inputs[-1]
 
     for query in ("", "?window=bogus"):
-        assert client.post(f"/analyze{query}", headers=password).status_code == 200
+        assert client.post(f"/analyze{query}", data=password).status_code == 200
         sections = parse_analysis_sections(captured_inputs[-1])
         assert "Focus period in 3-hour buckets:" in sections
         temperature = next(
@@ -429,17 +429,15 @@ def test_graph_pages_no_longer_offer_analysis(tmp_path):
 
     graph = client.get("/graph/temperature")
     assert b"insight" not in graph.data
-    password = {"X-Analysis-Password": "secret"}
-    assert client.post("/analyze/temperature", headers=password).status_code == 404
+    password = {"password": "secret"}
+    assert client.post("/analyze/temperature", data=password).status_code == 404
 
 
 def test_analyze_locked_out_without_password_and_maps_errors(tmp_path):
     locked_app, _ = make_test_app(tmp_path / "locked", password=None)
     assert b'id="insight"' not in locked_app.test_client().get("/").data
     assert (
-        locked_app.test_client()
-        .post("/analyze", headers={"X-Analysis-Password": ""})
-        .status_code
+        locked_app.test_client().post("/analyze", data={"password": ""}).status_code
         == 401
     )
 
@@ -450,7 +448,7 @@ def test_analyze_locked_out_without_password_and_maps_errors(tmp_path):
     )
     fc = failing_app.test_client()
     fc.post("/request", json=sample_gateway_payload())
-    res_502 = fc.post("/analyze", headers={"X-Analysis-Password": "secret"})
+    res_502 = fc.post("/analyze", data={"password": "secret"})
     assert res_502.status_code == 502
     assert res_502.get_json()["message"] == "upstream down"
 
@@ -461,7 +459,7 @@ def test_analyze_locked_out_without_password_and_maps_errors(tmp_path):
     )
     bc = buggy_app.test_client()
     bc.post("/request", json=sample_gateway_payload())
-    res_500 = bc.post("/analyze", headers={"X-Analysis-Password": "secret"})
+    res_500 = bc.post("/analyze", data={"password": "secret"})
     assert res_500.status_code == 500
     assert "secret internal path" not in res_500.get_json()["message"]
 
@@ -483,18 +481,51 @@ def admin_login(client, password: str = "secret") -> str:
     return admin_csrf_token(client)
 
 
-def test_admin_disabled_without_password(tmp_path):
-    for password in (None, ""):
-        app, _ = make_test_app(tmp_path / str(password), password=password)
+def test_admin_and_analysis_disabled_without_password(tmp_path):
+    for index, password in enumerate((None, "", "   ")):
+        app, _ = make_test_app(tmp_path / str(index), password=password)
         client = app.test_client()
+        client.post("/request", json=sample_gateway_payload())
         assert client.get(ADMIN).status_code == 404
-        assert client.post(ADMIN, data={"pass": ""}).status_code == 404
+        assert client.post(ADMIN, data={"pass": password or ""}).status_code == 404
         assert client.post(f"{ADMIN}/prune", data={"weeks": "0"}).status_code == 404
+        assert client.post("/analyze", data={"password": password}).status_code == 401
+        assert 'id="insight"' not in client.get("/").get_data(as_text=True)
 
 
-def test_blank_env_password_disables_admin(monkeypatch):
+def test_env_password_is_used_exactly_and_blank_disables_admin(monkeypatch):
     monkeypatch.setenv("RUUVIDASH_PASSWORD", "   ")
     assert AppConfig.from_env().password is None
+    monkeypatch.setenv("RUUVIDASH_PASSWORD", " tést password ")
+    assert AppConfig.from_env().password == " tést password "
+
+
+def test_non_latin1_password_unlocks_admin_and_analysis(tmp_path):
+    password = "sälasana € 🔑"
+    app, _ = make_test_app(tmp_path, password=password)
+    client = app.test_client()
+    client.post("/request", json=sample_gateway_payload())
+
+    assert client.post("/analyze", data={"password": password}).status_code == 200
+    assert client.post("/analyze", data={"password": "sälasana"}).status_code == 401
+    token = admin_login(client, password)
+    assert b"Prune history" in client.get(ADMIN).data
+    assert client.post("/analyze", headers={"X-CSRF-Token": token}).status_code == 200
+
+
+def test_anonymous_get_with_credentials_in_query_changes_nothing(tmp_path):
+    app, _ = make_test_app(tmp_path, update_interval=0)
+    client = app.test_client()
+    client.post("/request", json=sample_gateway_payload(mac="AA:BB"))
+
+    response = client.get(f"{ADMIN}?pass=secret&weeks=0&tag:AA:BB=Changed")
+
+    assert response.status_code == 200
+    assert b"Prune history" not in response.data
+    assert b"Prune history" not in client.get(ADMIN).data
+    state = app.extensions["dashboard_state"]
+    assert state.tag_names == {}
+    assert len(state.store.fetch_metric_series("temperature", hours=1)["AA:BB"]) == 1
 
 
 def test_admin_posts_require_session_csrf_token(tmp_path):

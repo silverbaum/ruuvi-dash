@@ -146,13 +146,16 @@ class AppConfig:
     cors_allowed_origins: str = "*"
     async_mode: str = "gevent"
 
+    def __post_init__(self) -> None:
+        if self.password is not None and not self.password.strip():
+            self.password = None
+
     @classmethod
     def from_env(cls) -> AppConfig:
-        password = (getenv("RUUVIDASH_PASSWORD") or "").strip() or None
         return cls(
             database_path=getenv("RUUVIDASH_DATABASE_PATH") or "ruuvidata.db",
             update_interval=parse_update_interval(getenv("RUUVIDASH_UPDATE_INTERVAL")),
-            password=password,
+            password=getenv("RUUVIDASH_PASSWORD"),
             secret_key=getenv("RUUVIDASH_SECRET_KEY") or None,
             tag_names=parse_tag_names(getenv("TAG_NAMES")),
             cors_allowed_origins=getenv("RUUVIDASH_CORS_ORIGINS") or "*",
@@ -313,7 +316,7 @@ def create_app(
             request.headers.get("X-CSRF-Token", "")
         ):
             return True
-        return state.verify_password(request.headers.get("X-Analysis-Password", ""))
+        return state.verify_password(request.form.get("password", ""))
 
     def unauthenticated_admin_response() -> tuple[str, int]:
         return (

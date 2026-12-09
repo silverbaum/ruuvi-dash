@@ -129,6 +129,7 @@
             }
 
             var headers = {};
+            var body = null;
             var password = passwordField.value;
             if (usesSession()) {
                 headers["X-CSRF-Token"] = form.dataset.csrfToken;
@@ -136,7 +137,7 @@
                 passwordField.focus();
                 return;
             } else {
-                headers["X-Analysis-Password"] = password;
+                body = new URLSearchParams({ password: password });
             }
 
             var query = new URLSearchParams({ window: range.value });
@@ -148,6 +149,7 @@
             fetch(form.dataset.url + "?" + query.toString(), {
                 method: "POST",
                 headers: headers,
+                body: body,
                 credentials: "same-origin"
             })
                 .then(parseJsonResponse)
