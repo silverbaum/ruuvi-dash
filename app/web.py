@@ -7,7 +7,8 @@ import logging
 import math
 import secrets
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from os import getenv
@@ -32,10 +33,11 @@ from app.agent import AnalysisException, AnalysisOutput, analyze_trends
 from app.analysis import (
     ANALYSIS_WINDOWS,
     DEFAULT_ANALYSIS_WINDOW,
+    Span,
     build_analysis_input,
     resolve_analysis_window,
 )
-from app.storage import ReadingStore
+from app.storage import HistoryPoint, ReadingStore
 from app.types import GatewayHTTPrequest, RuuviTag
 
 log = logging.getLogger(__name__)
@@ -180,6 +182,19 @@ def downsample[T](points: list[T], max_points: int) -> list[T]:
     if thinned[-1] != points[-1]:
         thinned.append(points[-1])
     return thinned
+
+
+def fetch_spans(
+    store: ReadingStore, spans: Iterable[Span]
+) -> dict[str, list[HistoryPoint]]:
+    history: defaultdict[str, list[HistoryPoint]] = defaultdict(list)
+    for span in spans:
+        fetched = store.fetch_history(
+            span.hours, ending_hours_ago=span.ending_hours_ago
+        )
+        for mac, points in fetched.items():
+            history[mac].extend(points)
+    return dict(history)
 
 
 class DashboardState:
@@ -390,9 +405,7 @@ def create_app(
         window = resolve_analysis_window(request.args.get("window"))
         try:
             focus = store.fetch_history(window.focus_hours)
-            baseline = store.fetch_history(
-                window.baseline_hours, ending_hours_ago=window.focus_hours
-            )
+            baseline = fetch_spans(store, window.baseline_spans)
         except sqlite3.Error:
             log.exception("Failed to read history for analysis")
             return jsonify({"status": "error", "message": "Database error"}), 500

@@ -18,6 +18,7 @@ EPOCH = datetime(2000, 1, 1)
 SECONDS_PER_HOUR = 3600
 SHORT_TIME = "%m-%d %H:%M"
 SPAN_UNITS = ((24 * 7, "week"), (24, "day"), (1, "hour"))
+SAME_HOUR_DAYS = 3
 MAGNUS_B = 17.62
 MAGNUS_C = 243.12
 
@@ -27,21 +28,28 @@ type Cell = float | int | str
 
 
 @dataclass(frozen=True, slots=True)
+class Span:
+    hours: int
+    ending_hours_ago: int
+
+    def bounds(self, now: datetime) -> tuple[datetime, datetime]:
+        end = now - timedelta(hours=self.ending_hours_ago)
+        return end - timedelta(hours=self.hours), end
+
+
+@dataclass(frozen=True, slots=True)
 class AnalysisWindow:
     slug: str
     label: str
     focus_hours: int
-    lookback_hours: int
+    baseline_label: str
+    baseline_spans: tuple[Span, ...]
     focus_bucket_minutes: int
     baseline_bucket_minutes: int
 
     @property
-    def baseline_hours(self) -> int:
-        return self.lookback_hours - self.focus_hours
-
-    @property
-    def baseline_label(self) -> str:
-        return f"the {format_span(self.baseline_hours)} before it"
+    def lookback_hours(self) -> int:
+        return max(span.hours + span.ending_hours_ago for span in self.baseline_spans)
 
     @property
     def description(self) -> str:
@@ -89,17 +97,6 @@ class Change:
         return round((self.end - self.start).total_seconds() / 60)
 
 
-ANALYSIS_WINDOWS = {
-    window.slug: window
-    for window in (
-        AnalysisWindow("hour", "Last hour", 1, 24, 5, 60),
-        AnalysisWindow("day", "Last day", 24, 24 * 7, 30, 6 * 60),
-        AnalysisWindow("week", "Last week", 24 * 7, 24 * 7 * 4, 3 * 60, 24 * 60),
-        AnalysisWindow("month", "Last month", 24 * 28, 24 * 56, 12 * 60, 24 * 60),
-    )
-}
-DEFAULT_ANALYSIS_WINDOW = ANALYSIS_WINDOWS["week"]
-
 TEMPERATURE = Metric("temperature_c", 1)
 HUMIDITY = Metric("humidity_pct", 1)
 PRESSURE = Metric("pressure_kpa", 2)
@@ -112,16 +109,58 @@ type SensorSeries = Mapping[Metric, Series]
 type Period = Mapping[str, SensorSeries]
 
 
-def resolve_analysis_window(slug: str | None) -> AnalysisWindow:
-    return ANALYSIS_WINDOWS.get(slug or "", DEFAULT_ANALYSIS_WINDOW)
-
-
 def format_span(hours: int) -> str:
     unit_hours, unit = next(
         (unit_hours, unit) for unit_hours, unit in SPAN_UNITS if hours % unit_hours == 0
     )
     count = hours // unit_hours
     return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
+
+
+def preceding_window(
+    slug: str,
+    label: str,
+    focus_hours: int,
+    lookback_hours: int,
+    focus_bucket_minutes: int,
+    baseline_bucket_minutes: int,
+) -> AnalysisWindow:
+    baseline_hours = lookback_hours - focus_hours
+    return AnalysisWindow(
+        slug,
+        label,
+        focus_hours,
+        baseline_label=f"the {format_span(baseline_hours)} before it",
+        baseline_spans=(Span(baseline_hours, focus_hours),),
+        focus_bucket_minutes=focus_bucket_minutes,
+        baseline_bucket_minutes=baseline_bucket_minutes,
+    )
+
+
+ANALYSIS_WINDOWS = {
+    window.slug: window
+    for window in (
+        AnalysisWindow(
+            "hour",
+            "Last hour",
+            1,
+            baseline_label=f"the same hour on the {SAME_HOUR_DAYS} previous days",
+            baseline_spans=tuple(
+                Span(1, 24 * day) for day in range(SAME_HOUR_DAYS, 0, -1)
+            ),
+            focus_bucket_minutes=5,
+            baseline_bucket_minutes=15,
+        ),
+        preceding_window("day", "Last day", 24, 24 * 7, 30, 6 * 60),
+        preceding_window("week", "Last week", 24 * 7, 24 * 7 * 4, 3 * 60, 24 * 60),
+        preceding_window("month", "Last month", 24 * 28, 24 * 56, 12 * 60, 24 * 60),
+    )
+}
+DEFAULT_ANALYSIS_WINDOW = ANALYSIS_WINDOWS["week"]
+
+
+def resolve_analysis_window(slug: str | None) -> AnalysisWindow:
+    return ANALYSIS_WINDOWS.get(slug or "", DEFAULT_ANALYSIS_WINDOW)
 
 
 def format_minutes(minutes: int) -> str:
@@ -460,13 +499,14 @@ def build_analysis_input(
     baseline = {mac: to_series(points) for mac, points in baseline_points.items()}
     labels = sensor_labels(set(readings) | set(focus) | set(baseline), label_for)
     focus_start = now - timedelta(hours=window.focus_hours)
-    baseline_start = focus_start - timedelta(hours=window.baseline_hours)
-
+    baseline_ranges = "; ".join(
+        f"{start:{SHORT_TIME}} to {end:{SHORT_TIME}}"
+        for start, end in (span.bounds(now) for span in window.baseline_spans)
+    )
     header = (
         f"Now: {now:%Y-%m-%d %H:%M} local time. "
         f"Focus period: {window.label.lower()}, from {focus_start:{SHORT_TIME}}. "
-        f"Baseline: {window.baseline_label}, "
-        f"from {baseline_start:{SHORT_TIME}} to {focus_start:{SHORT_TIME}}.\n"
+        f"Baseline: {window.baseline_label}: {baseline_ranges}.\n"
     )
     sections = [header]
     if readings:

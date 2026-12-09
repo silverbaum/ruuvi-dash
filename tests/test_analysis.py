@@ -11,6 +11,7 @@ from app.analysis import (
     SHARP_CHANGE_WINDOW,
     TEMPERATURE,
     Series,
+    Span,
     build_analysis_input,
     build_buckets_csv,
     build_comparison_csv,
@@ -47,16 +48,22 @@ def temperature_series(minutes_and_values: list[tuple[float, float]]) -> Series:
     return to_series(temperatures(minutes_and_values))[TEMPERATURE]
 
 
-def test_windows_compare_against_the_preceding_longer_period():
+def test_windows_compare_against_a_non_overlapping_baseline():
     descriptions = {
         slug: window.description for slug, window in ANALYSIS_WINDOWS.items()
     }
     assert descriptions == {
-        "hour": "Last hour compared with the 23 hours before it",
+        "hour": "Last hour compared with the same hour on the 3 previous days",
         "day": "Last day compared with the 6 days before it",
         "week": "Last week compared with the 3 weeks before it",
         "month": "Last month compared with the 4 weeks before it",
     }
+    assert ANALYSIS_WINDOWS["hour"].baseline_spans == (
+        Span(1, 72),
+        Span(1, 48),
+        Span(1, 24),
+    )
+    assert ANALYSIS_WINDOWS["day"].baseline_spans == (Span(6 * 24, 24),)
     assert ANALYSIS_WINDOWS["day"].lookback_hours == 7 * 24
     assert ANALYSIS_WINDOWS["week"].lookback_hours == 4 * 7 * 24
     assert ANALYSIS_WINDOWS["month"].lookback_hours == 8 * 7 * 24
@@ -267,7 +274,7 @@ def test_analysis_input_states_periods_and_leaves_out_empty_sections():
     assert titles == [
         (
             "Now: 2026-12-09 12:30 local time. Focus period: last day, from "
-            "12-08 12:30. Baseline: the 6 days before it, from 12-02 12:30 "
+            "12-08 12:30. Baseline: the 6 days before it: 12-02 12:30 "
             "to 12-08 12:30."
         ),
         "Latest reading per sensor:",
@@ -288,6 +295,16 @@ def test_analysis_input_states_periods_and_leaves_out_empty_sections():
     ]
 
     baseline = {"A": [(datetime(2026, 12, 5, 10), 19.0, 50.0, 101.0)]}
+    hour_header = build_analysis_input(
+        ANALYSIS_WINDOWS["hour"], readings, {}, {}, label_for, now
+    ).partition("\n")[0]
+    assert hour_header == (
+        "Now: 2026-12-09 12:30 local time. Focus period: last hour, from "
+        "12-09 11:30. Baseline: the same hour on the 3 previous days: "
+        "12-06 11:30 to 12-06 12:30; 12-07 11:30 to 12-07 12:30; "
+        "12-08 11:30 to 12-08 12:30."
+    )
+
     titles = [
         block.partition("\n")[0]
         for block in build_analysis_input(

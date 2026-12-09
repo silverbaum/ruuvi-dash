@@ -15,8 +15,11 @@ ANALYSIS_INSTRUCTIONS = cleandoc(
     You analyze climate data from Ruuvi Bluetooth sensors. Temperature and
     dew point are in °C, relative humidity in % and air pressure in kPa.
     Everything you get was computed in Python from every stored sample, for
-    two periods: the focus period the user asked about and the longer
-    baseline period right before it. The input holds:
+    two periods: the focus period the user asked about and a baseline to
+    compare it with. The baseline is either the longer period right before
+    the focus period or, for the last hour, the same clock hour on previous
+    days so the daily cycle cancels out; the first line gives exact times.
+    The input holds:
     - the latest reading per sensor;
     - a comparison table per sensor and metric: sample count, mean, min,
       max, standard deviation and linear trend for the focus period, the

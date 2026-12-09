@@ -216,16 +216,22 @@ def parse_analysis_sections(text: str) -> dict[str, list[dict[str, str]]]:
     return sections
 
 
-def insert_history(db_path, rows: list[tuple[float, float, float, str]]) -> None:
+def insert_history(db_path, rows: list[tuple[float | str, ...]]) -> None:
     conn = sqlite3.connect(db_path)
     try:
         with conn:
             conn.executemany(
-                "INSERT INTO data (mac, temperature, humidity, pressure, date) VALUES ('AA:BB', ?, ?, ?, datetime('now', 'localtime', ?))",
-                rows,
+                "INSERT INTO data (mac, temperature, humidity, pressure, date) VALUES ('AA:BB', ?, ?, ?, datetime('now', 'localtime', ?, ?))",
+                [row if len(row) == 5 else (*row, "+0 minutes") for row in rows],
             )
     finally:
         conn.close()
+
+
+def client_analyze(app, window: str):
+    return app.test_client().post(
+        f"/analyze?window={window}", headers={"X-Analysis-Password": "secret"}
+    )
 
 
 def test_analyze_compares_focus_period_against_preceding_baseline(tmp_path):
@@ -336,6 +342,54 @@ def test_analyze_compares_focus_period_against_preceding_baseline(tmp_path):
         )
         assert temperature["baseline_max"] == "99.0"
         assert "focus_trend_per_day" in temperature
+
+
+def test_hour_analysis_compares_with_same_clock_hour_on_previous_days(tmp_path):
+    captured_inputs: list[str] = []
+
+    def fake_analyzer(analysis_input: str) -> AnalysisOutput:
+        captured_inputs.append(analysis_input)
+        return AnalysisOutput(deviation=False, analysis="Usual for this hour.")
+
+    app, _ = make_test_app(tmp_path, analyzer=fake_analyzer)
+    insert_history(
+        tmp_path / "test.db",
+        [
+            (23.0, 40.0, 100.0, "-10 minutes"),
+            (19.0, 50.0, 101.0, "-72 hours", "-10 minutes"),
+            (20.0, 50.0, 101.0, "-48 hours", "-50 minutes"),
+            (21.0, 50.0, 101.0, "-24 hours", "-30 minutes"),
+            (99.0, 99.0, 99.0, "-12 hours", "+0 minutes"),
+            (99.0, 99.0, 99.0, "-24 hours", "+30 minutes"),
+            (99.0, 99.0, 99.0, "-24 hours", "-70 minutes"),
+            (99.0, 99.0, 99.0, "-96 hours", "-30 minutes"),
+        ],
+    )
+
+    response = client_analyze(app, "hour")
+
+    assert response.status_code == 200
+    text = captured_inputs[-1]
+    assert "Baseline: the same hour on the 3 previous days: " in text
+    assert "99.0" not in text
+    sections = parse_analysis_sections(text)
+    temperature = next(
+        row
+        for row in sections["Focus vs. baseline, computed from every stored sample:"]
+        if row["metric"] == "temperature_c"
+    )
+    assert (temperature["focus_n"], temperature["focus_mean"]) == ("1", "23.0")
+    assert (temperature["baseline_n"], temperature["baseline_mean"]) == ("3", "20.0")
+    assert (temperature["baseline_min"], temperature["baseline_max"]) == (
+        "19.0",
+        "21.0",
+    )
+    baseline_buckets = sections["Baseline in 15-minute buckets:"]
+    assert [row["temperature_c_mean"] for row in baseline_buckets] == [
+        "19.0",
+        "20.0",
+        "21.0",
+    ]
 
 
 def test_analyze_uses_admin_session_instead_of_password(tmp_path):
