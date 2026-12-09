@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2025 Topias Silfverhuth
 # SPDX-License-Identifier: MIT
 
+import hmac
 import logging
 import secrets
 import sqlite3
@@ -27,14 +28,6 @@ from app.types import GatewayHTTPrequest, RuuviTag
 _ = load_dotenv()
 
 app = Flask(__name__)
-app.config.update(
-    SECRET_KEY=secrets.token_bytes(32),
-    SESSION_COOKIE_NAME="__Host-ruuvidash-admin",
-    SESSION_COOKIE_SECURE=True,
-    SESSION_COOKIE_SAMESITE="Strict",
-    PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
-    SESSION_REFRESH_EACH_REQUEST=False,
-)
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="gevent")
 
 log = logging.getLogger(__name__)
@@ -45,13 +38,31 @@ cur = dbconn.cursor()
 _ = cur.execute(
     "CREATE TABLE IF NOT EXISTS data(mac text, temperature float, humidity float, pressure float, date timestamptz)"
 )
+_ = cur.execute("CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY, value blob)")
+_ = cur.execute(
+    "INSERT OR IGNORE INTO settings(key, value) VALUES ('secret_key', ?)",
+    (secrets.token_bytes(32),),
+)
 dbconn.commit()
+stored_secret: bytes = cur.execute(
+    "SELECT value FROM settings WHERE key = 'secret_key'"
+).fetchone()[0]
 
 # Since the Ruuvi Gateway sends data very unpredictably
 # This interval is just how many data points to skip before
 # committing a data point to the database
 UPDATE_INTERVAL: int = int(getenv("RUUVIDASH_UPDATE_INTERVAL", "10"))
 ADMIN_PASSWORD: str | None = getenv("RUUVIDASH_PASSWORD")
+
+# Mixing in the password means changing it signs out every existing session.
+app.config.update(
+    SECRET_KEY=hmac.digest(stored_secret, (ADMIN_PASSWORD or "").encode(), "sha256"),
+    SESSION_COOKIE_NAME="__Host-ruuvidash-admin",
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=90),
+    SESSION_REFRESH_EACH_REQUEST=False,
+)
 
 
 updata_counter: int = 0

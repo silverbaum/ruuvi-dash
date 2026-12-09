@@ -2,6 +2,7 @@ import os
 import re
 import sqlite3
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 with patch.dict(os.environ, RUUVIDASH_DATABASE_PATH=":memory:"):
@@ -117,6 +118,13 @@ class AdminTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 400)
         self.assert_data_intact()
+
+    def test_sign_in_lasts_ninety_days(self):
+        self.login()
+        cookie = self.client.get_cookie("__Host-ruuvidash-admin")
+        lifetime = cookie.expires - datetime.now(UTC)
+        self.assertGreater(lifetime, timedelta(days=89))
+        self.assertLessEqual(lifetime, timedelta(days=90))
 
     def test_rename_prune_and_logout(self):
         token = self.login()

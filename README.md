@@ -38,4 +38,5 @@ An unset or blank password disables the admin page.
 
 Serve the app over HTTPS and open `/supersecretadmin` to sign in and manage readings and sensor names.
 The browser needs HTTPS for the secure session cookie when accessing a remote host.
-Sessions expire after 30 minutes of inactivity on the admin page or when the app restarts.
+Sign-ins last 90 days from the last admin page visit and survive app restarts.
+Changing `RUUVIDASH_PASSWORD` signs out every existing session.
