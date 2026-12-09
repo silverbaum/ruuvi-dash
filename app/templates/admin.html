@@ -5,24 +5,60 @@
 {% block title %}Admin · Ruuvi Dashboard{% endblock %}
 
 {% block content %}
+    {% if not authenticated %}
     <header class="page-head">
         <h1 class="page-title">Admin</h1>
-        <div class="page-meta">Housekeeping and sensor labels</div>
+        <div class="page-meta">Sign in required</div>
     </header>
 
     <div class="stack">
-        {% for message in get_flashed_messages() %}
-        <div class="notice show" role="status">{{ message }}</div>
-        {% endfor %}
+        <section class="panel login-panel">
+            <h2>Sign in</h2>
+            <p class="panel-note">Enter the admin password to manage sensor names and prune history.</p>
+            <form method="post" action="{{ url_for('admin') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="form-row">
+                    <label for="pass">Password</label>
+                    <input class="field" type="password" id="pass" name="pass"
+                           autocomplete="current-password" autofocus required>
+                </div>
+                <button class="btn" type="submit">Sign in</button>
+            </form>
+            {% if login_error %}
+            <div class="notice notice-error show">Incorrect password.</div>
+            {% endif %}
+        </section>
+    </div>
+    {% else %}
+    <header class="page-head">
+        <h1 class="page-title">Admin</h1>
+        <div class="page-meta">
+            Housekeeping and sensor labels
+            <form method="post" action="{{ url_for('admin_logout') }}" class="logout-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-ghost" type="submit">Sign out</button>
+            </form>
+        </div>
+    </header>
+
+    <div class="stack">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="notice show {% if category == 'error' %}notice-error{% endif %}">
+                {{ message }}
+            </div>
+            {% endfor %}
+        {% endwith %}
+
         <section class="panel">
             <h2>Prune history</h2>
             <p class="panel-note">Permanently deletes stored readings older than the given age.</p>
-            <form method="post" action="{{ url_for('admin') }}">
-                <input type="hidden" name="action" value="prune">
-                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+            <form method="post" action="{{ url_for('admin_prune') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="form-row">
                     <label for="weeks">Delete older than</label>
-                    <input class="field num" type="number" id="weeks" name="weeks" min="0" required style="max-width: 110px">
+                    <input class="field num" type="number" id="weeks" name="weeks" min="0"
+                           style="max-width: 110px" required>
                     <span class="suffix">weeks</span>
                 </div>
                 <button class="btn" type="submit">Delete data</button>
@@ -33,25 +69,22 @@
             <h2>Sensor names</h2>
             <p class="panel-note">Labels shown on the dashboard cards and in the graph legend.
                Leave a field empty to keep the current name.</p>
-            <form method="post" action="{{ url_for('admin') }}">
-                <input type="hidden" name="action" value="rename">
-                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-                {% for mac in tags %}
+            <form method="post" action="{{ url_for('admin_tags') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% for mac in macs %}
                 <div class="form-row">
                     <label for="tag-{{ mac }}">{{ mac }}</label>
                     <input class="field" type="text" id="tag-{{ mac }}" name="tag:{{ mac }}"
-                           placeholder="{{ tag_names[mac] if tag_names.get(mac) else 'tag ' ~ mac }}">
+                           placeholder="{{ tag_names.get(mac) or ('tag ' ~ mac) }}">
                 </div>
                 {% else %}
                 <p class="panel-note">No sensors reporting yet — labels appear here once data arrives.</p>
                 {% endfor %}
+                {% if macs %}
                 <button class="btn" type="submit">Save names</button>
+                {% endif %}
             </form>
         </section>
-        <form method="post" action="{{ url_for('admin') }}">
-            <input type="hidden" name="action" value="logout">
-            <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-            <button class="btn" type="submit">Sign out</button>
-        </form>
     </div>
+    {% endif %}
 {% endblock %}

@@ -11,17 +11,20 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/app.css">
     <script>
-        // Applied before first paint so the page never flashes light.
-        (function () {
+        (function applySavedPreferences() {
             try {
-                var saved = localStorage.getItem("theme");
-                if (saved === "light" || saved === "dark") {
-                    document.documentElement.dataset.theme = saved;
+                var savedTheme = localStorage.getItem("theme");
+                if (savedTheme === "light" || savedTheme === "dark") {
+                    document.documentElement.dataset.theme = savedTheme;
+                    var themeMeta = document.querySelector('meta[name="theme-color"]');
+                    if (themeMeta) {
+                        themeMeta.setAttribute("content", savedTheme === "light" ? "#f4f2ec" : "#0e1211");
+                    }
                 }
                 if (localStorage.getItem("railCollapsed") === "true") {
                     document.documentElement.classList.add("rail-collapsed");
                 }
-            } catch (e) { /* private mode: stay on the default dark theme */ }
+            } catch (_) {}
         })();
     </script>
     {% block head %}{% endblock %}

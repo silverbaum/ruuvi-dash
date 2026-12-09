@@ -9,11 +9,9 @@ from random import randint
 
 import requests
 
-url = "http://0.0.0.0:8000/request"
-headers = {"Authorization": os.getenv("RUUVIDASH_API_KEY", "wapi_676767")}
+URL = os.getenv("RUUVIDASH_URL", "http://127.0.0.1:8000/request")
 
-
-tags = {
+payload = {
     "data": {
         "gw_mac": "14:AB:53:BC:53",
         "tags": {
@@ -48,5 +46,6 @@ tags = {
     }
 }
 
-r = requests.post(url, json=tags, headers=headers)
-print(r.json())
+response = requests.post(URL, json=payload, timeout=10)
+response.raise_for_status()
+print(response.json())

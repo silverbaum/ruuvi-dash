@@ -1,7 +1,11 @@
 .venv
 .git
 .env
+.pytest_cache
 __pycache__
 *.pyc
-ruuvidata.db
+*.db
+*.db-wal
+*.db-shm
+tests
 .DS_Store
