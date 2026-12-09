@@ -5,6 +5,7 @@ services:
       - "8000:8000"
     environment:
       RUUVIDASH_DATABASE_PATH: /data/ruuvidata.db
+      RUUVIDASH_PASSWORD: ${RUUVIDASH_PASSWORD:-}
     volumes:
       - ruuvi-data:/data
 
