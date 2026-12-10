@@ -36,7 +36,7 @@
             <input class="field num" type="number" name="value" min="1" max="520"
                    value="{{ value }}" aria-label="Range length">
             <select class="field" name="interval" aria-label="Range unit"
-                    onchange="this.form.submit()">
+                    onchange="this.form.requestSubmit()">
                 <option value="hours" {% if interval == 'hours' %}selected{% endif %}>hours</option>
                 <option value="days" {% if interval == 'days' %}selected{% endif %}>days</option>
                 <option value="weeks" {% if interval == 'weeks' %}selected{% endif %}>weeks</option>
@@ -45,33 +45,18 @@
         </form>
     </div>
 
-    {% if all_values %}
+    {% if series %}
     <section class="graph-panel">
         <div class="graph-canvas">
             <canvas id="myChart" aria-label="{{ metric_label }} over time"></canvas>
         </div>
         <div class="graph-foot">
-            <span class="eyebrow">{{ all_tags | length }} sensor{{ '' if all_tags | length == 1 else 's' }}
+            <span class="eyebrow">{{ series | length }} sensor{{ '' if series | length == 1 else 's' }}
                 · {{ point_count }} samples</span>
             <span class="eyebrow">{{ metric_label }} in {{ unit }}</span>
         </div>
     </section>
 
-    <section class="analysis-panel" id="ai-analysis">
-        <h2>AI analysis</h2>
-        <p class="panel-note">Ask for an AI read on {{ metric_label | lower }} over {{ range_label }},
-           compared against at least the last {{ analysis_days }} days of history.
-           This only runs when you click the button below.</p>
-        <form class="analysis-auth" id="analyze-auth">
-            <input class="field" type="password" id="analyze-password"
-                   placeholder="Password" autocomplete="off">
-            <button class="btn" type="button" id="analyze-btn"
-                    data-url="/analyze/{{ active }}?value={{ value }}&interval={{ interval }}">
-                Analyze this range
-            </button>
-        </form>
-        <div id="analyze-result" hidden></div>
-    </section>
     {% else %}
     <div class="empty">
         <strong>No {{ metric_label | lower }} history for this range</strong>
@@ -82,15 +67,13 @@
 {% endblock %}
 
 {% block scripts %}
-{% if all_values %}
+{% if series %}
 <script>
     (function () {
-        var allValues = {{ all_values | tojson }};
-        var allTags = {{ all_tags | tojson }};
+        var seriesData = {{ series | tojson }};
         var unit = {{ unit | tojson }};
+        var timeUnit = {{ time_unit | tojson }};
         var chart = null;
-
-        var SERIES = ["--s1", "--s2", "--s3", "--s4", "--s5"];
 
         // Hover mode that picks, for each sensor, its own reading closest in
         // time to the cursor. Chart.js's "index" mode pairs the Nth point of
@@ -150,31 +133,33 @@
 
         function palette() {
             return {
-                text: cssVar("--text-dim"),
-                faint: cssVar("--text-faint"),
-                grid: cssVar("--line-soft"),
-                border: cssVar("--line"),
-                panel: cssVar("--panel"),
-                strong: cssVar("--text"),
-                series: SERIES.map(function (name) { return cssVar(name); })
+                text: window.cssVar("--text-dim"),
+                faint: window.cssVar("--text-faint"),
+                grid: window.cssVar("--line-soft"),
+                border: window.cssVar("--line"),
+                panel: window.cssVar("--panel"),
+                strong: window.cssVar("--text"),
+                series: window.seriesVars.map(window.cssVar)
             };
         }
 
-        function build() {
+        function buildChart() {
             var canvas = document.getElementById("myChart");
-            if (!canvas || typeof Chart === "undefined") { return; }
+            if (!canvas || typeof Chart === "undefined") {
+                return;
+            }
 
             var c = palette();
-
-            Chart.defaults.font.family =
-                getComputedStyle(document.body).fontFamily;
+            Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
             Chart.defaults.font.size = 11;
 
-            var datasets = allValues.map(function (points, i) {
-                var colour = c.series[i % c.series.length];
+            var datasets = seriesData.map(function (entry) {
+                var colour = c.series[window.seriesIndex(entry.mac)];
                 return {
-                    label: allTags[i] || ("Tag " + i),
-                    data: points.map(function (p) { return { x: p[0], y: p[1] }; }),
+                    label: entry.label,
+                    data: entry.points.map(function (point) {
+                        return { x: point[0], y: point[1] };
+                    }),
                     borderColor: colour,
                     backgroundColor: colour,
                     borderWidth: 1.75,
@@ -187,7 +172,9 @@
                 };
             });
 
-            if (chart) { chart.destroy(); }
+            if (chart) {
+                chart.destroy();
+            }
 
             chart = new Chart(canvas, {
                 type: "line",
@@ -202,7 +189,7 @@
                         x: {
                             type: "time",
                             time: {
-                                unit: {{ time_unit | tojson }},
+                                unit: timeUnit,
                                 tooltipFormat: "dd LLL HH:mm",
                                 displayFormats: {
                                     minute: "HH:mm",
@@ -218,8 +205,6 @@
                                 color: function (ctx) {
                                     return ctx.tick && ctx.tick.major ? c.text : c.faint;
                                 },
-                                // Day boundaries inside an hourly axis get the date,
-                                // so a week of ticks is not just repeating clock times.
                                 major: { enabled: true },
                                 font: function (ctx) {
                                     return ctx.tick && ctx.tick.major ? { weight: "600" } : {};
@@ -257,8 +242,10 @@
                             usePointStyle: true,
                             callbacks: {
                                 label: function (ctx) {
-                                    return " " + ctx.dataset.label + "  " +
-                                        ctx.parsed.y.toFixed(2) + " " + unit;
+                                    var formatted = ctx.parsed.y == null
+                                        ? "—"
+                                        : ctx.parsed.y.toFixed(2);
+                                    return " " + ctx.dataset.label + "  " + formatted + " " + unit;
                                 }
                             }
                         }
@@ -267,96 +254,20 @@
             });
         }
 
-        build();
-        window.addEventListener("themechange", build);
-        document.addEventListener("turbo:before-render", function () {
-            if (chart) { chart.destroy(); chart = null; }
-        });
-    })();
-</script>
-<script>
-    (function () {
-        var form = document.getElementById("analyze-auth");
-        var btn = document.getElementById("analyze-btn");
-        var passwordField = document.getElementById("analyze-password");
-        var result = document.getElementById("analyze-result");
-        if (!btn) { return; }
-
-        var STORAGE_KEY = "analysisPassword";
-
-        function showError(message) {
-            result.hidden = false;
-            result.innerHTML = "";
-            var errP = document.createElement("p");
-            errP.className = "notice show";
-            errP.textContent = message;
-            result.appendChild(errP);
+        function teardown() {
+            window.removeEventListener("themechange", buildChart);
+            document.removeEventListener("turbo:before-cache", teardown);
+            document.removeEventListener("turbo:before-render", teardown);
+            if (chart) {
+                chart.destroy();
+                chart = null;
+            }
         }
 
-        try {
-            var saved = sessionStorage.getItem(STORAGE_KEY);
-            if (saved) { passwordField.value = saved; }
-        } catch (e) { /* private mode: just ask each time */ }
-
-        form.addEventListener("submit", function (e) { e.preventDefault(); });
-
-        btn.addEventListener("click", function () {
-            var password = passwordField.value;
-            if (!password) {
-                passwordField.focus();
-                return;
-            }
-
-            btn.disabled = true;
-            btn.textContent = "Analyzing...";
-            result.hidden = true;
-
-            fetch(btn.dataset.url, {
-                method: "POST",
-                headers: { "X-Analysis-Password": password }
-            })
-                .then(function (res) { return res.json().then(function (body) {
-                    return { ok: res.ok, status: res.status, body: body };
-                }); })
-                .then(function (r) {
-                    if (r.status === 401) {
-                        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-                        showError(r.body.message || "Invalid password");
-                        passwordField.value = "";
-                        passwordField.focus();
-                        return;
-                    }
-
-                    try { sessionStorage.setItem(STORAGE_KEY, password); } catch (e) { /* ignore */ }
-
-                    result.hidden = false;
-                    result.innerHTML = "";
-                    if (r.ok && r.body.status === "success") {
-                        var data = r.body.data;
-                        if (data.deviation) {
-                            var notice = document.createElement("p");
-                            notice.className = "notice show";
-                            notice.textContent = "Notable deviation detected";
-                            result.appendChild(notice);
-                        }
-                        var p = document.createElement("p");
-                        p.textContent = data.analysis;
-                        result.appendChild(p);
-                    } else {
-                        var errP = document.createElement("p");
-                        errP.className = "notice show";
-                        errP.textContent = r.body.message || "Analysis failed";
-                        result.appendChild(errP);
-                    }
-                })
-                .catch(function (err) {
-                    showError(String(err));
-                })
-                .finally(function () {
-                    btn.disabled = false;
-                    btn.textContent = "Analyze this range";
-                });
-        });
+        buildChart();
+        window.addEventListener("themechange", buildChart);
+        document.addEventListener("turbo:before-cache", teardown);
+        document.addEventListener("turbo:before-render", teardown);
     })();
 </script>
 {% endif %}

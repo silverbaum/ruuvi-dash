@@ -4,9 +4,12 @@
 *.pyo
 *.pyd
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
 .DS_Store
 *.local
 *.log
 *.bak
 *.env
+.pytest_cache

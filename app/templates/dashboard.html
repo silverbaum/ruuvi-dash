@@ -11,7 +11,7 @@
 {% block rail_status %}
     <div class="status" id="connection-status" role="status" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="connection-label">Offline</span>
+        <span class="status-label" id="connection-label">Offline</span>
     </div>
 {% endblock %}
 
@@ -23,6 +23,30 @@
         </div>
     </header>
 
+    {% if analysis_enabled %}
+    <details class="insight" id="insight">
+        <summary>
+            <span class="insight-title">AI analysis</span>
+        </summary>
+        <form class="insight-form" id="insight-form" data-url="{{ url_for('analyze') }}"
+              {% if analysis_csrf_token %}data-csrf-token="{{ analysis_csrf_token }}"{% endif %}>
+            <label class="visually-hidden" for="insight-range">Time range</label>
+            <select class="field" id="insight-range" aria-describedby="insight-note">
+                {% for window in analysis_windows %}
+                <option value="{{ window.slug }}" data-note="{{ window.description }}"
+                        {% if window == analysis_default %}selected{% endif %}>{{ window.label }}</option>
+                {% endfor %}
+            </select>
+            <label class="visually-hidden" for="insight-password">Password</label>
+            <input class="field" type="password" id="insight-password" placeholder="Password"
+                   autocomplete="current-password" enterkeyhint="go" {% if analysis_csrf_token %}hidden{% endif %}>
+            <button class="btn btn-ghost" type="submit" id="insight-run">Analyze</button>
+        </form>
+        <p class="insight-note" id="insight-note">{{ analysis_default.description }}</p>
+        <div class="insight-result" id="insight-result" aria-live="polite" hidden></div>
+    </details>
+    {% endif %}
+
     <div class="readings" id="readings" hidden></div>
 
     <div class="empty" id="readings-empty">
@@ -31,197 +55,109 @@
            <span class="num">/request</span>.</p>
     </div>
 
-    <section class="analysis-panel" id="ai-analysis">
-        <h2>AI analysis</h2>
-        <p class="panel-note">Ask for an AI read on the current live readings,
-           compared against the last {{ analysis_days }} days of history.
-           This only runs when you click the button below.</p>
-        <form class="analysis-auth" id="analyze-auth">
-            <input class="field" type="password" id="analyze-password"
-                   placeholder="Password" autocomplete="off">
-            <button class="btn" type="button" id="analyze-btn">Analyze current readings</button>
-        </form>
-        <div id="analyze-result" hidden></div>
-    </section>
+    <template id="reading-card-template">
+        <article class="card">
+            <div class="card-head">
+                <h2 class="card-name"></h2>
+                <span class="card-id num"></span>
+            </div>
+            <div class="reading-main">
+                <span class="reading-value"></span>
+                <span class="reading-unit">°C</span>
+            </div>
+            <div class="reading-sub">
+                <div>
+                    <span class="eyebrow">Humidity</span>
+                    <span class="num"><strong data-humidity></strong><span>%</span></span>
+                </div>
+                <div>
+                    <span class="eyebrow">Pressure</span>
+                    <span class="num"><strong data-pressure></strong><span>kPa</span></span>
+                </div>
+            </div>
+        </article>
+    </template>
+
 {% endblock %}
 
 {% block scripts %}
 <script>
-    var initialData = {{ data | tojson }};
-    var tagNames = {{ tag_names | tojson }};
+    (function () {
+        var initialData = {{ data | tojson }};
+        var tagNames = {{ tag_names | tojson }};
+        var initialTimestamp = {{ last_updated | tojson }};
 
-    var grid = document.getElementById("readings");
-    var emptyState = document.getElementById("readings-empty");
-    var lastUpdate = document.getElementById("last-update");
-    var statusPill = document.getElementById("connection-status");
-    var statusLabel = document.getElementById("connection-label");
+        var grid = document.getElementById("readings");
+        var emptyState = document.getElementById("readings-empty");
+        var lastUpdate = document.getElementById("last-update");
+        var statusPill = document.getElementById("connection-status");
+        var statusLabel = document.getElementById("connection-label");
+        var cardTemplate = document.getElementById("reading-card-template");
 
-    var SERIES = ["--s1", "--s2", "--s3", "--s4", "--s5"];
-
-    function tagLabel(mac) {
-        var name = tagNames[mac];
-        return name ? name : "tag " + mac;
-    }
-
-    function fmt(value, digits) {
-        return (value === null || value === undefined || isNaN(value))
-            ? "—"
-            : Number(value).toFixed(digits === undefined ? 2 : digits);
-    }
-
-    function seriesIndex(mac) {
-        var hash = 0;
-        for (var i = 0; i < mac.length; i++) {
-            hash = (hash * 31 + mac.charCodeAt(i)) >>> 0;
+        function tagLabel(mac) {
+            return tagNames[mac] || ("tag " + mac);
         }
-        return hash % SERIES.length;
-    }
 
-    function card(mac, reading) {
-        var el = document.createElement("article");
-        el.className = "card";
-        el.style.setProperty("--series", "var(" + SERIES[seriesIndex(mac)] + ")");
-        el.innerHTML =
-            '<div class="card-head">' +
-                '<h2 class="card-name"></h2>' +
-                '<span class="card-id num"></span>' +
-            '</div>' +
-            '<div class="reading-main">' +
-                '<span class="reading-value"></span>' +
-                '<span class="reading-unit">°C</span>' +
-            '</div>' +
-            '<div class="reading-sub">' +
-                '<div>' +
-                    '<span class="eyebrow">Humidity</span>' +
-                    '<span class="num" data-humidity></span>' +
-                '</div>' +
-                '<div>' +
-                    '<span class="eyebrow">Pressure</span>' +
-                    '<span class="num" data-pressure></span>' +
-                '</div>' +
-            '</div>';
-        el.querySelector(".card-name").textContent = tagLabel(mac);
-        el.querySelector(".card-id").textContent = mac;
-        el.querySelector(".reading-value").textContent = fmt(reading.temperature, 1);
-        el.querySelector("[data-humidity]").innerHTML =
-            fmt(reading.humidity, 1) + '<span>%</span>';
-        el.querySelector("[data-pressure]").innerHTML =
-            fmt(reading.pressure, 2) + '<span>kPa</span>';
-        return el;
-    }
+        function formatNumber(value, digits) {
+            if (value === null || value === undefined || isNaN(value)) {
+                return "—";
+            }
+            return Number(value).toFixed(digits);
+        }
 
-    function render(data) {
-        var macs = Object.keys(data || {}).filter(function (mac) {
-            return data[mac] && typeof data[mac] === "object";
-        });
-
-        grid.innerHTML = "";
-        macs.sort().forEach(function (mac) { grid.appendChild(card(mac, data[mac])); });
-
-        grid.hidden = macs.length === 0;
-        emptyState.hidden = macs.length > 0;
-
-        if (macs.length) {
-            lastUpdate.textContent = new Date().toLocaleTimeString([], {
-                hour: "2-digit", minute: "2-digit", second: "2-digit"
+        function formatClockTime(date) {
+            if (!date || isNaN(date.getTime())) {
+                return "—";
+            }
+            return date.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit"
             });
         }
-    }
 
-    function setConnected(connected) {
-        statusPill.classList.toggle("connected", connected);
-        statusLabel.textContent = connected ? "Live" : "Offline";
-    }
-
-    render(initialData);
-
-    var socket = io();
-    socket.on("connect", function () { setConnected(true); });
-    socket.on("disconnect", function () { setConnected(false); });
-    socket.on("data_update", render);
-
-    (function () {
-        var form = document.getElementById("analyze-auth");
-        var btn = document.getElementById("analyze-btn");
-        var passwordField = document.getElementById("analyze-password");
-        var result = document.getElementById("analyze-result");
-        if (!btn) { return; }
-
-        var STORAGE_KEY = "analysisPassword";
-
-        function showError(message) {
-            result.hidden = false;
-            result.innerHTML = "";
-            var errP = document.createElement("p");
-            errP.className = "notice show";
-            errP.textContent = message;
-            result.appendChild(errP);
+        function createCard(mac, reading) {
+            var fragment = cardTemplate.content.cloneNode(true);
+            var el = fragment.querySelector(".card");
+            var seriesVar = window.seriesVars[window.seriesIndex(mac)];
+            el.style.setProperty("--series", "var(" + seriesVar + ")");
+            el.querySelector(".card-name").textContent = tagLabel(mac);
+            el.querySelector(".card-id").textContent = mac;
+            el.querySelector(".reading-value").textContent = formatNumber(reading.temperature, 1);
+            el.querySelector("[data-humidity]").textContent = formatNumber(reading.humidity, 1);
+            el.querySelector("[data-pressure]").textContent = formatNumber(reading.pressure, 2);
+            return fragment;
         }
 
-        try {
-            var saved = sessionStorage.getItem(STORAGE_KEY);
-            if (saved) { passwordField.value = saved; }
-        } catch (e) { /* private mode: just ask each time */ }
+        function render(data, updatedAt) {
+            var macs = Object.keys(data || {}).filter(function (mac) {
+                return data[mac] && typeof data[mac] === "object";
+            });
 
-        form.addEventListener("submit", function (e) { e.preventDefault(); });
+            grid.innerHTML = "";
+            macs.sort().forEach(function (mac) {
+                grid.appendChild(createCard(mac, data[mac]));
+            });
 
-        btn.addEventListener("click", function () {
-            var password = passwordField.value;
-            if (!password) {
-                passwordField.focus();
-                return;
+            grid.hidden = macs.length === 0;
+            emptyState.hidden = macs.length > 0;
+
+            if (macs.length && updatedAt) {
+                lastUpdate.textContent = formatClockTime(updatedAt);
             }
+        }
 
-            btn.disabled = true;
-            btn.textContent = "Analyzing...";
-            result.hidden = true;
+        function setConnected(connected) {
+            statusPill.classList.toggle("connected", connected);
+            statusLabel.textContent = connected ? "Live" : "Offline";
+        }
 
-            fetch("/analyze/live", {
-                method: "POST",
-                headers: { "X-Analysis-Password": password }
-            })
-                .then(function (res) { return res.json().then(function (body) {
-                    return { ok: res.ok, status: res.status, body: body };
-                }); })
-                .then(function (r) {
-                    if (r.status === 401) {
-                        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-                        showError(r.body.message || "Invalid password");
-                        passwordField.value = "";
-                        passwordField.focus();
-                        return;
-                    }
+        render(initialData, initialTimestamp ? new Date(initialTimestamp) : null);
 
-                    try { sessionStorage.setItem(STORAGE_KEY, password); } catch (e) { /* ignore */ }
-
-                    result.hidden = false;
-                    result.innerHTML = "";
-                    if (r.ok && r.body.status === "success") {
-                        var data = r.body.data;
-                        if (data.deviation) {
-                            var notice = document.createElement("p");
-                            notice.className = "notice show";
-                            notice.textContent = "Notable deviation detected";
-                            result.appendChild(notice);
-                        }
-                        var p = document.createElement("p");
-                        p.textContent = data.analysis;
-                        result.appendChild(p);
-                    } else {
-                        var errP = document.createElement("p");
-                        errP.className = "notice show";
-                        errP.textContent = r.body.message || "Analysis failed";
-                        result.appendChild(errP);
-                    }
-                })
-                .catch(function (err) {
-                    showError(String(err));
-                })
-                .finally(function () {
-                    btn.disabled = false;
-                    btn.textContent = "Analyze current readings";
-                });
-        });
+        var socket = io();
+        socket.on("connect", function () { setConnected(true); });
+        socket.on("disconnect", function () { setConnected(false); });
+        socket.on("data_update", function (data) { render(data, new Date()); });
     })();
 </script>
 {% endblock %}
