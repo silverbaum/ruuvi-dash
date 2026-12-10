@@ -1,14 +1,26 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 
 class RuuviTag(BaseModel):
     id: str = Field(description="The MAC address of the tag")
-    temperature: float
-    humidity: float
-    pressure: float
-    accelX: float | None = None
-    accelY: float | None = None
-    accelZ: float | None = None
+    temperature: FiniteFloat
+    humidity: FiniteFloat
+    pressure: FiniteFloat
+    accelX: FiniteFloat | None = None
+    accelY: FiniteFloat | None = None
+    accelZ: FiniteFloat | None = None
+    timestamp: int | None = Field(
+        default=None,
+        description="When the gateway heard this advertisement (unix seconds), if sent",
+    )
+
+    def with_pressure_kpa(self) -> RuuviTag:
+        return RuuviTag(
+            id=self.id,
+            temperature=self.temperature,
+            humidity=self.humidity,
+            pressure=self.pressure / 1000.0,
+        )
 
 
 class GatewayData(BaseModel):
@@ -18,13 +30,3 @@ class GatewayData(BaseModel):
 
 class GatewayHTTPrequest(BaseModel):
     data: GatewayData
-
-
-class StoredReading(BaseModel):
-    """A row read back out of the `data` table."""
-
-    mac: str
-    temperature: float
-    humidity: float
-    pressure: float
-    date: str
