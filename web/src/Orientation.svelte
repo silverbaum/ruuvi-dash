@@ -2,8 +2,8 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { RotateCcw } from '@lucide/svelte'
-  import { age, format, label, type MotionSensor } from './data'
-  import { camera, degree, measurement, type Vec } from './orientation'
+  import { age, format, frameTime, label, type MotionSensor } from './data'
+  import { camera, degree, interpolatePose, measurement, type Pose, type Vec } from './orientation'
   import TagModel from './TagModel.svelte'
 
   let {
@@ -11,13 +11,51 @@
     now,
     stale,
     historical = false,
-  }: { sensors: MotionSensor[]; now: number; stale: number; historical?: boolean } = $props()
+    playing = false,
+  }: {
+    sensors: MotionSensor[]
+    now: number
+    stale: number
+    historical?: boolean
+    playing?: boolean
+  } = $props()
   let selected = $state('')
   let sensor = $derived(sensors.find((s) => s.mac === selected) ?? sensors[0])
   let p = $derived(sensor.latest!)
   let reading = $derived(measurement(p.accelX, p.accelY, p.accelZ))
   let vector = $state(false)
-  let showVector = $derived(vector || !reading?.axes)
+  let previous: { mac: string; time: number; axes: Pose } | undefined
+  let pose = $state.raw<Pose | null>(null)
+  $effect(() => {
+    const axes = reading?.axes
+    const mac = sensor.mac
+    const time = p.time
+    const last = historical && previous?.mac === mac && time >= previous.time ? previous : undefined
+    if (!axes) {
+      previous = last
+      pose = last?.axes ?? null
+      return
+    }
+    previous = { mac, time, axes }
+    if (
+      !last ||
+      !playing ||
+      time === last.time ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      pose = axes
+      return
+    }
+    const start = performance.now()
+    const animate = (now: number) => {
+      const t = (now - start) / 90
+      pose = interpolatePose(last.axes, axes, t)
+      if (t < 1) id = requestAnimationFrame(animate)
+    }
+    let id = requestAnimationFrame(animate)
+    return () => cancelAnimationFrame(id)
+  })
+  let showVector = $derived(vector || !pose)
   const basis: Vec[] = [
     [1, 0, 0],
     [0, 1, 0],
@@ -87,7 +125,7 @@
     <div class="controls">
       <div class="segments">
         <button
-          disabled={!reading?.axes}
+          disabled={!pose}
           class:selected={!showVector}
           aria-pressed={!showVector}
           onclick={() => (vector = false)}
@@ -154,16 +192,16 @@
               vector-effect="non-scaling-stroke"
             />
           </g>
-          {#if !showVector && reading.axes}
-            {@const normal = project(reading.axes.z)}
-            {@const tip = project(reading.axes.z, 117)}
+          {#if !showVector && pose}
+            {@const normal = project(pose.z)}
+            {@const tip = project(pose.z, 117)}
             <path
               d={'M0 ' + floor[1] + ' V' + project([0, 0, 125])[1]}
               stroke="var(--muted)"
               stroke-dasharray="3 5"
             />
             {#if normal[2] < 0}{@render arrow(tip, colors[2], 22 / 117)}{/if}
-            <TagModel {normal} x={project(reading.axes.x)} y={project(reading.axes.y)} />
+            <TagModel {normal} x={project(pose.x)} y={project(pose.y)} />
             {#if normal[2] >= 0}{@render arrow(tip, colors[2], 22 / 117)}{/if}
             {#if Math.hypot(tip[0], tip[1]) > 76}
               <text x={tip[0] * 1.17} y={tip[1] * 1.17} fill={colors[2]}>+Z</text>
@@ -214,7 +252,11 @@
           {/if}
         </svg>
       </div>
-      <p class="hint">Drag or use arrow keys to rotate</p>
+      <p class="hint">
+        {!showVector && !reading.axes
+          ? 'Tilt unavailable · Last reliable pose'
+          : 'Drag or use arrow keys to rotate'}
+      </p>
     {:else}
       <p class="empty">All three axes are needed for a 3D view.</p>
     {/if}
@@ -222,7 +264,7 @@
   <div class="details">
     {#if historical}
       <h3>{label(sensor)}</h3>
-      <p>{new Date(p.time * 1000).toLocaleString()}</p>
+      <p>{frameTime(p.time)}</p>
     {:else}
       <select
         aria-label="3D sensor"
@@ -283,7 +325,6 @@
     min-width: 0;
   }
   .controls,
-  .values,
   .numbers {
     display: flex;
     align-items: center;
@@ -350,6 +391,9 @@
     gap: 12%;
     margin-block: 22px 14px;
   }
+  .numbers > div:first-child {
+    min-width: 8ch;
+  }
   strong {
     display: block;
     font-size: clamp(20px, 2vw, 28px);
@@ -358,10 +402,17 @@
     color: var(--ink);
   }
   .values {
+    display: grid;
+    justify-content: space-between;
+    grid-template-columns: repeat(3, min(31%, 9.5ch));
     color: var(--ink);
     border-block: 1px solid var(--grid);
     padding-block: 12px;
-    flex-wrap: wrap;
+  }
+  .values span {
+    display: flex;
+    justify-content: space-between;
+    white-space: nowrap;
   }
   b {
     margin-right: 3px;

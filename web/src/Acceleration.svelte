@@ -9,7 +9,14 @@
     now,
     stale,
     playback,
-  }: { sensors: MotionSensor[]; now: number; stale: number; playback?: Snippet } = $props()
+    playing = false,
+  }: {
+    sensors: MotionSensor[]
+    now: number
+    stale: number
+    playback?: Snippet
+    playing?: boolean
+  } = $props()
 
   let open = $state(false)
   const viewerId = $props.id()
@@ -56,6 +63,7 @@
         {:then module}
           <module.default
             historical={!!playback}
+            {playing}
             sensors={rows.map((row) => row.sensor)}
             {now}
             {stale}

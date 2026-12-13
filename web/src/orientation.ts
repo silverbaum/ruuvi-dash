@@ -18,6 +18,17 @@ function tagAxes(x: number, y: number, z: number) {
   }
 }
 
+export type Pose = ReturnType<typeof tagAxes>
+
+export function interpolatePose(from: Pose, to: Pose, t: number): Pose {
+  if (t <= 0) return from
+  if (t >= 1) return to
+  const [x, y, z] = to.z.map((value, i) => from.z[i] * (1 - t) + value * t)
+  const length = Math.hypot(x, y, z)
+  if (length < 0.001) return to
+  return tagAxes(-x / length, -y / length, z / length)
+}
+
 export function measurement(x: number | null, y: number | null, z: number | null) {
   if (x == null || y == null || z == null) return null
   const magnitude = Math.hypot(x, y, z)

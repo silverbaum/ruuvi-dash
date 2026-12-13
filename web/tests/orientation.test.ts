@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { camera, measurement } from '../src/orientation.ts'
+import { camera, interpolatePose, measurement } from '../src/orientation.ts'
 
 test('tilt and face normal follow the measured direction at rest', () => {
   assert.equal(measurement(0, 0, 1)?.tilt, 0)
@@ -50,4 +50,15 @@ test('the tag frame stays orthonormal and maps local acceleration to world up', 
       assert.ok(Math.abs(axes.x[j] * axes.y[k] - axes.x[k] * axes.y[j] - axes.z[i]) < 1e-10)
     }
   }
+})
+
+test('pose interpolation preserves the tag geometry and handles opposite directions', () => {
+  const up = measurement(0, 0, 1)!.axes!
+  const side = measurement(1, 0, 0)!.axes!
+  const down = measurement(0, 0, -1)!.axes!
+  const halfway = interpolatePose(up, side, 0.5)
+  assert.ok(Math.abs(halfway.z[2] - Math.SQRT1_2) < 1e-10)
+  for (const axis of Object.values(halfway)) assert.ok(Math.abs(Math.hypot(...axis) - 1) < 1e-10)
+  assert.equal(interpolatePose(up, down, 0.5), down)
+  assert.equal(interpolatePose(up, side, 1), side)
 })

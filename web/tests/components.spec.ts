@@ -232,3 +232,99 @@ test('clearing a timeline marker preserves acceleration playback', async ({ page
   await expect(latest).toBeDisabled()
   await expect(player.getByLabel('Play history')).toBeVisible()
 })
+
+test('demo playback keeps its pose, controls and time stable through motion and refresh', async ({
+  page,
+}) => {
+  const now = 1797175468
+  await page.clock.install({ time: new Date((now - 60) * 1000) })
+  await page.clock.pauseAt(new Date(now * 1000))
+  await page.route('**/api/overview', (route) =>
+    route.fulfill({ json: { sensors: [], now, stale: 600, inactive_hours: 24, archive_days: 7 } }),
+  )
+  await page.goto('/explore')
+  await page.getByText('View demo').click()
+  const player = page.getByRole('region', { name: 'Acceleration playback' })
+  await player.getByRole('button', { name: '3D view' }).click()
+  const tilt = player.getByRole('button', { name: 'Tag tilt' })
+  await expect(tilt).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const slider = player.getByLabel('Historical frame')
+  const seek = (index: number) =>
+    slider.evaluate((node: HTMLInputElement, value) => {
+      node.valueAsNumber = value
+      node.dispatchEvent(new Event('input', { bubbles: true }))
+    }, index)
+  const geometry = () =>
+    player.evaluate((region) => {
+      const box = (selector: string) => region.querySelector(selector)!.getBoundingClientRect()
+      return [
+        box('.player-title strong').x,
+        box('.player-title small').x,
+        box('.viewer').top - box('.player').top,
+        box('.viewer').height,
+        box('.values span + span').x,
+      ]
+    })
+  const stamp = player.locator('.player-title strong')
+  const latest = await stamp.innerText()
+  await player.getByLabel('Playback speed').selectOption({ label: '10 fps' })
+  await seek(0)
+  const initial = await geometry()
+  await seek(34)
+  const face = player.locator('svg g[transform^="matrix"]')
+  const tilted = await face.getAttribute('transform')
+  await player.getByLabel('Play history').click()
+  await page.clock.runFor(150)
+  await expect(slider).toHaveValue('35')
+  await expect(player.locator('.numbers')).toContainText('1.6°')
+  const intermediate = await face.getAttribute('transform')
+  expect(intermediate).not.toBe(tilted)
+  await seek(35)
+  expect(await face.getAttribute('transform')).not.toBe(intermediate)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const flat = await face.getAttribute('transform')
+  await seek(34)
+  await player.getByLabel('Play history').click()
+  await page.clock.runFor(100)
+  expect(await face.getAttribute('transform')).toBe(flat)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await seek(47)
+  const reliable = await face.getAttribute('transform')
+  await player.getByLabel('Play history').click()
+  await page.clock.runFor(100)
+  await expect(slider).toHaveValue('48')
+  await expect(tilt).toHaveAttribute('aria-pressed', 'true')
+  expect(await face.getAttribute('transform')).toBe(reliable)
+  await expect(player.getByText(/Last reliable pose/)).toBeVisible()
+  await expect(player.locator('.numbers')).toContainText('1.309 g')
+  await expect(player.locator('.numbers')).toContainText('—')
+  expect(await geometry()).toEqual(initial)
+  await page.clock.runFor(100)
+  await expect(player.locator('.numbers')).toContainText('1.3°')
+  await seek(111)
+  const next = await stamp.innerText()
+  await seek(110)
+  await page.clock.runFor(14500)
+  await player.getByLabel('Play history').click()
+  const before = await stamp.innerText()
+  await page.clock.runFor(60)
+  await expect(slider).toHaveValue('110')
+  expect(await stamp.innerText()).toBe(before)
+  await expect(player.getByText(/Nearest frame/)).toBeHidden()
+  expect(await geometry()).toEqual(initial)
+  await page.clock.runFor(50)
+  await expect(slider).toHaveValue('111')
+  expect(await stamp.innerText()).toBe(next)
+  await player.getByText('Latest frame').click()
+  await expect(slider).toHaveValue('192')
+  await expect(stamp).not.toHaveText(latest)
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const mobile = await geometry()
+    await seek(0)
+    expect(await geometry()).toEqual(mobile)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    await seek(192)
+  }
+})

@@ -2,7 +2,7 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { Play, Pause, StepBack, StepForward } from '@lucide/svelte'
-  import { label, type Sensor } from './data'
+  import { frameTime, label, type Sensor } from './data'
   import { getTrack, type Tracks, type Incident } from './explore'
   import Acceleration from './Acceleration.svelte'
   let {
@@ -23,10 +23,19 @@
   let available = $derived(active.filter((s) => getTrack(tracks, s)?.frames.length))
   let choice = $state('')
   let sensor = $derived(available.find((s) => s.mac === choice) ?? available[0])
-  let frames = $derived(sensor ? getTrack(tracks, sensor)!.frames : [])
-  let frameNumber = $state(-1)
+  let current = $derived(sensor ? getTrack(tracks, sensor)!.frames : [])
+  let snapshot = $state.raw<{ mac: string; frames: typeof current; index: number }>()
+  let pinned = $derived(
+    snapshot &&
+      snapshot.mac === sensor?.mac &&
+      snapshot.frames[snapshot.index].time === playbackTime &&
+      !selected
+      ? snapshot
+      : null,
+  )
+  let frames = $derived(pinned?.frames ?? current)
   let index = $derived.by(() => {
-    if (playbackTime != null && frames[frameNumber]?.time === playbackTime) return frameNumber
+    if (pinned) return pinned.index
     if (playbackTime == null) return frames.length - 1
     const after = frames.findIndex((f) => f.time >= playbackTime)
     if (after < 0) return frames.length - 1
@@ -37,12 +46,11 @@
   let frame = $derived(frames[index])
   let playing = $state(false)
   let speed = $state(250)
-  const when = (t: number) => new Date(t * 1000).toLocaleString()
   function seek(i: number, update = pin) {
-    if (frames[i]) {
-      frameNumber = i
-      update(frames[i].time)
-    }
+    const next = frames[i]
+    if (!next) return
+    snapshot = { mac: sensor.mac, frames, index: i }
+    update(next.time)
   }
   $effect(() => {
     if (selected && getTrack(tracks, selected.sensor)?.frames.length) choice = selected.sensor.mac
@@ -60,7 +68,7 @@
 
 {#if sensor && frame}
   {@const latest = { ...frame, acceleration: Math.hypot(frame.accelX, frame.accelY, frame.accelZ) }}
-  <Acceleration sensors={[{ ...sensor, latest }]} now={frame.time} stale={0}>
+  <Acceleration sensors={[{ ...sensor, latest }]} now={frame.time} stale={0} {playing}>
     {#snippet playback()}
       <div class="panel player">
         <div class="player-title">
@@ -69,20 +77,21 @@
             value={sensor.mac}
             onchange={(e) => {
               playing = false
+              snapshot = undefined
               choice = e.currentTarget.value
               movePlayback(playbackTime)
             }}
           >
             {#each available as s}<option value={s.mac}>{label(s)}</option>{/each}
           </select>
-          <strong>{when(frame.time)}</strong>
+          <strong>{frameTime(frame.time)}</strong>
           <small>{index + 1} / {frames.length}</small>
           <button
             class="link"
             disabled={playbackTime == null}
             onclick={() => {
               playing = false
-              frameNumber = -1
+              snapshot = undefined
               movePlayback(null)
             }}
           >
@@ -129,7 +138,7 @@
             max={frames.length - 1}
             value={index}
             aria-label="Historical frame"
-            aria-valuetext={when(frame.time)}
+            aria-valuetext={frameTime(frame.time)}
             oninput={(e) => {
               playing = false
               seek(e.currentTarget.valueAsNumber)
@@ -141,12 +150,13 @@
             </option>
           </select>
         </div>
-        {#if playbackTime != null && playbackTime !== frame.time}<p>
-            Nearest recorded frame · {Math.abs(frame.time - playbackTime)} seconds {frame.time <
-            playbackTime
+        <p class="offset">
+          {#if playbackTime != null && playbackTime !== frame.time}
+            Nearest frame · {Math.abs(frame.time - playbackTime)} s {frame.time < playbackTime
               ? 'earlier'
               : 'later'}
-          </p>{/if}
+          {/if}
+        </p>
       </div>
     {/snippet}
   </Acceleration>
@@ -186,13 +196,21 @@
     max-width: min(100%, 285px);
   }
   strong {
+    min-width: 22ch;
     font-weight: 500;
     font-size: 13px;
+  }
+  .player-title small {
+    min-width: 10ch;
+    text-align: right;
   }
   small,
   p {
     color: var(--muted);
     font-size: 12px;
+  }
+  .offset {
+    min-height: 1lh;
   }
   .play {
     color: var(--accent);
