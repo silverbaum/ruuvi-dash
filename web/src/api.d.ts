@@ -747,6 +747,18 @@ export interface components {
         Settings: {
             gateways: string[];
             retention: number;
+            record_on_change: boolean;
+            max_interval_seconds: number;
+            /** @description Temperature difference in °C */
+            temperature_change: number;
+            /** @description Humidity difference in percentage points */
+            humidity_change: number;
+            /** @description Pressure difference in kPa */
+            pressure_change: number;
+            /** @description Acceleration vector difference in g */
+            acceleration_change: number;
+            /** @description Fixed interval in seconds when change-based recording is off. Zero keeps every reading. */
+            record_interval_seconds: number;
             stale: number;
             site: string;
             model: string;

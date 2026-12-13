@@ -897,6 +897,13 @@
         "required": [
           "gateways",
           "retention",
+          "record_interval_seconds",
+          "record_on_change",
+          "max_interval_seconds",
+          "temperature_change",
+          "humidity_change",
+          "pressure_change",
+          "acceleration_change",
           "stale",
           "site",
           "model",
@@ -914,6 +921,40 @@
           },
           "retention": {
             "type": "integer"
+          },
+          "record_on_change": {
+            "type": "boolean"
+          },
+          "max_interval_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "temperature_change": {
+            "type": "number",
+            "minimum": 0.000001,
+            "description": "Temperature difference in °C"
+          },
+          "humidity_change": {
+            "type": "number",
+            "minimum": 0.000001,
+            "description": "Humidity difference in percentage points"
+          },
+          "pressure_change": {
+            "type": "number",
+            "minimum": 0.000001,
+            "description": "Pressure difference in kPa"
+          },
+          "acceleration_change": {
+            "type": "number",
+            "minimum": 0.000001,
+            "description": "Acceleration vector difference in g"
+          },
+          "record_interval_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Fixed interval in seconds when change-based recording is off. Zero keeps every reading."
           },
           "stale": {
             "type": "integer"

@@ -71,6 +71,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 	cfg.ArchiveDays = 30
 	cfg.InactiveHours = 72
 	cfg.Sensors[0], cfg.Sensors[1] = cfg.Sensors[1], cfg.Sensors[0]
+	cfg.RecordIntervalSeconds = 60
 	cfg.Retention = 55
 	cfg.Stale = 123
 	cfg.Gateways = []string{"second", "new"}
@@ -92,7 +93,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 		gateways, err := b.Gateways(t.Context())
 		check(t, err)
 		if len(gateways) != 2 || gateways[0].Mac != "NEW" || gateways[1].Mac != "SECOND" ||
-			config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "A cottage" || config.Model != "model-x" || config.Effort != "medium" {
+			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "A cottage" || config.Model != "model-x" || config.Effort != "medium" {
 			t.Fatal("missing saved settings", gateways, config)
 		}
 		post(t, b, string(data), 403)
@@ -121,12 +122,26 @@ func TestAdminWriteRollsBack(t *testing.T) {
 	a := isolated(t)
 	post(t, a, sample(time.Now().Unix(), 20), 200)
 	c, csrf := signIn(t, a)
-	call(t, a, "POST", "/api/admin/settings", `{"gateways":["wrong"],"retention":1,"stale":10,"inactive_hours":24,"archive_days":7,"model":"abc","effort":"low","sensors":[{"mac":"AA","name":"wrong"},{"mac":"unknown"}]}`, 400, c, csrf)
+	var data struct{ Settings settings }
+	res := call(t, a, "GET", "/api/admin", "", 200, c, "")
+	check(t, json.Unmarshal(res.Body.Bytes(), &data))
+	cfg := data.Settings
+	cfg.RecordOnChange = true
+	cfg.Gateways = []string{"wrong"}
+	cfg.Sensors[0].Name = "wrong"
+	unknown := cfg.Sensors[0]
+	unknown.Mac = "unknown"
+	cfg.Sensors = append(cfg.Sensors, unknown)
+	raw, err := json.Marshal(cfg)
+	check(t, err)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
+	policy, err := a.Recording(t.Context())
+	check(t, err)
 	gateways, err := a.Gateways(t.Context())
 	check(t, err)
 	list, err := a.Sensors(t.Context())
 	check(t, err)
-	if len(gateways) != 1 || gateways[0].Mac != "GW" || list[0].Name != "" {
+	if policy.RecordOnChange || len(gateways) != 1 || gateways[0].Mac != "GW" || list[0].Name != "" {
 		t.Fatal("partial settings update")
 	}
 }
@@ -243,4 +258,39 @@ func TestLifecycleOrder(t *testing.T) {
 		check(t, err)
 		call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
 	}
+}
+
+func TestRecordingIntervalChangesOnSave(t *testing.T) {
+	a := isolated(t)
+	post(t, a, sample(100, 10), 200)
+	c, csrf := signIn(t, a)
+	var data struct{ Settings settings }
+	res := call(t, a, "GET", "/api/admin", "", 200, c, "")
+	check(t, json.Unmarshal(res.Body.Bytes(), &data))
+	save := func(seconds int64, status int) {
+		t.Helper()
+		data.Settings.RecordIntervalSeconds = seconds
+		raw, err := json.Marshal(data.Settings)
+		check(t, err)
+		call(t, a, "POST", "/api/admin/settings", string(raw), status, c, csrf)
+	}
+	save(60, 200)
+	save(-1, 400)
+	save(4294967296, 400)
+	res = call(t, a, "GET", "/api/admin", "", 200, c, "")
+	check(t, json.Unmarshal(res.Body.Bytes(), &data))
+	if data.Settings.RecordIntervalSeconds != 60 {
+		t.Fatal(data.Settings)
+	}
+	post(t, a, sample(120, 12), 200)
+	post(t, a, sample(140, 14), 200)
+	count(t, a, 2)
+	post(t, a, sample(160, 16), 200)
+	count(t, a, 2)
+	post(t, a, sample(161, 17), 200)
+	save(0, 200)
+	post(t, a, sample(162, 18), 200)
+	post(t, a, sample(163, 19), 200)
+	savedTimes(t, a, "AA", 100, 160, 161, 162, 163)
+	count(t, a, 5)
 }

@@ -9,18 +9,25 @@ import (
 )
 
 type Config struct {
-	ID                int64        `json:"id"`
-	Gateway           string       `json:"gateway"`
-	LastPost          int64        `json:"last_post"`
-	Retention         int64        `json:"retention"`
-	Stale             int64        `json:"stale"`
-	Site              string       `json:"site"`
-	Model             string       `json:"model"`
-	Effort            string       `json:"effort"`
-	Secret            []byte       `json:"secret"`
-	InactiveHours     int64        `json:"inactive_hours"`
-	ArchiveDays       int64        `json:"archive_days"`
-	LastAuthorization sql.NullBool `json:"last_authorization"`
+	ID                    int64        `json:"id"`
+	Gateway               string       `json:"gateway"`
+	LastPost              int64        `json:"last_post"`
+	Retention             int64        `json:"retention"`
+	Stale                 int64        `json:"stale"`
+	Site                  string       `json:"site"`
+	Model                 string       `json:"model"`
+	Effort                string       `json:"effort"`
+	Secret                []byte       `json:"secret"`
+	InactiveHours         int64        `json:"inactive_hours"`
+	ArchiveDays           int64        `json:"archive_days"`
+	LastAuthorization     sql.NullBool `json:"last_authorization"`
+	RecordIntervalSeconds int64        `json:"record_interval_seconds"`
+	RecordOnChange        bool         `json:"record_on_change"`
+	MaxIntervalSeconds    int64        `json:"max_interval_seconds"`
+	TemperatureChange     float64      `json:"temperature_change"`
+	HumidityChange        float64      `json:"humidity_change"`
+	PressureChange        float64      `json:"pressure_change"`
+	AccelerationChange    float64      `json:"acceleration_change"`
 }
 
 type Gateway struct {

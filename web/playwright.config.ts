@@ -24,6 +24,7 @@ export default defineConfig({
       RUUVIDASH_GATEWAY: '',
       RUUVIDASH_GATEWAY_AUTHORIZATION: '',
       RUUVIDASH_ACCEL_UNIT: 'g',
+      RUUVIDASH_RECORD_INTERVAL_SECONDS: '0',
       RUUVIDASH_PASSWORD: 'test ä☀',
       OPENAI_API_KEY: '',
     },

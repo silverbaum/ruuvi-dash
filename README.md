@@ -164,7 +164,7 @@ A hidden sensor still records readings. It stays out of public views and AI repo
 | `RUUVIDASH_ACCEL_UNIT` | Incoming acceleration unit, `g` (default) or `mg` |
 | `RUUVIDASH_GATEWAY` | Initial comma-separated allowed gateway MACs (case-insensitive), otherwise pair on first valid packet |
 | `RUUVIDASH_GATEWAY_AUTHORIZATION` | Optional exact Authorization header value for POST /request, checked on every upload when set |
-| `RUUVIDASH_RECORD_INTERVAL_SECONDS` | Minimum seconds between saved history samples per sensor. Default `0` keeps every reading |
+| `RUUVIDASH_RECORD_INTERVAL_SECONDS` | Initial recording interval in seconds per sensor. Default `0` keeps every reading |
 | `RUUVIDASH_LIVE_STALE_SECONDS` | Initial freshness interval, default 600 |
 | `OPENAI_MODEL` | Initial model, default `gpt-5.6-luna`. Choose a model available to your account |
 | `RUUVIDASH_AI_REASONING_EFFORT` | Initial effort, default `low` |
@@ -174,9 +174,21 @@ Initial values seed a new database. Edit them in Settings after startup. Changin
 
 ### Reduce history storage
 
-Set `RUUVIDASH_RECORD_INTERVAL_SECONDS=60` and restart the server (for Compose, edit `.env` and run `docker compose up -d --build`). Each sensor keeps the first reading and then the first reading at least 60 seconds after the last saved sample. Late readings can fill gaps if they are at least 60 seconds from saved samples on both sides.
+At the bottom of **Settings**, choose a **Recording** mode and select **Save changes**. The next gateway packet uses the new settings. Each sensor has its own sampling history.
 
-SQLite also keeps one replaceable live reading per sensor between samples. It appears in charts and counts until the next update. This limits database growth while keeping the dashboard current. Existing history stays intact. Short events between samples can disappear from playback and reports.
+**On change** saves the first reading and then compares each incoming reading to the last saved sample. Small changes accumulate. Any one of these configurable defaults triggers a new sample.
+
+- Temperature changes by at least 0.1 °C in either direction.
+- Relative humidity changes by at least 0.5 percentage points.
+- Pressure changes by at least 0.05 kPa (50 Pa).
+- The acceleration vector changes by at least 0.2 g, including changes in direction. An axis appearing or disappearing also saves a sample.
+- At least 300 seconds have passed since the last saved sample. The server waits for the next reading if the sensor is offline.
+
+**Fixed interval** is the default. Use `0` to keep every reading or `60` for at least one minute between saved samples. Late readings can fill gaps if they respect the interval on both sides. In On change mode, late readings are compared with the preceding saved sample, or the next one if they predate the retained history.
+
+SQLite keeps one replaceable live reading per sensor between samples. It appears in charts and counts until the next update. Sampling preserves existing history and limits future growth. Short events below the thresholds can disappear from playback. Periods of rapid change may contribute more samples to averages.
+
+`RUUVIDASH_RECORD_INTERVAL_SECONDS` in the environment or Compose `.env` sets the initial fixed interval. The server reads it once on database creation or when upgrading a database that lacks the setting. After that, SQLite stores the mode, both intervals and all thresholds.
 
 ## Back up and restore
 

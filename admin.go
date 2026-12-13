@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -146,6 +147,17 @@ type gatewayStatus struct {
 	LastAuthorization *bool  `json:"lastAuthorization"`
 }
 
+func editableConfig(c db.Config) db.ConfigureParams {
+	return db.ConfigureParams{
+		Retention: c.Retention, Stale: c.Stale,
+		InactiveHours: c.InactiveHours, ArchiveDays: c.ArchiveDays,
+		Site: c.Site, Model: c.Model, Effort: c.Effort,
+		RecordIntervalSeconds: c.RecordIntervalSeconds, RecordOnChange: c.RecordOnChange,
+		MaxIntervalSeconds: c.MaxIntervalSeconds, TemperatureChange: c.TemperatureChange,
+		HumidityChange: c.HumidityChange, PressureChange: c.PressureChange, AccelerationChange: c.AccelerationChange,
+	}
+}
+
 func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	c, err := a.Settings(ctx)
@@ -186,11 +198,7 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 		}
 		status[i] = gatewayStatus{Mac: g.Mac, LastPost: g.LastPost, LastAuthorization: lastAuth}
 	}
-	cfg := settings{db.ConfigureParams{
-		Retention: c.Retention, Stale: c.Stale,
-		InactiveHours: c.InactiveHours, ArchiveDays: c.ArchiveDays,
-		Site: c.Site, Model: c.Model, Effort: c.Effort,
-	}, allowed, sensors}
+	cfg := settings{editableConfig(c), allowed, sensors}
 	return respond(w, map[string]any{
 		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
 		"gatewayAuthRequired": a.gatewayAuthorization != "",
@@ -199,12 +207,22 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 
 func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	var x settings
+	x.RecordIntervalSeconds = -1
 	if err := decode(r, &x); err != nil {
 		return err
 	}
 	gateways, err := parseGateways(x.Gateways)
 	if err != nil {
 		return err
+	}
+	if x.RecordIntervalSeconds < 0 || x.RecordIntervalSeconds > math.MaxUint32 {
+		return problem{400, "Enter a recording interval between 0 and 4294967295 seconds"}
+	}
+	if x.MaxIntervalSeconds < 1 || x.MaxIntervalSeconds > math.MaxUint32 {
+		return problem{400, "Enter a maximum interval between 1 and 4294967295 seconds"}
+	}
+	if min(x.TemperatureChange, x.HumidityChange, x.PressureChange, x.AccelerationChange) < 0.000001 {
+		return problem{400, "Change thresholds must be at least 0.000001"}
 	}
 	if x.Stale < 0 || x.Stale > 31536000 || x.Retention < 1 || x.Retention > 3650 ||
 		len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {

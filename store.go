@@ -30,16 +30,11 @@ var migrations embed.FS
 type store struct {
 	*sql.DB
 	*db.Queries
-	path           string
-	accelDivisor   float64
-	recordInterval int64
+	path         string
+	accelDivisor float64
 }
 
 func openStore(path string) (*store, error) {
-	interval, err := strconv.ParseUint(env("RUUVIDASH_RECORD_INTERVAL_SECONDS", "0"), 10, 32)
-	if err != nil {
-		return nil, errors.New("RUUVIDASH_RECORD_INTERVAL_SECONDS must be a non-negative whole number of seconds (0–4294967295)")
-	}
 	divisor := 1.0
 	switch strings.ToLower(env("RUUVIDASH_ACCEL_UNIT", "g")) {
 	case "g":
@@ -61,7 +56,7 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	conn.SetMaxOpenConns(8)
-	s := &store{DB: conn, Queries: db.New(conn), path: abs, accelDivisor: divisor, recordInterval: int64(interval)}
+	s := &store{DB: conn, Queries: db.New(conn), path: abs, accelDivisor: divisor}
 	if err = s.migrate(); err != nil {
 		conn.Close()
 		return nil, err
@@ -120,14 +115,14 @@ func (s *store) migrate() error {
 		if err != nil || stale < 0 || stale > 31536000 {
 			return errors.New("invalid stale interval")
 		}
-		inactive := max(c.InactiveHours, stale/3600+1)
-		err = s.WithTx(tx).Configure(context.Background(), db.ConfigureParams{
-			Retention: c.Retention, Stale: stale,
-			InactiveHours: inactive, ArchiveDays: max(c.ArchiveDays, inactive/24+1),
-			Site:   env("RUUVIDASH_SITE_DESCRIPTION", c.Site),
-			Model:  env("OPENAI_MODEL", env("RUUVIDASH_AI_MODEL", c.Model)),
-			Effort: env("RUUVIDASH_AI_REASONING_EFFORT", c.Effort),
-		})
+		cfg := editableConfig(c)
+		cfg.Stale = stale
+		cfg.InactiveHours = max(c.InactiveHours, stale/3600+1)
+		cfg.ArchiveDays = max(c.ArchiveDays, cfg.InactiveHours/24+1)
+		cfg.Site = env("RUUVIDASH_SITE_DESCRIPTION", c.Site)
+		cfg.Model = env("OPENAI_MODEL", env("RUUVIDASH_AI_MODEL", c.Model))
+		cfg.Effort = env("RUUVIDASH_AI_REASONING_EFFORT", c.Effort)
+		err = s.WithTx(tx).Configure(context.Background(), cfg)
 		if err != nil {
 			return err
 		}
@@ -139,6 +134,15 @@ func (s *store) migrate() error {
 			if err = s.WithTx(tx).AddGateway(context.Background(), mac); err != nil {
 				return err
 			}
+		}
+	}
+	if version < 7 {
+		interval, err := strconv.ParseUint(env("RUUVIDASH_RECORD_INTERVAL_SECONDS", "0"), 10, 32)
+		if err != nil {
+			return errors.New("RUUVIDASH_RECORD_INTERVAL_SECONDS must be a non-negative whole number of seconds (0–4294967295)")
+		}
+		if _, err = tx.Exec("UPDATE config SET record_interval_seconds=? WHERE id=1", interval); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -285,6 +289,10 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 	if count == 0 {
 		return receipt{}, problem{403, "Unknown gateway"}
 	}
+	policy, err := q.Recording(ctx)
+	if err != nil {
+		return receipt{}, err
+	}
 	var inserted int64
 	for _, mac := range macs {
 		t := p.Data.Tags[mac]
@@ -301,7 +309,7 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 			row.Stamp = sql.NullInt64{Int64: int64(*t.Timestamp), Valid: true}
 			row.Measured = int64(*t.Timestamp)
 		}
-		n, err := s.record(ctx, q, row)
+		n, err := record(ctx, q, row, policy)
 		if err != nil {
 			return receipt{}, err
 		}
@@ -321,39 +329,6 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 		return receipt{}, err
 	}
 	return receipt{Status: "success", Data: data, inserted: inserted}, nil
-}
-
-func (s *store) record(ctx context.Context, q *db.Queries, row db.RecordParams) (int64, error) {
-	gap := s.recordInterval
-	if gap == 0 {
-		return q.Record(ctx, row)
-	}
-	latest, err := q.Latest(ctx, row.Mac)
-	if errors.Is(err, sql.ErrNoRows) {
-		return q.Record(ctx, row)
-	}
-	if err != nil {
-		return 0, err
-	}
-
-	// Check both sides so late arrivals can fill gaps without crowding saved samples.
-	nearby, err := q.NearbySample(ctx, db.NearbySampleParams{
-		Mac: row.Mac, LowerBound: row.Measured - gap, UpperBound: row.Measured + gap,
-	})
-	if err != nil {
-		return 0, err
-	}
-	current := row.Measured >= latest.Measured
-	if nearby != 0 && !current {
-		return 0, nil
-	}
-	row.Provisional = nearby != 0
-	// Insert first so a duplicate stamp never evicts the live reading.
-	n, err := q.Record(ctx, row)
-	if err == nil && n > 0 && current && latest.Provisional {
-		err = q.RemoveProvisional(ctx, latest.ID)
-	}
-	return n, err
 }
 
 func (s *store) retain(ctx context.Context, now time.Time) error {

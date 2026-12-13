@@ -55,7 +55,13 @@
     const timer = setTimeout(() => (notice = ''), 4000)
     return () => clearTimeout(timer)
   })
-  let retention = $state(0)
+  const changeFields = [
+    ['temperature_change', 'Temperature (°C)'],
+    ['humidity_change', 'Humidity (percentage points)'],
+    ['pressure_change', 'Pressure (kPa)'],
+    ['acceleration_change', 'Acceleration (g)'],
+  ] as const
+  let savedSettings: Schema['Settings']
   let savedGateways: string[] = []
   let newGateway = $state('')
   let checked = $state(nowSeconds())
@@ -95,7 +101,7 @@
   }
   async function load() {
     admin = await api<Schema['Admin']>('/api/admin')
-    retention = admin.settings.retention
+    savedSettings = { ...admin.settings }
     savedGateways = [...admin.settings.gateways]
     newGateway = ''
     checked = nowSeconds()
@@ -164,7 +170,7 @@
     )
       return
     if (
-      admin!.settings.retention < retention &&
+      admin!.settings.retention < savedSettings.retention &&
       !window.confirm(
         'Reduce retention to ' +
           admin!.settings.retention +
@@ -172,7 +178,14 @@
       )
     )
       return
-    await api('/api/admin/settings', admin!.settings, overview.csrf)
+    const settings = { ...admin!.settings }
+    if (settings.record_on_change) {
+      settings.record_interval_seconds = savedSettings.record_interval_seconds
+    } else {
+      settings.max_interval_seconds = savedSettings.max_interval_seconds
+      for (const [field] of changeFields) settings[field] = savedSettings[field]
+    }
+    await api('/api/admin/settings', settings, overview.csrf)
     await Promise.all([load(), refresh()])
     notice = 'Settings saved'
   }
@@ -226,6 +239,7 @@
   </form>
 {:else if admin}
   <form
+    id="admin-settings"
     class="stack"
     onsubmit={(e) => {
       e.preventDefault()
@@ -449,19 +463,6 @@
               : 'The server does not check the Authorization header.'}
           </p>
         </div>
-        <label>
-          Keep readings for (days)<input
-            type="number"
-            min="1"
-            max="3650"
-            required
-            bind:value={admin.settings.retention}
-          />
-        </label>
-        <p>
-          Automatic cleanup runs at startup and hourly. Reducing this period permanently removes older
-          data.
-        </p>
       </section>
       <section class="panel settings stack">
         <h2>AI analysis</h2>
@@ -481,9 +482,6 @@
           ></textarea>
         </label>
       </section>
-    </div>
-    <div class="save">
-      <button disabled={busy} class="primary"><Save size={16} />Save changes</button>
     </div>
   </form>
   <section class="panel settings stack maintenance">
@@ -537,6 +535,88 @@
       </div>
     {/if}
   </section>
+  <section class="panel settings stack recording" aria-labelledby="recording-title">
+    <h2 id="recording-title">Recording</h2>
+    <p>Choose how much history to keep for each sensor. Live readings always update.</p>
+    <div class="thresholds">
+      <label>
+        Recording mode
+        <select form="admin-settings" bind:value={admin.settings.record_on_change}>
+          <option value={false}>Fixed interval</option>
+          <option value={true}>On change</option>
+        </select>
+      </label>
+      {#if admin.settings.record_on_change}
+        <label>
+          Maximum interval (seconds)
+          <input
+            form="admin-settings"
+            type="number"
+            min="1"
+            max="4294967295"
+            required
+            bind:value={admin.settings.max_interval_seconds}
+          />
+        </label>
+      {:else}
+        <label>
+          Recording interval (seconds)
+          <input
+            form="admin-settings"
+            type="number"
+            min="0"
+            max="4294967295"
+            required
+            bind:value={admin.settings.record_interval_seconds}
+          />
+        </label>
+      {/if}
+    </div>
+    {#if admin.settings.record_on_change}
+      <p>
+        Save a reading when any change below reaches its threshold since the last saved sample. If
+        conditions stay steady, save the first reading at or after the maximum interval.
+      </p>
+      <div class="thresholds">
+        {#each changeFields as [field, label]}
+          <label>
+            {label}
+            <input
+              form="admin-settings"
+              type="number"
+              min="0.000001"
+              step="any"
+              required
+              bind:value={admin.settings[field]}
+            />
+          </label>
+        {/each}
+      </div>
+      <p>Acceleration includes changes in direction, so turning a sensor can trigger a sample.</p>
+    {:else}
+      <p>
+        Use 0 to keep every reading or 60 for one-minute spacing. Short events between samples can be
+        lost.
+      </p>
+    {/if}
+    <label>
+      Keep readings for (days)
+      <input
+        form="admin-settings"
+        type="number"
+        min="1"
+        max="3650"
+        required
+        bind:value={admin.settings.retention}
+      />
+    </label>
+    <p>
+      Automatic cleanup runs at startup and hourly. Reducing this period permanently removes older data.
+    </p>
+  </section>
+  <div class="save">
+    <button form="admin-settings" disabled={busy} class="primary"><Save size={16} />Save changes</button>
+  </div>
 {/if}
 {#if error || notice}<button
     class="toast"
@@ -550,6 +630,10 @@
   </button>{/if}
 
 <style>
+  .recording,
+  .save {
+    margin-top: 16px;
+  }
   .sensor-heading,
   .statusline,
   .sensor-options,

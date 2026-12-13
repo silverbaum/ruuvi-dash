@@ -2,7 +2,14 @@
 SELECT * FROM config WHERE id=1;
 
 -- name: Configure :exec
-UPDATE config SET retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1;
+UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
+    temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
+    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1;
+
+-- name: Recording :one
+SELECT record_interval_seconds, record_on_change, max_interval_seconds,
+    temperature_change, humidity_change, pressure_change, acceleration_change
+FROM config WHERE id=1;
 
 -- name: AcceptGateway :execrows
 INSERT INTO gateways(mac, last_post, last_authorization)
@@ -29,6 +36,14 @@ ON CONFLICT(mac) DO NOTHING;
 -- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING;
+
+-- name: PreviousSample :one
+SELECT * FROM readings WHERE mac=? AND measured<=? AND NOT provisional
+ORDER BY measured DESC,id DESC LIMIT 1;
+
+-- name: NextSample :one
+SELECT * FROM readings WHERE mac=? AND measured>? AND NOT provisional
+ORDER BY measured,id LIMIT 1;
 
 -- name: NearbySample :one
 SELECT EXISTS (

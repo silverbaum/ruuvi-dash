@@ -143,6 +143,9 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByText(/No Authorization header/)).toBeVisible()
+  const interval = page.getByLabel('Recording interval (seconds)')
+  await expect(interval).toHaveValue('0')
+  await interval.fill('60')
   await page.getByPlaceholder('Display name').fill('Office')
   await page.getByLabel('Add gateway MAC').fill('gw2')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
@@ -170,6 +173,8 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await expect(page.getByPlaceholder('Display name')).toHaveValue('Office')
   await expect(page.locator('.gateway-item')).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await expect(interval).toHaveValue('60')
+  await interval.fill('0')
   await page.getByLabel('Remove gateway GW2').click()
   await page.getByText('Save changes').click()
   await expect(page.getByText('Settings saved')).toBeVisible()
@@ -313,4 +318,71 @@ test('temporary sensors in Overview, Explore and Settings', async ({ page, reque
     'datetime',
     new Date((now - 1) * 1000).toISOString(),
   )
+})
+
+test('change-based recording keeps the live value and saves threshold crossings', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByLabel('Password').fill('test ä☀')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  const recording = page.getByRole('region', { name: 'Recording', exact: true })
+  const mode = recording.getByLabel('Recording mode')
+  await mode.selectOption({ label: 'On change' })
+  const maximum = recording.getByLabel('Maximum interval')
+  await expect(maximum).toHaveValue('300')
+  const thresholds = [
+    ['Temperature', '0.1', '0.25'],
+    ['Humidity', '0.5', '2'],
+    ['Pressure', '0.05', '0.12'],
+    ['Acceleration', '0.2', '0.3'],
+  ]
+  for (const [label, initial, value] of thresholds) {
+    await expect(recording.getByLabel(label)).toHaveValue(initial)
+    await recording.getByLabel(label).fill(value)
+  }
+  await maximum.fill('0')
+  await page.getByText('Save changes').click()
+  expect(await maximum.evaluate((el) => el.matches(':invalid'))).toBe(true)
+  await maximum.fill('120')
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.reload()
+  await expect(maximum).toHaveValue('120')
+  for (const [label, , value] of thresholds) await expect(recording.getByLabel(label)).toHaveValue(value)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+
+  const start = Math.floor(Date.now() / 1000) - 150
+  for (const [seconds, temperature] of [
+    [0, 20],
+    [1, 20.15],
+    [2, 20.25],
+    [3, 20.3],
+    [122, 20.35],
+  ]) {
+    const tag = {
+      id: 'ChangeTest',
+      timestamp: start + seconds,
+      temperature,
+      humidity: 50,
+      pressure: 101325,
+    }
+    const result = await request.post('/request', {
+      data: { data: { gw_mac: 'GW', tags: { ChangeTest: tag } } },
+    })
+    expect(result.status()).toBe(200)
+    expect((await result.json()).data.ChangeTest.temperature).toBe(temperature)
+  }
+  await page.getByText('Refresh diagnostics').click()
+  await expect(page.locator('.sensor-item').filter({ hasText: 'ChangeTest' })).toContainText(
+    '3 readings retained',
+  )
+  await maximum.fill('')
+  await mode.selectOption({ label: 'Fixed interval' })
+  await expect(recording.getByLabel('Recording interval')).toHaveValue('0')
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
 })

@@ -229,7 +229,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 6 {
+	if version != 8 {
 		t.Fatal(version)
 	}
 }
@@ -358,7 +358,13 @@ func TestGatewayMigrationFromV4(t *testing.T) {
 	}
 
 	pairedPath := setupV4(t, `UPDATE config SET gateway=' aa:bb:cc ', last_post=1700000123, last_authorization=1 WHERE id=1;`)
-	a := boot(t, pairedPath, "")
+	t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", "90")
+	a := bootWithInterval(t, pairedPath, "")
+	policy, err := a.Recording(t.Context())
+	check(t, err)
+	if policy.RecordIntervalSeconds != 90 || policy.RecordOnChange || policy.MaxIntervalSeconds != 300 {
+		t.Fatal("upgrade lost recording interval", policy)
+	}
 	gateways, err := a.Gateways(t.Context())
 	check(t, err)
 	if len(gateways) != 1 || gateways[0].Mac != "AA:BB:CC" || gateways[0].LastPost != 1700000123 ||
@@ -394,6 +400,7 @@ func TestRecordInterval(t *testing.T) {
 	count(t, a, 2)
 	check(t, a.Close())
 
+	t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", "invalid-after-first-start")
 	a = bootWithInterval(t, path, "")
 	r, err := a.Latest(t.Context(), "AA")
 	check(t, err)

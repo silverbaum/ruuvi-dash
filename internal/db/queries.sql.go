@@ -76,22 +76,38 @@ func (q *Queries) AddGateway(ctx context.Context, mac string) error {
 }
 
 const configure = `-- name: Configure :exec
-UPDATE config SET retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1
+UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
+    temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
+    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1
 `
 
 type ConfigureParams struct {
-	Retention     int64  `json:"retention"`
-	Stale         int64  `json:"stale"`
-	InactiveHours int64  `json:"inactive_hours"`
-	ArchiveDays   int64  `json:"archive_days"`
-	Site          string `json:"site"`
-	Model         string `json:"model"`
-	Effort        string `json:"effort"`
+	Retention             int64   `json:"retention"`
+	RecordIntervalSeconds int64   `json:"record_interval_seconds"`
+	RecordOnChange        bool    `json:"record_on_change"`
+	MaxIntervalSeconds    int64   `json:"max_interval_seconds"`
+	TemperatureChange     float64 `json:"temperature_change"`
+	HumidityChange        float64 `json:"humidity_change"`
+	PressureChange        float64 `json:"pressure_change"`
+	AccelerationChange    float64 `json:"acceleration_change"`
+	Stale                 int64   `json:"stale"`
+	InactiveHours         int64   `json:"inactive_hours"`
+	ArchiveDays           int64   `json:"archive_days"`
+	Site                  string  `json:"site"`
+	Model                 string  `json:"model"`
+	Effort                string  `json:"effort"`
 }
 
 func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 	_, err := q.db.ExecContext(ctx, configure,
 		arg.Retention,
+		arg.RecordIntervalSeconds,
+		arg.RecordOnChange,
+		arg.MaxIntervalSeconds,
+		arg.TemperatureChange,
+		arg.HumidityChange,
+		arg.PressureChange,
+		arg.AccelerationChange,
 		arg.Stale,
 		arg.InactiveHours,
 		arg.ArchiveDays,
@@ -287,6 +303,38 @@ func (q *Queries) NearbySample(ctx context.Context, arg NearbySampleParams) (int
 	return column_1, err
 }
 
+const nextSample = `-- name: NextSample :one
+SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id, provisional FROM readings WHERE mac=? AND measured>? AND NOT provisional
+ORDER BY measured,id LIMIT 1
+`
+
+type NextSampleParams struct {
+	Mac      string `json:"mac"`
+	Measured int64  `json:"measured"`
+}
+
+func (q *Queries) NextSample(ctx context.Context, arg NextSampleParams) (Reading, error) {
+	row := q.db.QueryRowContext(ctx, nextSample, arg.Mac, arg.Measured)
+	var i Reading
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Stamp,
+		&i.Measured,
+		&i.Received,
+		&i.Temperature,
+		&i.Humidity,
+		&i.Pressure,
+		&i.AccelX,
+		&i.AccelY,
+		&i.AccelZ,
+		&i.Acceleration,
+		&i.TagID,
+		&i.Provisional,
+	)
+	return i, err
+}
+
 const preview = `-- name: Preview :one
 SELECT count(*) FROM readings WHERE measured < ?
 `
@@ -296,6 +344,38 @@ func (q *Queries) Preview(ctx context.Context, measured int64) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const previousSample = `-- name: PreviousSample :one
+SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id, provisional FROM readings WHERE mac=? AND measured<=? AND NOT provisional
+ORDER BY measured DESC,id DESC LIMIT 1
+`
+
+type PreviousSampleParams struct {
+	Mac      string `json:"mac"`
+	Measured int64  `json:"measured"`
+}
+
+func (q *Queries) PreviousSample(ctx context.Context, arg PreviousSampleParams) (Reading, error) {
+	row := q.db.QueryRowContext(ctx, previousSample, arg.Mac, arg.Measured)
+	var i Reading
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Stamp,
+		&i.Measured,
+		&i.Received,
+		&i.Temperature,
+		&i.Humidity,
+		&i.Pressure,
+		&i.AccelX,
+		&i.AccelY,
+		&i.AccelZ,
+		&i.Acceleration,
+		&i.TagID,
+		&i.Provisional,
+	)
+	return i, err
 }
 
 const prune = `-- name: Prune :execrows
@@ -351,6 +431,37 @@ func (q *Queries) Record(ctx context.Context, arg RecordParams) (int64, error) {
 	return result.RowsAffected()
 }
 
+const recording = `-- name: Recording :one
+SELECT record_interval_seconds, record_on_change, max_interval_seconds,
+    temperature_change, humidity_change, pressure_change, acceleration_change
+FROM config WHERE id=1
+`
+
+type RecordingRow struct {
+	RecordIntervalSeconds int64   `json:"record_interval_seconds"`
+	RecordOnChange        bool    `json:"record_on_change"`
+	MaxIntervalSeconds    int64   `json:"max_interval_seconds"`
+	TemperatureChange     float64 `json:"temperature_change"`
+	HumidityChange        float64 `json:"humidity_change"`
+	PressureChange        float64 `json:"pressure_change"`
+	AccelerationChange    float64 `json:"acceleration_change"`
+}
+
+func (q *Queries) Recording(ctx context.Context) (RecordingRow, error) {
+	row := q.db.QueryRowContext(ctx, recording)
+	var i RecordingRow
+	err := row.Scan(
+		&i.RecordIntervalSeconds,
+		&i.RecordOnChange,
+		&i.MaxIntervalSeconds,
+		&i.TemperatureChange,
+		&i.HumidityChange,
+		&i.PressureChange,
+		&i.AccelerationChange,
+	)
+	return i, err
+}
+
 const register = `-- name: Register :exec
 INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))
 ON CONFLICT(mac) DO NOTHING
@@ -404,7 +515,7 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 }
 
 const settings = `-- name: Settings :one
-SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_hours, archive_days, last_authorization FROM config WHERE id=1
+SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_hours, archive_days, last_authorization, record_interval_seconds, record_on_change, max_interval_seconds, temperature_change, humidity_change, pressure_change, acceleration_change FROM config WHERE id=1
 `
 
 func (q *Queries) Settings(ctx context.Context) (Config, error) {
@@ -423,6 +534,13 @@ func (q *Queries) Settings(ctx context.Context) (Config, error) {
 		&i.InactiveHours,
 		&i.ArchiveDays,
 		&i.LastAuthorization,
+		&i.RecordIntervalSeconds,
+		&i.RecordOnChange,
+		&i.MaxIntervalSeconds,
+		&i.TemperatureChange,
+		&i.HumidityChange,
+		&i.PressureChange,
+		&i.AccelerationChange,
 	)
 	return i, err
 }
