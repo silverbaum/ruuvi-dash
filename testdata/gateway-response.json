@@ -1,0 +1,23 @@
+{
+  "data": {
+    "12:AB:34": {
+      "accelX": null,
+      "accelY": null,
+      "accelZ": null,
+      "humidity": 74.0,
+      "id": "12:AB:34",
+      "pressure": 101.325,
+      "temperature": -6.1
+    },
+    "34:BC:45": {
+      "accelX": null,
+      "accelY": null,
+      "accelZ": null,
+      "humidity": 48.0,
+      "id": "34:BC:45",
+      "pressure": 99.58,
+      "temperature": 21.5
+    }
+  },
+  "status": "success"
+}

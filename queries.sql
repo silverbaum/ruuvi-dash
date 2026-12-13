@@ -1,0 +1,50 @@
+-- name: Settings :one
+SELECT * FROM config WHERE id=1;
+
+-- name: Configure :exec
+UPDATE config SET gateway=?, retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1;
+
+-- name: AcceptGateway :execrows
+UPDATE config SET gateway=sqlc.arg(gateway), last_post=sqlc.arg(last_post), last_authorization=sqlc.arg(last_authorization) WHERE id=1 AND (gateway='' OR gateway=sqlc.arg(gateway));
+
+-- name: Register :exec
+INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))
+ON CONFLICT(mac) DO NOTHING;
+
+-- name: Record :execrows
+INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id)
+VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING;
+
+-- name: EditSensor :execrows
+UPDATE sensors SET name=?, position=?, hidden=?, pinned=? WHERE mac=?;
+
+-- name: Sensors :many
+SELECT * FROM sensors ORDER BY position,mac;
+
+-- name: Latest :one
+SELECT * FROM readings WHERE mac=? ORDER BY measured DESC,id DESC LIMIT 1;
+
+-- name: Prune :execrows
+DELETE FROM readings WHERE measured < ?;
+
+-- name: Preview :one
+SELECT count(*) FROM readings WHERE measured < ?;
+
+-- name: Diagnostics :one
+SELECT CAST(COALESCE(sum(samples),0) AS INTEGER) AS samples,
+       CAST(COALESCE((SELECT MIN(measured) FROM readings),0) AS INTEGER) AS oldest
+FROM sensor_activity;
+
+-- name: Activity :many
+SELECT * FROM sensor_activity ORDER BY mac;
+
+-- name: ForgetSensor :execrows
+DELETE FROM sensors WHERE mac=? AND NOT EXISTS (SELECT 1 FROM readings WHERE readings.mac=sensors.mac);
+
+-- name: GatewaySnapshot :many
+SELECT s.mac, CAST(COALESCE(r.tag_id,s.mac) AS TEXT) AS tag_id,
+       r.temperature, r.humidity, r.pressure
+FROM sensors s JOIN readings r ON r.id=(
+    SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1
+)
+WHERE NOT s.hidden;

@@ -1,13 +1,22 @@
+name: ruuvi-dash-v2
 services:
   ruuvi-dash:
     build: .
     ports:
-      - "8000:8000"
+      - "${RUUVIDASH_PORT:-8000}:8000"
+    restart: unless-stopped
     environment:
-      RUUVIDASH_DATABASE_PATH: /data/ruuvidata.db
       RUUVIDASH_PASSWORD: ${RUUVIDASH_PASSWORD:-}
+      RUUVIDASH_SECRET_KEY: ${RUUVIDASH_SECRET_KEY:-}
+      RUUVIDASH_GATEWAY: ${RUUVIDASH_GATEWAY:-}
+      RUUVIDASH_GATEWAY_AUTHORIZATION: ${RUUVIDASH_GATEWAY_AUTHORIZATION:-}
+      RUUVIDASH_ACCEL_UNIT: ${RUUVIDASH_ACCEL_UNIT:-g}
+      RUUVIDASH_LIVE_STALE_SECONDS: ${RUUVIDASH_LIVE_STALE_SECONDS:-600}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      RUUVIDASH_AI_REASONING_EFFORT: ${RUUVIDASH_AI_REASONING_EFFORT:-low}
+      RUUVIDASH_SITE_DESCRIPTION: ${RUUVIDASH_SITE_DESCRIPTION:-}
     volumes:
-      - ruuvi-data:/data
-
+      - ruuvi-v2:/data
 volumes:
-  ruuvi-data:
+  ruuvi-v2:

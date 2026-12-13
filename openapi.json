@@ -1,0 +1,1236 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Ruuvi Dash",
+    "version": "2.0.0"
+  },
+  "paths": {
+    "/request": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or decoded packet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unknown gateway or invalid gateway credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Storage error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Packet"
+              }
+            }
+          }
+        },
+        "description": "Decoded gateway upload. Requires the paired gw_mac. An exact Authorization header is also required when configured on the server.",
+        "security": [
+          {},
+          {
+            "gatewayAuthorization": []
+          }
+        ]
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/history": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Bucket"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "temperature",
+                "humidity",
+                "pressure",
+                "acceleration",
+                "accelX",
+                "accelY",
+                "accelZ",
+                "dewPoint"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "/api/events": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/login": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Ruuvi-Login",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/admin": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Admin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/settings": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/admin/prune": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Count"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Prune"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/admin/backup": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/vnd.sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyze": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Insight"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/explore": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/Timeline"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/admin/forget": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mac"
+                ],
+                "properties": {
+                  "mac": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Tag": {
+        "type": "object",
+        "required": [
+          "id",
+          "temperature",
+          "humidity",
+          "pressure"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "number"
+          },
+          "pressure": {
+            "type": "number"
+          },
+          "accelX": {
+            "type": "number",
+            "nullable": true,
+            "description": "Signed acceleration in the configured gateway unit (default g)"
+          },
+          "accelY": {
+            "type": "number",
+            "nullable": true,
+            "description": "Signed acceleration in the configured gateway unit (default g)"
+          },
+          "accelZ": {
+            "type": "number",
+            "nullable": true,
+            "description": "Signed acceleration in the configured gateway unit (default g)"
+          },
+          "timestamp": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "Gateway": {
+        "type": "object",
+        "required": [
+          "gw_mac",
+          "tags"
+        ],
+        "properties": {
+          "gw_mac": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Tag"
+            }
+          }
+        }
+      },
+      "Packet": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Gateway"
+          }
+        }
+      },
+      "Accepted": {
+        "type": "object",
+        "required": [
+          "status",
+          "data"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "success"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GatewayReading"
+            }
+          }
+        }
+      },
+      "Point": {
+        "type": "object",
+        "required": [
+          "time",
+          "temperature",
+          "humidity",
+          "pressure",
+          "accelX",
+          "accelY",
+          "accelZ",
+          "acceleration",
+          "dewPoint"
+        ],
+        "properties": {
+          "time": {
+            "type": "integer"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "number"
+          },
+          "pressure": {
+            "type": "number"
+          },
+          "accelX": {
+            "type": "number",
+            "nullable": true,
+            "description": "X axis in g"
+          },
+          "accelY": {
+            "type": "number",
+            "nullable": true,
+            "description": "Y axis in g"
+          },
+          "accelZ": {
+            "type": "number",
+            "nullable": true,
+            "description": "Z axis in g"
+          },
+          "acceleration": {
+            "type": "number",
+            "nullable": true,
+            "description": "Magnitude including gravity in g"
+          },
+          "dewPoint": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "Bucket": {
+        "type": "object",
+        "required": [
+          "time",
+          "temperature",
+          "humidity",
+          "pressure",
+          "low",
+          "high",
+          "count",
+          "mean"
+        ],
+        "properties": {
+          "time": {
+            "type": "integer"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "number"
+          },
+          "pressure": {
+            "type": "number"
+          },
+          "low": {
+            "type": "number"
+          },
+          "high": {
+            "type": "number"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "mean": {
+            "type": "number",
+            "description": "Mean of the selected metric across readings with a value, in g for acceleration"
+          }
+        }
+      },
+      "SensorConfig": {
+        "type": "object",
+        "required": [
+          "mac",
+          "name",
+          "position",
+          "hidden",
+          "pinned"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Sensor": {
+        "type": "object",
+        "required": [
+          "mac",
+          "name",
+          "position",
+          "hidden",
+          "latest",
+          "pinned"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "latest": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              }
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "required": [
+          "sensors",
+          "stale",
+          "enabled",
+          "csrf",
+          "ai",
+          "now",
+          "inactive_hours",
+          "archive_days"
+        ],
+        "properties": {
+          "sensors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sensor"
+            }
+          },
+          "stale": {
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "csrf": {
+            "type": "string"
+          },
+          "ai": {
+            "type": "boolean"
+          },
+          "now": {
+            "type": "integer"
+          },
+          "inactive_hours": {
+            "type": "integer"
+          },
+          "archive_days": {
+            "type": "integer"
+          }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "required": [
+          "gateway",
+          "retention",
+          "stale",
+          "site",
+          "model",
+          "effort",
+          "sensors",
+          "inactive_hours",
+          "archive_days"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string"
+          },
+          "retention": {
+            "type": "integer"
+          },
+          "stale": {
+            "type": "integer"
+          },
+          "site": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SensorConfig"
+            }
+          },
+          "inactive_hours": {
+            "type": "integer"
+          },
+          "archive_days": {
+            "type": "integer"
+          }
+        }
+      },
+      "Admin": {
+        "type": "object",
+        "required": [
+          "settings",
+          "lastPost",
+          "samples",
+          "oldest",
+          "bytes",
+          "activity",
+          "gatewayAuthRequired",
+          "lastAuthorization"
+        ],
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "lastPost": {
+            "type": "integer"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "oldest": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            }
+          },
+          "gatewayAuthRequired": {
+            "type": "boolean"
+          },
+          "lastAuthorization": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "Prune": {
+        "type": "object",
+        "required": [
+          "before",
+          "confirm"
+        ],
+        "properties": {
+          "before": {
+            "type": "integer"
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Count": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "Login": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "OK": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Insight": {
+        "type": "object",
+        "required": [
+          "analysis",
+          "deviation"
+        ],
+        "properties": {
+          "analysis": {
+            "type": "string"
+          },
+          "deviation": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "message",
+          "status"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "required": [
+          "kind",
+          "start",
+          "time",
+          "amount"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cooling",
+              "humidity",
+              "gap",
+              "rotation",
+              "motion"
+            ]
+          },
+          "start": {
+            "type": "integer"
+          },
+          "time": {
+            "type": "integer"
+          },
+          "amount": {
+            "type": "number"
+          }
+        }
+      },
+      "Frame": {
+        "type": "object",
+        "required": [
+          "time",
+          "accelX",
+          "accelY",
+          "accelZ"
+        ],
+        "properties": {
+          "time": {
+            "type": "integer"
+          },
+          "accelX": {
+            "type": "number"
+          },
+          "accelY": {
+            "type": "number"
+          },
+          "accelZ": {
+            "type": "number"
+          }
+        }
+      },
+      "Distribution": {
+        "type": "object",
+        "required": [
+          "count",
+          "low",
+          "mean",
+          "high",
+          "sd"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "low": {
+            "type": "number"
+          },
+          "mean": {
+            "type": "number"
+          },
+          "high": {
+            "type": "number"
+          },
+          "sd": {
+            "type": "number"
+          }
+        }
+      },
+      "Timeline": {
+        "type": "object",
+        "required": [
+          "samples",
+          "stats",
+          "events",
+          "omitted",
+          "frames"
+        ],
+        "properties": {
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            }
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Distribution"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "omitted": {
+            "type": "integer"
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Frame"
+            }
+          }
+        }
+      },
+      "Activity": {
+        "type": "object",
+        "required": [
+          "mac",
+          "first",
+          "last",
+          "samples"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "first": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          },
+          "samples": {
+            "type": "integer"
+          }
+        }
+      },
+      "GatewayReading": {
+        "type": "object",
+        "required": [
+          "id",
+          "temperature",
+          "humidity",
+          "pressure",
+          "accelX",
+          "accelY",
+          "accelZ"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "number"
+          },
+          "pressure": {
+            "type": "number",
+            "description": "Pressure in kPa"
+          },
+          "accelX": {
+            "type": "number",
+            "nullable": true,
+            "description": "Always null in the legacy acknowledgement."
+          },
+          "accelY": {
+            "type": "number",
+            "nullable": true,
+            "description": "Always null in the legacy acknowledgement."
+          },
+          "accelZ": {
+            "type": "number",
+            "nullable": true,
+            "description": "Always null in the legacy acknowledgement."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "gatewayAuthorization": {
+        "type": "apiKey",
+        "name": "Authorization",
+        "in": "header",
+        "description": "Entire configured Authorization header value, including any scheme."
+      }
+    }
+  }
+}

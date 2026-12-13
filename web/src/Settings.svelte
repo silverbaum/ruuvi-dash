@@ -1,0 +1,558 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import {
+    ArrowUp,
+    ArrowDown,
+    Eye,
+    EyeOff,
+    LogOut,
+    Download,
+    LockKeyhole,
+    Save,
+    Trash2,
+  } from '@lucide/svelte'
+  import { api, age, sensorStatus, nowSeconds, type Schema } from './data'
+  let {
+    overview,
+    refresh,
+    now,
+    openHistory,
+  }: {
+    openHistory: (mac: string) => void
+    now: number
+    overview: Schema['Overview']
+    refresh: () => Promise<void>
+  } = $props()
+  let admin = $state<Schema['Admin']>()
+  let password = $state(''),
+    error = $state(''),
+    notice = $state(''),
+    busy = $state(false)
+  let filter = $state('All')
+  const filters = ['All', 'Online', 'Offline', 'Inactive', 'Archived', 'Hidden']
+  let activity = $derived(new Map(admin?.activity.map((row) => [row.mac, row])))
+  let rows = $derived(
+    admin?.settings.sensors.map((sensor, index) => {
+      const record = activity.get(sensor.mac)
+      return {
+        sensor,
+        index,
+        record,
+        status: sensorStatus(record?.samples ? record.last : undefined, now, overview),
+      }
+    }) ?? [],
+  )
+  function matches(row: (typeof rows)[number], group: string) {
+    return group === 'All' || (group === 'Hidden' ? row.sensor.hidden : row.status === group)
+  }
+  let days = $state(90)
+  let planned = $state<{ count: number; before: number }>()
+  $effect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => (notice = ''), 4000)
+    return () => clearTimeout(timer)
+  })
+  let retention = $state(0)
+  let savedGateway = ''
+  let checked = $state(nowSeconds())
+  async function action(work: () => Promise<void>) {
+    error = ''
+    notice = ''
+    busy = true
+    try {
+      await work()
+    } catch (e) {
+      error = (e as Error).message
+    } finally {
+      busy = false
+    }
+  }
+  async function load() {
+    admin = await api<Schema['Admin']>('/api/admin')
+    retention = admin.settings.retention
+    savedGateway = admin.settings.gateway
+    checked = nowSeconds()
+  }
+  onMount(() => {
+    if (overview.csrf) action(load)
+  })
+  async function refreshDiagnostics(signal?: AbortSignal) {
+    const result = await api<Schema['Admin']>('/api/admin', undefined, '', signal)
+    if (!admin || signal?.aborted) return
+    // Keep unsaved names, order and visibility while the gateway adds tags.
+    const settings = admin.settings
+    if (settings.gateway === savedGateway) settings.gateway = result.settings.gateway
+    savedGateway = result.settings.gateway
+    const known = new Set(settings.sensors.map((s) => s.mac))
+    const incoming = new Set(result.settings.sensors.map((s) => s.mac))
+    settings.sensors = [
+      ...settings.sensors.filter((s) => incoming.has(s.mac)),
+      ...result.settings.sensors.filter((s) => !known.has(s.mac)),
+    ]
+    if (!settings.sensors.length) filter = 'All'
+    admin = { ...result, settings }
+    checked = nowSeconds()
+  }
+  $effect(() => {
+    if (!overview.csrf || busy) return
+    const controller = new AbortController()
+    void refreshDiagnostics(controller.signal).catch((e) => {
+      if (!controller.signal.aborted) error = e.message
+    })
+    return () => controller.abort()
+  })
+  async function forget(mac: string) {
+    if (
+      !window.confirm(
+        'Forget ' +
+          mac +
+          '? This clears its name and settings. If it returns it will appear as a new tag.',
+      )
+    )
+      return
+    await api('/api/admin/forget', { mac }, overview.csrf)
+    await Promise.all([refreshDiagnostics(), refresh()])
+    notice = 'Sensor forgotten'
+  }
+  async function login() {
+    await api('/api/login', { password })
+    password = ''
+    await refresh()
+    if (!overview.csrf) throw new Error('Use HTTPS or localhost to sign in.')
+    await load()
+  }
+  async function logout() {
+    await api('/api/logout', {}, overview.csrf)
+    admin = undefined
+    await refresh()
+  }
+  async function save() {
+    if (
+      admin!.settings.retention < retention &&
+      !window.confirm(
+        'Reduce retention to ' +
+          admin!.settings.retention +
+          ' days? Older readings will be permanently deleted during cleanup.',
+      )
+    )
+      return
+    await api('/api/admin/settings', admin!.settings, overview.csrf)
+    await Promise.all([load(), refresh()])
+    notice = 'Settings saved'
+  }
+  function move(i: number, direction: number) {
+    const list = admin!.settings.sensors
+    const [item] = list.splice(i, 1)
+    list.splice(i + direction, 0, item)
+  }
+  async function prune(confirm: boolean) {
+    const before = planned?.before ?? nowSeconds() - days * 86400
+    const { count } = await api<Schema['Count']>('/api/admin/prune', { before, confirm }, overview.csrf)
+    if (confirm) {
+      notice = count + ' readings deleted'
+      planned = undefined
+      await Promise.all([load(), refresh()])
+    } else {
+      planned = { count, before }
+    }
+  }
+</script>
+
+<div class="heading">
+  <div>
+    <h1>Settings</h1>
+    <p>Manage your sensors and gateway.</p>
+  </div>
+  {#if overview.csrf}<button class="secondary" onclick={() => action(logout)}>
+      <LogOut size={16} />Sign out
+    </button>{/if}
+</div>
+{#if !overview.enabled}
+  <div class="empty panel">
+    <LockKeyhole size={32} />
+    <h2>Settings are locked</h2>
+    <p>Set <code>RUUVIDASH_PASSWORD</code> on the server to enable administration.</p>
+  </div>
+{:else if !overview.csrf}
+  <form
+    class="panel login stack"
+    onsubmit={(e) => {
+      e.preventDefault()
+      action(login)
+    }}
+  >
+    <LockKeyhole size={24} />
+    <h2>Admin sign in</h2>
+    <label>
+      Password<input type="password" required autocomplete="current-password" bind:value={password} />
+    </label>
+    <button class="primary" disabled={busy}>Sign in</button>
+  </form>
+{:else if admin}
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault()
+      action(save)
+    }}
+  >
+    <section class="panel settings stack">
+      <div class="sensor-heading">
+        <h2>Sensors</h2>
+        {#if rows.length}
+          <select aria-label="Filter sensors" bind:value={filter}>
+            {#each filters as group}
+              <option value={group}>{group} ({rows.filter((row) => matches(row, group)).length})</option>
+            {/each}
+          </select>
+        {/if}
+      </div>
+      <p>
+        Hidden tags keep recording and stay out of public views and analysis. Select <strong>
+          Always show
+        </strong> to keep a visible tag on Overview when it stops reporting.
+      </p>
+      {#each rows.filter( (row) => matches(row, filter) ) as { sensor: s, index: i, record, status } (s.mac)}
+        <div class="sensor-item">
+          <div class="sensor-edit row">
+            <label>
+              <span>{s.mac}</span><input
+                type="text"
+                placeholder="Display name"
+                maxlength="80"
+                bind:value={s.name}
+              />
+            </label>
+            {#if filter === 'All'}
+              <button
+                type="button"
+                class="icon"
+                aria-label={'Move ' + s.mac + ' up'}
+                disabled={i === 0}
+                onclick={() => move(i, -1)}
+              >
+                <ArrowUp size={17} />
+              </button>
+              <button
+                type="button"
+                class="icon"
+                aria-label={'Move ' + s.mac + ' down'}
+                disabled={i === admin.settings.sensors.length - 1}
+                onclick={() => move(i, 1)}
+              >
+                <ArrowDown size={17} />
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="icon"
+              aria-label={(s.hidden ? 'Show ' : 'Hide ') + s.mac}
+              onclick={() => (s.hidden = !s.hidden)}
+            >
+              {#if s.hidden}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
+            </button>
+          </div>
+          <div class="reading">
+            <div class="statusline">
+              <strong class:online={status === 'Online'} class:offline={status === 'Offline'}>
+                {status}
+              </strong>
+              {#if s.hidden}<strong>Hidden</strong>{/if}
+              {#if record}<span>{age(record.last, now)}</span>{/if}
+            </div>
+            <div>
+              Last reading
+              {#if record}
+                <time datetime={new Date(record.last * 1000).toISOString()}>
+                  {new Date(record.last * 1000).toLocaleString()}
+                </time>
+              {:else}unknown{/if}
+            </div>
+            <div>
+              {#if record}First {new Date(record.first * 1000).toLocaleDateString()} ·
+              {/if}
+              {(record?.samples ?? 0).toLocaleString()}
+              {record?.samples === 1 ? 'reading' : 'readings'} retained
+            </div>
+          </div>
+          <div class="sensor-options">
+            <label>
+              <input
+                type="checkbox"
+                aria-label={'Always show ' + s.mac}
+                bind:checked={s.pinned}
+                disabled={s.hidden}
+              />
+              Always show
+            </label>
+            {#if record?.samples && !s.hidden}
+              <button type="button" class="link" onclick={() => openHistory(s.mac)}>View history</button>
+            {:else if !record?.samples}
+              <button
+                type="button"
+                class="link"
+                disabled={busy}
+                onclick={() => action(() => forget(s.mac))}
+              >
+                Forget sensor
+              </button>
+            {/if}
+          </div>
+        </div>
+      {:else}
+        {#if rows.length}<p>No sensors match this filter.</p>
+        {:else}<p>No sensors yet. Send a reading to <code>/request</code>.</p>{/if}
+      {/each}
+    </section>
+    <section class="panel settings stack">
+      <h2>Sensor lifecycle</h2>
+      <p>
+        Offline tags stay on Overview until they move to Inactive sensors. Archived tags stay in Settings
+        and Explore. Fresh readings bring them back automatically.
+      </p>
+      <div class="thresholds">
+        <label>
+          Mark offline after (seconds)<input
+            type="number"
+            min="0"
+            max="31536000"
+            required
+            bind:value={admin.settings.stale}
+          />
+        </label>
+        <label>
+          Move to inactive after (hours)<input
+            type="number"
+            min={Math.floor(admin.settings.stale / 3600) + 1}
+            max="87599"
+            required
+            bind:value={admin.settings.inactive_hours}
+          />
+        </label>
+        <label>
+          Archive after (days)<input
+            type="number"
+            min={Math.floor(admin.settings.inactive_hours / 24) + 1}
+            max="3650"
+            required
+            bind:value={admin.settings.archive_days}
+          />
+        </label>
+      </div>
+      <p>
+        All intervals start at the last measurement. Archiving keeps the data until the retention period
+        expires.
+      </p>
+    </section>
+    <div class="two">
+      <section class="panel settings stack">
+        <h2>Gateway</h2>
+        <label>
+          Allowed gateway MAC<input
+            bind:value={admin.settings.gateway}
+            maxlength="128"
+            placeholder="Pair on next request"
+          />
+        </label>
+        <p>
+          A blank address pairs the next gateway that sends a valid packet. A MAC address alone cannot
+          verify the sender.
+        </p>
+        <div>
+          <h3>Gateway authorization</h3>
+          <p>
+            {admin.gatewayAuthRequired
+              ? 'The server requires a matching Authorization header.'
+              : 'The server does not check the Authorization header.'}
+            {#if admin.lastAuthorization != null}
+              {admin.lastAuthorization
+                ? 'The last accepted packet included this header.'
+                : 'The last accepted packet arrived without this header.'}
+            {/if}
+          </p>
+        </div>
+        <label>
+          Keep readings for (days)<input
+            type="number"
+            min="1"
+            max="3650"
+            required
+            bind:value={admin.settings.retention}
+          />
+        </label>
+        <p>
+          Automatic cleanup runs at startup and hourly. Reducing this period permanently removes older
+          data.
+        </p>
+      </section>
+      <section class="panel settings stack">
+        <h2>AI analysis</h2>
+        <p>
+          {overview.ai ? 'API key configured' : 'Set OPENAI_API_KEY on the server to enable analysis.'}
+        </p>
+        <label>OpenAI model<input required maxlength="128" bind:value={admin.settings.model} /></label>
+        <label>
+          Reasoning effort<select bind:value={admin.settings.effort}>
+            {#each ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as effort}<option>
+                {effort}
+              </option>{/each}
+          </select>
+        </label>
+        <label>
+          Site description<textarea rows="3" maxlength="2000" bind:value={admin.settings.site}
+          ></textarea>
+        </label>
+      </section>
+    </div>
+    <div class="save">
+      <button disabled={busy} class="primary"><Save size={16} />Save changes</button>
+    </div>
+  </form>
+  <section class="panel settings stack maintenance">
+    <h2>Diagnostics &amp; maintenance</h2>
+    <p>
+      As of {new Date(checked * 1000).toLocaleTimeString()}.
+      <button class="link inline" disabled={busy} onclick={() => action(refreshDiagnostics)}>
+        Refresh diagnostics
+      </button>
+    </p>
+    <div class="diagnostics">
+      <span>Last packet<b>{admin.lastPost ? age(admin.lastPost, nowSeconds()) : 'Never'}</b></span>
+      <span>Readings<b>{admin.samples.toLocaleString()}</b></span>
+      <span>Oldest<b>{admin.oldest ? new Date(admin.oldest * 1000).toLocaleDateString() : '—'}</b></span>
+      <span>Database<b>{(admin.bytes / 1048576).toFixed(2)} MB</b></span>
+    </div>
+    <a href="/api/admin/backup" class="secondary" download><Download size={16} />Download backup</a>
+    <h3>Delete old readings</h3>
+    <form
+      class="row prune"
+      onsubmit={(e) => {
+        e.preventDefault()
+        action(() => prune(false))
+      }}
+    >
+      <label>
+        Older than (days)<input
+          type="number"
+          min="0"
+          max="36500"
+          required
+          bind:value={days}
+          oninput={() => (planned = undefined)}
+        />
+      </label>
+      <button class="secondary" disabled={busy}>Preview deletion</button>
+    </form>
+    {#if planned}
+      <p>
+        {planned.count} readings before {new Date(planned.before * 1000).toLocaleString()} will be permanently
+        deleted.
+      </p>
+      <div class="row">
+        <button
+          class="danger"
+          disabled={busy || !planned.count}
+          onclick={() => action(() => prune(true))}
+        >
+          <Trash2 size={16} />Confirm deletion
+        </button><button class="secondary" onclick={() => (planned = undefined)}>Cancel</button>
+      </div>
+    {/if}
+  </section>
+{/if}
+{#if error || notice}<button
+    class="toast"
+    class:error={!!error}
+    onclick={() => {
+      notice = ''
+      error = ''
+    }}
+  >
+    <span role="status">{error || notice}</span> ×
+  </button>{/if}
+
+<style>
+  .sensor-heading,
+  .statusline,
+  .sensor-options,
+  .sensor-options label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sensor-heading {
+    justify-content: space-between;
+  }
+  .sensor-heading select {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+  .sensor-item,
+  .thresholds {
+    display: grid;
+    gap: 12px 24px;
+    align-items: center;
+  }
+  .thresholds {
+    grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+    align-items: end;
+  }
+  .sensor-item {
+    grid-template-columns: minmax(270px, 1fr) minmax(250px, 1fr) auto;
+    border-top: 1px solid var(--grid);
+    padding-top: 16px;
+  }
+  .reading {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  time {
+    color: var(--ink);
+  }
+  .statusline strong {
+    color: var(--accent);
+    font-weight: 580;
+  }
+  .statusline .online {
+    color: var(--green);
+  }
+  .statusline .offline {
+    color: var(--danger);
+  }
+  .sensor-options {
+    flex-direction: column;
+    align-items: flex-start;
+    font-size: 13px;
+  }
+  .sensor-options label {
+    flex-direction: row;
+    cursor: pointer;
+    min-height: 36px;
+  }
+  .sensor-options input {
+    accent-color: var(--accent);
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    min-height: 0;
+  }
+  @media (max-width: 1030px) {
+    .sensor-item {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .sensor-options {
+      grid-column: 1/-1;
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+  }
+  @media (max-width: 850px) {
+    .sensor-item {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+  }
+</style>

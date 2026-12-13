@@ -1,43 +1,175 @@
-Ruuvi Dash is a small flask web application designed to accept and store weather data from the Ruuvi Gateway and display it on a dashboard.
+# Ruuvi Dash v2
 
-- Accepts JSON data from Ruuvi Gateway (currently only accepts decoded data)
-- Dashboard updates in real time with web sockets
-- Graphing of data from sqlite database
+Ruuvi Dash records decoded Ruuvi Gateway readings in SQLite and serves a live dashboard from one Go executable. The Svelte frontend, fonts, icons and database migrations are embedded at build time.
 
-##
+[Desktop overview](docs/desktop.png) · [Phone overview](docs/phone.png) · [Explore](docs/explore.png) · [Playback](docs/playback.png) · [Acceleration](docs/acceleration.png) · [3D view](docs/orientation.png) · [Inactive sensors](docs/inactive.png) · [Settings](docs/admin.png)
 
-### To run:
+## Run with Docker Compose
 
-First install required modules:
+Create a local `.env` file with `RUUVIDASH_PASSWORD` set to a unique password if you want to enable Settings. Add `OPENAI_API_KEY` only if you want on-demand AI comparisons. Keep the file private.
 
-```
-uv sync
-```
-
-Then run with gunicorn:
-
-```
-gunicorn --worker-class geventwebsocket.gunicorn.workers.GeventWebSocketWorker --workers 1 --bind localhost:8000 app.app:app
-```
-alternatively, to run with docker:
-```
-docker build -t ruuvidash .
-docker run -d -p 8000:8000 ruuvidash
+```sh
+docker compose up -d --build
+curl -fsS http://localhost:8000/healthz
 ```
 
-Then in your Ruuvi Gateway settings, choose custom and set the URL of where you're hosting ruuvi-dash.
-For example:
-www.ruuvidash.xyz/request
+Open [the dashboard](http://localhost:8000). **View demo** displays generated readings in your browser and leaves the database and gateway pairing untouched. Exit demo to see real data. A remote browser needs HTTPS to sign in. Use a reverse proxy that streams `/api/events` without buffering.
 
-### Enable the admin page
+Compose uses project `ruuvi-dash-v2` and a dedicated `ruuvi-v2` volume. Set `RUUVIDASH_PORT=8001` to try it alongside v1. Keep the original application, database and volume intact while testing. V2 starts with an empty database and refuses to open a v1 database containing the old `data` table. There is no automatic v1 history import.
 
-Set `RUUVIDASH_PASSWORD` to a strong, unique password before starting the app.
-Docker Compose reads this variable from your environment or the project's `.env` file.
-For `docker run`, export the variable and add `-e RUUVIDASH_PASSWORD` before the image name.
-The same password unlocks AI analysis on the dashboard; signed-in admins don't need to enter it again.
-An unset or blank password disables the admin page and AI analysis.
+## Connect a gateway
 
-Serve the app over HTTPS and open `/supersecretadmin` to sign in and manage readings and sensor names.
-The browser needs HTTPS for the secure session cookie when accessing a remote host.
-Sign-ins last 90 days from the last admin page visit and survive app restarts.
-Changing `RUUVIDASH_PASSWORD` signs out every existing session.
+Configure decoded JSON forwarding to `http://<server>:8000/request` or the corresponding HTTPS address. Keep the same host, port and path when switching over from v1. Set `RUUVIDASH_GATEWAY` on first startup to restrict pairing to a known gateway. Otherwise the first valid batch sets the allowed gateway. Change it in Settings. A MAC address identifies a gateway but does not authenticate it. Restrict write access to your network or to the gateway at the proxy.
+
+Example payload for `POST /request` with `Content-Type: application/json`
+
+```json
+{
+  "data": {
+    "gw_mac": "14:AB:53:BC:53",
+    "tags": {
+      "12:AB:34": {
+        "id": "12:AB:34",
+        "temperature": 21.5,
+        "humidity": 48,
+        "pressure": 101325,
+        "accelX": 0.004,
+        "accelY": -0.072,
+        "accelZ": 0.996
+      }
+    }
+  }
+}
+```
+
+Each tag needs an ID, temperature in °C, relative humidity in percent and pressure in Pa. Optional fields include `accelX`, `accelY`, `accelZ` and `timestamp` in Unix seconds. Pressure is converted to kPa once. A request may contain up to 2 MiB. The [compatibility fixture](testdata/gateway.json) includes a historical timestamp, so use it only in an isolated test installation.
+
+Acceleration defaults to **g**, matching [Ruuvi’s decoded gateway examples](https://docs.ruuvi.com/ruuvi-gateway-firmware/data-formats/http-get-history-with-timestamps-and-decoding). If your forwarder sends milligravity units like the compatibility fixture (1000 for 1 g), set `RUUVIDASH_ACCEL_UNIT=mg` before ingesting data. The server divides those inputs by 1000 once. Changing this setting affects new packets only.
+
+SQLite stores each signed axis in g with its reading. Missing and null axes stay null, including on readings collected before the upgrade. The dashboard shows available axes and computes the magnitude including gravity as `sqrt(X² + Y² + Z²)` when all three are present. A stationary tag typically reads around 1 g.
+
+- HTTP 200 confirms the transaction committed. The response matches the Flask success format in [the recorded response](testdata/gateway-response.json). The `data` object maps each visible tag key to its latest retained reading, including tags absent from the current batch. Pressure is in kPa, the three acceleration fields are null and there is no timestamp. The dashboard reads real acceleration from SQLite.
+- The gateway may resend timestamped readings. An existing tag and timestamp pair counts as a duplicate while retained. Untimestamped readings use arrival time and are always stored.
+- Late measurements appear in history without displacing more recent readings. Invalid batches, including timestamps below zero or more than five minutes ahead of the server, return 400. A different gateway returns 403. A storage failure returns a server error and rolls back the batch.
+- The dashboard reloads the committed snapshot on stream connection, reconnection and change notifications. **Live** indicates the connection to the server. Sensor freshness uses measurement time.
+
+### Gateway compatibility and cutover
+
+The Flask example sender on `main` read `RUUVIDASH_API_KEY` and sent it in `Authorization`. Neither Flask receiver checked that variable. V2 accepts requests with or without the header by default. It requires the exact paired `data.gw_mac` on every accepted request, even after a restart. The main Flask branch accepted multiple gateways. The later analysis branch paired the first one until restart.
+
+1. Keep the existing public URL, TLS certificate chain, proxy access controls, request body and headers intact. Keep v1 running with its own volume. Start v2 on a different internal port with a fresh volume and a new admin password. Keep that port private.
+2. If you already know the exact `gw_mac` from a trusted packet, seed `RUUVIDASH_GATEWAY` **before the first start**. For an existing v2 database set **Allowed gateway MAC** in Settings. Otherwise restrict the route to the intended sender before first pairing. Even a valid packet with an empty tag map can pair the receiver. Never post sample data to production.
+3. Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` empty until you know the exact header reaching the app. **Settings → Gateway** reports whether the last accepted packet carried an Authorization header. Only this yes/no flag is saved. A proxy may consume that header itself. Keep any existing proxy authentication in place.
+4. Where possible, mirror a few real uploads at the trusted proxy to an isolated v2 instance while v1 still answers the gateway. Check the v2 HTTP status, gateway MAC, last packet time, per-tag timestamps, retained counts and readings. Keep credentials and request bodies out of logs. Expect retries with identical timestamps to leave counts unchanged. Check that stationary acceleration magnitude is around 1 g when available.
+5. Switch only the proxy upstream once you have seen several good reporting intervals. Check fresh measurements again. If requests fail or readings stop, route traffic back to v1. Keep both databases intact. Readings sent only to v2 are not copied back to v1.
+
+For optional application authentication, set `RUUVIDASH_GATEWAY_AUTHORIZATION` to the **entire** expected header value and restart v2. [Ruuvi custom HTTP authentication](https://docs.ruuvi.com/ruuvi-gateway-firmware/gateway-html-pages/cloud-options/backend-http-s) can send a raw key or a value prefixed with `Bearer `, `Token ` or `Basic `. Use HTTPS for credentials. A missing, duplicate or wrong header returns 403 before pairing when the check is enabled. A correct header cannot override the allowed MAC. The gateway credential is independent of the dashboard password and OpenAI key.
+
+V2 retains the latest measurement across restarts and ignores duplicate stamped readings. A late packet cannot move the returned snapshot backwards. Hidden tags are excluded. Bad input returns a generic JSON error without echoing the packet. Storage errors return 500 so a failed write is never acknowledged. The two Flask implementations differed on some of these cases.
+
+## Use the dashboard
+
+**Overview** shows sensor status, temperature, humidity, dew point, pressure and 24-hour temperature sparklines. The temperature change compares the current reading to the first available bucket in the last day. Dew point uses the same calculation as AI reports. It is unavailable at zero humidity. A separate **Acceleration** panel below **Side by side** shows the latest magnitude and signed axes for tags reporting acceleration. The bars extend left for negative values and right for positive values. Tap a card or select a sensor from the sidebar to focus on it in **Explore**. The sidebar can collapse on desktop. Ruuvi Dash remembers the sidebar and theme on this device.
+
+**3D view** loads when you open it in the Acceleration panel. Pick a sensor, then drag or use the arrow keys to orbit the model. **Tag tilt** estimates the angle of the sensor’s +Z axis from vertical, assuming the tag is stationary. The model uses a reference heading because acceleration alone cannot determine heading. Tilt is shown only between 0.85 and 1.15 g. Motion can still affect estimates inside that range. **Vector** plots the measured acceleration in the tag’s own coordinates, including gravity. Both views need all three axes and follow live updates.
+
+### Sensor lifecycle
+
+Overview uses each tag’s latest measurement time. The cards, sidebar, chart and acceleration panel follow the selected tab. The defaults are adjustable in **Settings → Sensor lifecycle**.
+
+| Time since last measurement | Where the tag appears |
+| --- | --- |
+| Up to 10 minutes | Live readings |
+| Over 10 minutes and under 24 hours | Live readings with a dimmed card and the age of the last reading |
+| 24 hours to under 7 days | Inactive sensors |
+| 7 days or more | Archived in Settings, with retained history in Explore |
+
+The **Inactive sensors** tab appears only when it has tags. Select an inactive card to open Explore around its last measurement. A fresh reading from the same tag restores its name and position automatically. **Always show** keeps a tag on Live readings even when it goes quiet. Hiding a tag overrides that option.
+
+### Explore
+
+The sidebar and chart legend list tags with readings in the selected or comparison period, including archived tags. Select a metric for the main chart, toggle sensors in the legend and choose a preset or a custom interval of up to 366 days. Times use the browser’s local zone. Hover or tap any linked chart to line up temperature, humidity, dew point, pressure and acceleration. Select **Single chart** to focus on one metric. The charts use up to 480 time buckets per sensor. Averages include only readings that supplied the metric. Magnitude and dew point are calculated per reading before averaging. **Side by side** shows the range, mean and sample count.
+
+**Events** checks readings in measurement order before averaging. Filter by type, then select an event or its diamond on the timeline to pin the time. The rules flag possible changes and do not establish their cause.
+
+| Event | Rule |
+| --- | --- |
+| Temperature drop | At least 2 °C within 10 minutes |
+| Humidity spike | At least 10 percentage points within 10 minutes |
+| Possible movement | Magnitude enters a range below 0.8 g or above 1.2 g |
+| Orientation change | The angle between consecutive measured vectors changes by at least 25° while both magnitudes are between 0.85 and 1.15 g |
+| Reporting gap | Silence exceeds the configured freshness interval, with a 10-minute fallback for a zero interval |
+
+A gap resets change detection. Each tag has a five-minute cooldown per change type. Gaps are always reported. The feed retains the most recent 200 events per tag for the requested interval and indicates when earlier events were omitted. Narrow the date range to inspect them. Detection runs locally on demand, so a late reading can change the results.
+
+**Compare** overlays a dashed reference period on each chart. Choose the preceding period, today against yesterday, the week since Monday against last week, or a custom reference. The calendar options compare up to the same local time. Each period spans the plot width, so different durations align by relative progress. The comparison shows current and reference values and their difference for the selected metric’s mean, minimum, maximum and population standard deviation.
+
+**Acceleration playback** appears at the bottom. Select a sensor and open **3D view** to play, pause, step or scrub through recorded poses. Selecting an event or a point on a chart seeks the nearest available frame. **Clear marker** removes the timeline selection while keeping playback at its current position. **Latest frame** jumps to the end of the selected period and follows new frames as they arrive. Playback uses the last complete three-axis reading in each bucket and preserves extra frames around detected movements. It advances at the chosen number of frames per second, skipping gaps without inventing readings. Check the timestamp for elapsed time.
+
+### Administration and analysis
+
+**Settings** lists every registered tag, including hidden and archived tags. Filter by status or choose **All** to reorder. Each entry shows its first measurement date, last measurement in local time and number of retained readings. **View history** opens Explore for a visible tag. Settings also manages names, visibility, gateway pairing, retention, freshness and AI options.
+
+Archiving only changes visibility. Retention can remove readings while preserving the first and last measurement times. Upgrading an existing v2 database initializes these times from its remaining readings. **Forget sensor** is available only after all of a tag’s readings are gone. It removes the tag’s settings and measurement times after confirmation. A returning forgotten tag registers as new.
+
+A hidden sensor still records readings. It stays out of public views and AI reports. A shorter retention period removes older measurements during automatic cleanup at startup and hourly. Manual pruning shows a count and requires confirmation. A cutoff of zero days can erase all history.
+
+**AI analysis** runs only when you choose Analyze on Overview. Sign in or enter the password in the disclosure. Each request sends the site description, visible sensor names and IDs, fresh latest readings and aggregate comparisons to the OpenAI Responses API. Reports include temperature, humidity, pressure, calculated dew point, trends, standard deviations, sharp changes within 30 minutes and clock-aligned bucket means and extremes. No raw history is sent. Comparisons use UTC.
+
+| Focus | Baseline |
+| --- | --- |
+| Hour | Same hour on each of the previous three days |
+| Day | Six preceding days |
+| Week | Three preceding weeks |
+| Four weeks | Four preceding weeks |
+
+## Configuration
+
+| Variable | Effect |
+| --- | --- |
+| `RUUVIDASH_ADDR` | Native executable bind address, default `:8000` |
+| `RUUVIDASH_PORT` | Compose host port, default 8000 |
+| `RUUVIDASH_DATABASE_PATH` | Native default `ruuvi-v2.db`. Compose uses `/data/ruuvi-v2.db` |
+| `RUUVIDASH_PASSWORD` | Unset or blank disables admin and analysis. Surrounding whitespace is significant |
+| `RUUVIDASH_SECRET_KEY` | Optional session signing secret. Defaults to a random secret stored in SQLite |
+| `OPENAI_API_KEY` | Required for analysis. Kept in the server environment |
+| `RUUVIDASH_ACCEL_UNIT` | Incoming acceleration unit, `g` (default) or `mg` |
+| `RUUVIDASH_GATEWAY` | Initial allowed gateway, otherwise pair on first valid packet |
+| `RUUVIDASH_GATEWAY_AUTHORIZATION` | Optional exact Authorization header value for POST /request, checked on every upload when set |
+| `RUUVIDASH_LIVE_STALE_SECONDS` | Initial freshness interval, default 600 |
+| `OPENAI_MODEL` | Initial model, default `gpt-5.6-luna`. Choose a model available to your account |
+| `RUUVIDASH_AI_REASONING_EFFORT` | Initial effort, default `low` |
+| `RUUVIDASH_SITE_DESCRIPTION` | Initial description for the AI report |
+
+Initial values seed a new database. Edit them in Settings after startup. Changing the password invalidates existing sessions. Settings visits renew the 90-day secure cookie. The dashboard and visible history are public to anyone who can reach the server.
+
+## Back up and restore
+
+Use **Settings → Download backup** for a consistent SQLite snapshot. Protect it like the live database. It includes the session signing secret, settings, pairing and telemetry. Passwords and API keys stay outside the database.
+
+To restore, stop the server. Keep an untouched copy of the previous data directory including any WAL and SHM files. Place the snapshot in a fresh directory as `ruuvi-v2.db` and start the executable with `RUUVIDASH_DATABASE_PATH` pointing there. For Compose, mount that directory at `/data` in place of the named volume and grant the container user (UID 10001) write access. Verify the readings before retiring the old directory. Never combine a snapshot with another database's WAL files.
+
+## Develop and verify
+
+Use Go 1.26 or newer, Node 26, npm, just and sqlc 1.30.0. Full verification also needs a C compiler for Go race tests, Chromium dependencies, curl, Docker and Compose.
+
+```sh
+just install
+just verify
+just run
+```
+
+`just build` produces `bin/ruuvi`. Run it directly with environment variables exported in the shell. Native runs do not read Compose's `.env` file. For hot reload, run `npm --prefix web run dev` with a server on port 8000. The Vite proxy forwards API, analysis and gateway traffic.
+
+| Command | Scope |
+| --- | --- |
+| `just check` | Go formatting, vet, Svelte diagnostics, strict TypeScript and Prettier |
+| `just test` | Go and TypeScript tests |
+| `just race` | Go race detector |
+| `just generate` | Regenerate sqlc queries and TypeScript API types |
+| `just generated` | Detect generated-code drift without editing the checkout |
+| `just e2e` | Build and test the embedded app with Playwright and a temporary database |
+| `just smoke` | Build, ingest, restart and verify persistence in a temporary container |
+| `just verify` | Run all checks, tests and builds |
+
+See [OpenAPI](openapi.json) for the HTTP contract. CI runs verification on pushes and pull requests. The manual workflow can publish a verified image to GHCR under `next` and a commit tag. It leaves `latest` untouched.

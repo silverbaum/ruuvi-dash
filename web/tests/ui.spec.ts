@@ -1,0 +1,287 @@
+import { test, expect } from '@playwright/test'
+
+test('dashboard lifecycle against embedded server', async ({ page, request, context }, info) => {
+  const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  let calls = 0
+  page.on('request', (req) => {
+    if (req.url().includes('/analyze')) calls++
+  })
+  await page.setViewportSize({ width: 1400, height: 940 })
+  await page.goto('/')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.getByRole('button', { name: 'Copy gateway address' })).toContainText('/request')
+  await page.screenshot({ path: info.outputPath('setup.png'), fullPage: true })
+  await page.getByLabel('Collapse sidebar').click()
+  await page.reload()
+  await page.getByLabel('Expand sidebar').click()
+  await page.getByText('View demo').click()
+  await expect(page.locator('.card')).toHaveCount(4)
+  const acceleration = page.getByRole('region', { name: 'Acceleration', exact: true })
+  await expect(page.locator('.card').filter({ hasText: 'Acceleration' })).toHaveCount(0)
+  await expect(acceleration.getByRole('listitem')).toHaveCount(4)
+  await expect(acceleration.locator('.axis')).toHaveCount(12)
+  await expect(page.locator('.spread')).toHaveCount(4)
+  await expect(page.locator('.pin')).toHaveCount(4)
+  await page.evaluate(() => document.fonts.ready)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: info.outputPath('desktop.png'), fullPage: true })
+  await page.getByLabel('Explore Living room').click()
+  await expect(acceleration).toHaveCount(0)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await page.getByText('Show all').click()
+  await expect(page.locator('tbody tr')).toHaveCount(4)
+  await expect(page.locator('.lane')).toHaveCount(5)
+  await expect(page.getByRole('group', { name: 'Dew point timeline' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('explore.png'), fullPage: true })
+  const log = page.getByRole('region', { name: 'Detected events' })
+  await log.getByLabel('Filter events').selectOption('rotation')
+  await log.getByRole('button', { name: /Orientation change.*Bedroom/ }).click()
+  await expect(page.locator('.lane .cursor')).toHaveCount(5)
+  const playback = page.getByRole('region', { name: 'Acceleration playback' })
+  await expect(playback.getByLabel('Playback sensor')).toHaveValue('C4:32:18:00:AA:01')
+  await page.getByText('Go to playback').click()
+  await playback.getByRole('button', { name: '3D view' }).click()
+  await expect(playback.locator('.viewer')).toBeVisible()
+  const slider = playback.getByLabel('Historical frame')
+  const after = await slider.inputValue()
+  await playback.getByLabel('Previous frame').click()
+  await expect(slider).toHaveValue(String(Number(after) - 1))
+  await playback.getByLabel('Play history').click()
+  await expect(slider).not.toHaveValue(String(Number(after) - 1))
+  await playback.getByLabel('Pause playback').click()
+  await playback.screenshot({ path: info.outputPath('playback.png') })
+  await page.getByLabel('Compare periods').selectOption('previous')
+  await expect(page.locator('.lane.lead .baseline')).toHaveCount(4)
+  await expect(page.getByRole('region', { name: 'Period comparison' })).toContainText('Std. deviation')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: info.outputPath('explore-phone.png'), fullPage: true })
+  await page.setViewportSize({ width: 1400, height: 940 })
+  await page.getByLabel('Compare periods').selectOption('custom')
+  await expect(page.getByLabel('Compare from')).toBeVisible()
+  await page.getByLabel('Compare periods').selectOption('day')
+  await expect(page.getByText('Today in °C')).toBeVisible()
+  await page.getByLabel('Compare periods').selectOption('week')
+  await expect(page.getByText('Week to date in °C')).toBeVisible()
+  await page.getByLabel('Compare periods').selectOption('off')
+  await page.getByLabel('Metric').selectOption('humidity')
+  await page.getByText('7d', { exact: true }).click()
+  await expect(page.getByText('Last 7 days in %')).toBeVisible()
+  await page.locator('.legend').getByRole('button', { name: 'Bedroom', exact: true }).click()
+  await expect(page.locator('.spread')).toHaveCount(3)
+  await page.getByText('Show all').click()
+  await page.locator('.plot').hover()
+  await expect(page.locator('.tooltip')).toContainText('%')
+  await page.getByLabel('Custom time range').click()
+  await expect(page.getByLabel('From')).toBeVisible()
+  await page.getByRole('link', { name: 'Overview' }).click()
+  await page.getByLabel('Metric').selectOption('temperature')
+  await page.getByText('24h', { exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: info.outputPath('phone.png'), fullPage: true })
+  await page.getByLabel('Metric').selectOption('acceleration')
+  await expect(page.getByText('Last 24 hours in g')).toBeVisible()
+  await expect(page.locator('.end-point')).toHaveCount(4)
+  await page.screenshot({ path: info.outputPath('acceleration.png'), fullPage: true })
+  await page.getByLabel('Metric').selectOption('temperature')
+  await page.getByLabel('Toggle color theme').click()
+  await page.screenshot({ path: info.outputPath('light.png'), fullPage: true })
+  await page.getByLabel('Toggle color theme').click()
+  await page.getByText('Exit demo').click()
+  await expect(page.getByText('Waiting for sensors')).toBeVisible()
+  const now = Math.floor(Date.now() / 1000)
+  const send = async (
+    timestamp: number,
+    temperature: number,
+    axes: Partial<Record<'accelX' | 'accelY' | 'accelZ', number | null>> = {},
+  ) => {
+    const res = await request.post('/request', {
+      data: {
+        data: {
+          gw_mac: 'GW',
+          tags: { AA: { id: 'AA', temperature, humidity: 43.1, pressure: 101325, timestamp, ...axes } },
+        },
+      },
+    })
+    expect(res.status()).toBe(200)
+  }
+  await send(now - 180, 19.5)
+  await expect(page.locator('.card')).toContainText('19.5')
+  await expect(acceleration).toHaveCount(0)
+  await context.setOffline(true)
+  await expect(page.getByText('Connecting')).toBeVisible({ timeout: 8000 })
+  await send(now - 60, 22.4, { accelX: 0, accelY: -0.6, accelZ: 0.8 })
+  await context.setOffline(false)
+  await expect(page.locator('.card')).toContainText('22.4', { timeout: 10000 })
+  await expect(acceleration.locator('.total')).toContainText('1.000')
+  await expect(acceleration.locator('.axis span')).toHaveText(['0.000', '-0.600', '0.800'])
+  await acceleration.getByRole('button', { name: '3D view' }).click()
+  await expect(acceleration.locator('.viewer')).toContainText('36.9°')
+  await send(now - 130, 17, { accelX: -0.5, accelZ: null })
+  await expect(page.locator('.card')).toContainText('Dew point')
+  await page.getByLabel('Explore AA').click()
+  await log.getByRole('button', { name: /Temperature drop/ }).click()
+  await expect(page.locator('.selection')).toContainText('-2.5 °C')
+  await playback.getByRole('button', { name: '3D view' }).click()
+  await expect(playback.locator('.viewer')).toContainText('36.9°')
+  await page.getByLabel('Metric').selectOption('dewPoint')
+  await expect(page.locator('tbody tr td').last()).toHaveText('3')
+  for (const [metric, mean, count] of [
+    ['acceleration', '1.000', '1'],
+    ['accelX', '-0.250', '2'],
+    ['accelY', '-0.600', '1'],
+    ['accelZ', '0.800', '1'],
+  ]) {
+    await page.getByLabel('Metric').selectOption(metric)
+    await expect(page.locator('tbody tr td').nth(2)).toContainText(mean)
+    await expect(page.locator('tbody tr td').last()).toHaveText(count)
+  }
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByLabel('Password').fill('test ä☀')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByText(/last accepted packet arrived without this header/)).toBeVisible()
+  await page.getByPlaceholder('Display name').fill('Office')
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await page.getByText('Settings saved').click()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: info.outputPath('admin.png'), fullPage: true })
+  await page.reload()
+  await expect(page.getByPlaceholder('Display name')).toHaveValue('Office')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  const download = page.waitForEvent('download')
+  await page.getByText('Download backup').click()
+  expect((await download).suggestedFilename()).toMatch(/\.db$/)
+  await page.getByRole('link', { name: 'Overview' }).click()
+  await expect(page.locator('.card')).toContainText('Office')
+  await expect(page.locator('.card')).toContainText('22.4')
+  await page.getByLabel('Toggle color theme').click()
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByText('AI analysis').click()
+  await expect(page.getByText(/Set OPENAI_API_KEY/)).toBeVisible()
+  expect(calls).toBe(0)
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByLabel('Older than (days)').fill('0')
+  await page.getByText('Preview deletion').click()
+  await expect(page.getByText(/3 readings before/)).toBeVisible()
+  await page.getByText('Confirm deletion').click()
+  await expect(page.getByText('3 readings deleted')).toBeVisible()
+  await page.getByText('Sign out').click()
+  await expect(page.getByText('Admin sign in')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('temporary sensors in Overview, Explore and Settings', async ({ page, request }, info) => {
+  const now = Math.floor(Date.now() / 1000)
+  async function send(ages: Record<string, number>) {
+    const tags = Object.fromEntries(
+      Object.entries(ages).map(([id, age]) => [
+        id,
+        {
+          id,
+          timestamp: now - age,
+          temperature: 22,
+          humidity: 43,
+          pressure: 101325,
+          accelX: 0,
+          accelY: 0,
+          accelZ: 1,
+        },
+      ]),
+    )
+    const response = await request.post('/request', {
+      headers: { Authorization: 'test-gateway' },
+      data: { data: { gw_mac: 'GW', tags } },
+    })
+    expect(response.status()).toBe(200)
+  }
+  const day = 86400
+  await send({ AA: 10, Porch: 3600, Travel: 2 * day, Shed: 10 * day })
+  await page.goto('/')
+  const cards = page.locator('.card')
+  const inactive = page.getByRole('tab', { name: /Inactive sensors/ })
+  const explore = page.getByRole('link', { name: 'Explore' })
+  const overview = page.getByRole('link', { name: 'Overview' })
+  const settings = page.getByRole('link', { name: 'Settings' })
+  await expect(cards).toHaveCount(2)
+  await expect(page.locator('.card.offline')).toContainText('Porch')
+  await expect(page.getByText('Active', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.acceleration li')).toHaveCount(2)
+  await expect(inactive).toContainText('1')
+  await inactive.click()
+  await expect(cards).toContainText('Travel')
+  await expect(page.locator('.legend')).toHaveText('Travel')
+  await expect(page.locator('.acceleration li')).toContainText('Travel')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await page.setViewportSize({ width: 320, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await page.screenshot({ path: info.outputPath('inactive.png'), fullPage: true })
+  await cards.click()
+  await expect(page.locator('tbody tr')).toContainText('Travel')
+  await page.getByText('24h', { exact: true }).click()
+  await expect(page.locator('.legend')).not.toContainText('Travel')
+  await expect(page.locator('.legend')).not.toContainText('Shed')
+  await page.getByText('30d', { exact: true }).click()
+  await expect(page.locator('.legend')).toContainText('Shed')
+  await page.getByText('Show all').click()
+  await expect(page.locator('tbody tr')).toHaveCount(4)
+  await settings.click()
+  await page.getByLabel('Password').fill('test ä☀')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByText(/last accepted packet included this header/)).toBeVisible()
+  const items = page.locator('.sensor-item')
+  await expect(items).toHaveCount(4)
+  await expect(items.filter({ hasText: 'Shed' }).locator('time')).toHaveAttribute(
+    'datetime',
+    new Date((now - 10 * day) * 1000).toISOString(),
+  )
+  await expect(page.getByText('Forget sensor')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await page.setViewportSize({ width: 1400, height: 940 })
+  await page.screenshot({ path: info.outputPath('inventory.png'), fullPage: true })
+  const filter = page.getByLabel('Filter sensors')
+  await filter.selectOption('Archived')
+  await expect(items).toContainText('Shed')
+  await items.getByText('View history').click()
+  await expect(page.locator('tbody tr')).toContainText('Shed')
+  await settings.click()
+  await page.getByLabel('Always show Shed').check()
+  await filter.selectOption('All')
+  const travel = items.filter({ hasText: 'Travel' })
+  await travel.getByPlaceholder('Display name').fill('Suitcase')
+  await page.getByLabel('Hide Porch').click()
+  await send({ Newcomer: 20, Travel: 3 * day })
+  await expect(items).toHaveCount(5)
+  await expect(travel.getByPlaceholder('Display name')).toHaveValue('Suitcase')
+  await expect(travel.locator('time')).toHaveAttribute(
+    'datetime',
+    new Date((now - 2 * day) * 1000).toISOString(),
+  )
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await overview.click()
+  await expect(cards).toHaveCount(3)
+  await expect(page.getByLabel('Explore Shed')).toBeVisible()
+  await inactive.click()
+  await expect(cards).toContainText('Suitcase')
+  await send({ Travel: 1, Porch: 1 })
+  await expect(inactive).toHaveCount(0)
+  await expect(cards).toHaveCount(4)
+  await expect(page.getByLabel('Explore Suitcase')).toBeVisible()
+  await expect(page.getByLabel('Explore Porch')).toHaveCount(0)
+  await explore.click()
+  await page.getByText('30d', { exact: true }).click()
+  await expect(page.locator('.legend')).toContainText('Shed')
+  await expect(page.locator('.legend')).not.toContainText('Porch')
+  await settings.click()
+  await filter.selectOption('Hidden')
+  await expect(items).toContainText('Porch')
+  await expect(items.locator('time')).toHaveAttribute(
+    'datetime',
+    new Date((now - 1) * 1000).toISOString(),
+  )
+})
