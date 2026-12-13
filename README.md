@@ -2,7 +2,7 @@
 
 Ruuvi Dash records decoded Ruuvi Gateway readings in SQLite and serves a live dashboard from one Go executable. The Svelte frontend, fonts, icons and database migrations are embedded at build time.
 
-[Desktop overview](docs/desktop.png) · [Phone overview](docs/phone.png) · [Explore](docs/explore.png) · [Playback](docs/playback.png) · [Acceleration](docs/acceleration.png) · [3D view](docs/orientation.png) · [Inactive sensors](docs/inactive.png) · [Settings](docs/admin.png)
+![Overview with four demo sensors and a 24-hour temperature chart](docs/desktop.png)
 
 ## Run with Docker Compose
 
@@ -117,6 +117,8 @@ The **Inactive sensors** tab appears only when it has tags. Select an inactive c
 ### Explore
 
 The sidebar and chart legend list tags with readings in the selected or comparison period, including archived tags. Select a metric for the main chart, toggle sensors in the legend and choose a preset or a custom interval of up to 366 days. Times use the browser’s local zone. Hover or tap any linked chart to line up temperature, humidity, dew point, pressure and acceleration. Select **Single chart** to focus on one metric. The charts use up to 480 time buckets per sensor. Averages include only readings that supplied the metric. Magnitude and dew point are calculated per reading before averaging. **Side by side** shows the range, mean and sample count.
+
+![Explore timeline with a bedroom sensor orientation change selected across five synchronized charts](docs/explore.png)
 
 **Events** checks readings in measurement order before averaging. Filter by type, then select an event or its diamond on the timeline to pin the time. The rules flag possible changes and do not establish their cause.
 
