@@ -77,8 +77,8 @@ Acceleration defaults to **g**, matching [Ruuvi’s decoded gateway examples](ht
 SQLite stores each signed axis in g with its reading. Missing and null axes stay null, including on readings collected before the upgrade. The dashboard shows available axes and computes the magnitude including gravity as `sqrt(X² + Y² + Z²)` when all three are present. A stationary tag typically reads around 1 g.
 
 - HTTP 200 confirms the transaction committed. The response matches the Flask success format in [the recorded response](testdata/gateway-response.json). The `data` object maps each visible tag key to its latest retained reading, including tags absent from the current batch. Pressure is in kPa, the three acceleration fields are null and there is no timestamp. The dashboard reads real acceleration from SQLite.
-- The gateway may resend timestamped readings. An existing tag and timestamp pair counts as a duplicate while retained, including when two gateways hear the same tag. Untimestamped readings use arrival time and are always stored, so two gateways sending untimestamped readings for the same tag will each store a sample.
-- Late measurements appear in history without displacing more recent readings. Invalid batches, including timestamps below zero or more than five minutes ahead of the server, return 400. A gateway not on the allowed list returns 403. A storage failure returns a server error and rolls back the batch.
+- The gateway may resend timestamped readings. An existing tag and timestamp pair counts as a duplicate while retained, including when two gateways hear the same tag. Untimestamped readings use arrival time. By default, each arrival stores a separate sample.
+- By default, late measurements appear in history without displacing more recent readings. Invalid batches, including timestamps below zero or more than five minutes ahead of the server, return 400. A gateway not on the allowed list returns 403. A storage failure returns a server error and rolls back the batch.
 - The dashboard reloads the committed snapshot on stream connection, reconnection and change notifications. **Live** indicates the connection to the server. Sensor freshness uses measurement time.
 
 ### Gateway compatibility and cutover
@@ -164,12 +164,19 @@ A hidden sensor still records readings. It stays out of public views and AI repo
 | `RUUVIDASH_ACCEL_UNIT` | Incoming acceleration unit, `g` (default) or `mg` |
 | `RUUVIDASH_GATEWAY` | Initial comma-separated allowed gateway MACs (case-insensitive), otherwise pair on first valid packet |
 | `RUUVIDASH_GATEWAY_AUTHORIZATION` | Optional exact Authorization header value for POST /request, checked on every upload when set |
+| `RUUVIDASH_RECORD_INTERVAL_SECONDS` | Minimum seconds between saved history samples per sensor. Default `0` keeps every reading |
 | `RUUVIDASH_LIVE_STALE_SECONDS` | Initial freshness interval, default 600 |
 | `OPENAI_MODEL` | Initial model, default `gpt-5.6-luna`. Choose a model available to your account |
 | `RUUVIDASH_AI_REASONING_EFFORT` | Initial effort, default `low` |
 | `RUUVIDASH_SITE_DESCRIPTION` | Initial description for the AI report |
 
 Initial values seed a new database. Edit them in Settings after startup. Changing the password invalidates existing sessions. Settings visits renew the 90-day secure cookie. The dashboard and visible history are public to anyone who can reach the server.
+
+### Reduce history storage
+
+Set `RUUVIDASH_RECORD_INTERVAL_SECONDS=60` and restart the server (for Compose, edit `.env` and run `docker compose up -d --build`). Each sensor keeps the first reading and then the first reading at least 60 seconds after the last saved sample. Late readings can fill gaps if they are at least 60 seconds from saved samples on both sides.
+
+SQLite also keeps one replaceable live reading per sensor between samples. It appears in charts and counts until the next update. This limits database growth while keeping the dashboard current. Existing history stays intact. Short events between samples can disappear from playback and reports.
 
 ## Back up and restore
 

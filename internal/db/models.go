@@ -43,6 +43,7 @@ type Reading struct {
 	AccelZ       sql.NullFloat64 `json:"accel_z"`
 	Acceleration sql.NullFloat64 `json:"acceleration"`
 	TagID        sql.NullString  `json:"tag_id"`
+	Provisional  bool            `json:"provisional"`
 }
 
 type Sensor struct {

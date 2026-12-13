@@ -27,6 +27,12 @@ func check(t *testing.T, err error) {
 
 func boot(t *testing.T, path, password string) *app {
 	t.Helper()
+	t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", "")
+	return bootWithInterval(t, path, password)
+}
+
+func bootWithInterval(t *testing.T, path, password string) *app {
+	t.Helper()
 	for _, k := range []string{"RUUVIDASH_GATEWAY", "RUUVIDASH_GATEWAY_AUTHORIZATION", "RUUVIDASH_SECRET_KEY", "OPENAI_API_KEY", "RUUVIDASH_LIVE_STALE_SECONDS"} {
 		t.Setenv(k, "")
 	}
@@ -223,7 +229,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 5 {
+	if version != 6 {
 		t.Fatal(version)
 	}
 }
@@ -375,5 +381,84 @@ func TestGatewayMigrationFromV4(t *testing.T) {
 	check(t, err)
 	if len(paired) != 1 || paired[0].Mac != "FIRST" {
 		t.Fatal(paired)
+	}
+}
+
+func TestRecordInterval(t *testing.T) {
+	t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", "60")
+	path := filepath.Join(t.TempDir(), "sampled.db")
+	a := bootWithInterval(t, path, "")
+	post(t, a, sample(100, 10), 200)
+	post(t, a, sample(120, 12), 200)
+	post(t, a, sample(120, 99), 200)
+	count(t, a, 2)
+	check(t, a.Close())
+
+	a = bootWithInterval(t, path, "")
+	r, err := a.Latest(t.Context(), "AA")
+	check(t, err)
+	if !r.Provisional || r.Temperature != 12 {
+		t.Fatal(r)
+	}
+	w := post(t, a, sample(159, 15), 200)
+	var ack receipt
+	check(t, json.Unmarshal(w.Body.Bytes(), &ack))
+	if ack.Data["AA"].Temperature != 15 {
+		t.Fatal(ack)
+	}
+	count(t, a, 2)
+	post(t, a, sample(160, 16), 200)
+	count(t, a, 2)
+	r, err = a.Latest(t.Context(), "AA")
+	check(t, err)
+	if r.Provisional || r.Measured != 160 {
+		t.Fatal(r)
+	}
+
+	post(t, a, sample(280, 28), 200)
+	post(t, a, sample(219, 21), 200)
+	post(t, a, sample(221, 22), 200)
+	count(t, a, 3)
+	post(t, a, sample(220, 22), 200)
+	count(t, a, 4)
+	r, err = a.Latest(t.Context(), "AA")
+	check(t, err)
+	if r.Measured != 280 {
+		t.Fatal(r)
+	}
+}
+
+func TestRecordIntervalBySensorAndArrival(t *testing.T) {
+	t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", "60")
+	a := bootWithInterval(t, filepath.Join(t.TempDir(), "test.db"), "")
+	var p packet
+	check(t, json.Unmarshal([]byte(strings.Replace(sample(1, 10), `"timestamp":1`, `"timestamp":null`, 1)), &p))
+	for _, now := range []int64{100, 120, 120, 159, 160} {
+		if now == 120 {
+			p.Data.Tags["BB"] = p.Data.Tags["AA"]
+		}
+		result, err := a.ingest(t.Context(), p, now)
+		check(t, err)
+		if result.inserted != int64(len(p.Data.Tags)) {
+			t.Fatal(result)
+		}
+	}
+	count(t, a, 4)
+	for mac, provisional := range map[string]bool{"AA": false, "BB": true} {
+		r, err := a.Latest(t.Context(), mac)
+		check(t, err)
+		if r.Measured != 160 || r.Provisional != provisional {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestInvalidRecordInterval(t *testing.T) {
+	for _, raw := range []string{"-1", "1.5", "60s", "4294967296"} {
+		t.Setenv("RUUVIDASH_RECORD_INTERVAL_SECONDS", raw)
+		if s, err := openStore(filepath.Join(t.TempDir(), "test.db")); err == nil {
+			s.Close()
+			t.Fatalf("accepted interval %q", raw)
+		}
 	}
 }

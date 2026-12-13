@@ -30,11 +30,16 @@ var migrations embed.FS
 type store struct {
 	*sql.DB
 	*db.Queries
-	path         string
-	accelDivisor float64
+	path           string
+	accelDivisor   float64
+	recordInterval int64
 }
 
 func openStore(path string) (*store, error) {
+	interval, err := strconv.ParseUint(env("RUUVIDASH_RECORD_INTERVAL_SECONDS", "0"), 10, 32)
+	if err != nil {
+		return nil, errors.New("RUUVIDASH_RECORD_INTERVAL_SECONDS must be a non-negative whole number of seconds (0–4294967295)")
+	}
 	divisor := 1.0
 	switch strings.ToLower(env("RUUVIDASH_ACCEL_UNIT", "g")) {
 	case "g":
@@ -56,7 +61,7 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	conn.SetMaxOpenConns(8)
-	s := &store{DB: conn, Queries: db.New(conn), path: abs, accelDivisor: divisor}
+	s := &store{DB: conn, Queries: db.New(conn), path: abs, accelDivisor: divisor, recordInterval: int64(interval)}
 	if err = s.migrate(); err != nil {
 		conn.Close()
 		return nil, err
@@ -296,7 +301,7 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 			row.Stamp = sql.NullInt64{Int64: int64(*t.Timestamp), Valid: true}
 			row.Measured = int64(*t.Timestamp)
 		}
-		n, err := q.Record(ctx, row)
+		n, err := s.record(ctx, q, row)
 		if err != nil {
 			return receipt{}, err
 		}
@@ -316,6 +321,39 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 		return receipt{}, err
 	}
 	return receipt{Status: "success", Data: data, inserted: inserted}, nil
+}
+
+func (s *store) record(ctx context.Context, q *db.Queries, row db.RecordParams) (int64, error) {
+	gap := s.recordInterval
+	if gap == 0 {
+		return q.Record(ctx, row)
+	}
+	latest, err := q.Latest(ctx, row.Mac)
+	if errors.Is(err, sql.ErrNoRows) {
+		return q.Record(ctx, row)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	// Check both sides so late arrivals can fill gaps without crowding saved samples.
+	nearby, err := q.NearbySample(ctx, db.NearbySampleParams{
+		Mac: row.Mac, LowerBound: row.Measured - gap, UpperBound: row.Measured + gap,
+	})
+	if err != nil {
+		return 0, err
+	}
+	current := row.Measured >= latest.Measured
+	if nearby != 0 && !current {
+		return 0, nil
+	}
+	row.Provisional = nearby != 0
+	// Insert first so a duplicate stamp never evicts the live reading.
+	n, err := q.Record(ctx, row)
+	if err == nil && n > 0 && current && latest.Provisional {
+		err = q.RemoveProvisional(ctx, latest.ID)
+	}
+	return n, err
 }
 
 func (s *store) retain(ctx context.Context, now time.Time) error {

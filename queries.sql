@@ -27,8 +27,18 @@ INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 
 ON CONFLICT(mac) DO NOTHING;
 
 -- name: Record :execrows
-INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id)
-VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING;
+INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING;
+
+-- name: NearbySample :one
+SELECT EXISTS (
+    SELECT 1 FROM readings
+    WHERE mac=? AND measured > sqlc.arg(lower_bound) AND measured < sqlc.arg(upper_bound)
+      AND NOT provisional
+);
+
+-- name: RemoveProvisional :exec
+DELETE FROM readings WHERE id=? AND provisional;
 
 -- name: EditSensor :execrows
 UPDATE sensors SET name=?, position=?, hidden=?, pinned=? WHERE mac=?;

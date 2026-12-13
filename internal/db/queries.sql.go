@@ -241,7 +241,7 @@ func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
 }
 
 const latest = `-- name: Latest :one
-SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id FROM readings WHERE mac=? ORDER BY measured DESC,id DESC LIMIT 1
+SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id, provisional FROM readings WHERE mac=? ORDER BY measured DESC,id DESC LIMIT 1
 `
 
 func (q *Queries) Latest(ctx context.Context, mac string) (Reading, error) {
@@ -261,8 +261,30 @@ func (q *Queries) Latest(ctx context.Context, mac string) (Reading, error) {
 		&i.AccelZ,
 		&i.Acceleration,
 		&i.TagID,
+		&i.Provisional,
 	)
 	return i, err
+}
+
+const nearbySample = `-- name: NearbySample :one
+SELECT EXISTS (
+    SELECT 1 FROM readings
+    WHERE mac=? AND measured > ?2 AND measured < ?3
+      AND NOT provisional
+)
+`
+
+type NearbySampleParams struct {
+	Mac        string `json:"mac"`
+	LowerBound int64  `json:"lower_bound"`
+	UpperBound int64  `json:"upper_bound"`
+}
+
+func (q *Queries) NearbySample(ctx context.Context, arg NearbySampleParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nearbySample, arg.Mac, arg.LowerBound, arg.UpperBound)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const preview = `-- name: Preview :one
@@ -289,8 +311,8 @@ func (q *Queries) Prune(ctx context.Context, measured int64) (int64, error) {
 }
 
 const record = `-- name: Record :execrows
-INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id)
-VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING
+INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING
 `
 
 type RecordParams struct {
@@ -305,6 +327,7 @@ type RecordParams struct {
 	AccelY      sql.NullFloat64 `json:"accel_y"`
 	AccelZ      sql.NullFloat64 `json:"accel_z"`
 	TagID       sql.NullString  `json:"tag_id"`
+	Provisional bool            `json:"provisional"`
 }
 
 func (q *Queries) Record(ctx context.Context, arg RecordParams) (int64, error) {
@@ -320,6 +343,7 @@ func (q *Queries) Record(ctx context.Context, arg RecordParams) (int64, error) {
 		arg.AccelY,
 		arg.AccelZ,
 		arg.TagID,
+		arg.Provisional,
 	)
 	if err != nil {
 		return 0, err
@@ -334,6 +358,15 @@ ON CONFLICT(mac) DO NOTHING
 
 func (q *Queries) Register(ctx context.Context, mac string) error {
 	_, err := q.db.ExecContext(ctx, register, mac)
+	return err
+}
+
+const removeProvisional = `-- name: RemoveProvisional :exec
+DELETE FROM readings WHERE id=? AND provisional
+`
+
+func (q *Queries) RemoveProvisional(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, removeProvisional, id)
 	return err
 }
 
