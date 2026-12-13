@@ -8,6 +8,7 @@
 *.bak
 *.env
 .env.*
+!.env.example
 .tools/
 node_modules/
 web/dist/*

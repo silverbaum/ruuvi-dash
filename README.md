@@ -6,7 +6,7 @@ Ruuvi Dash records decoded Ruuvi Gateway readings in SQLite and serves a live da
 
 ## Run with Docker Compose
 
-Create a local `.env` file with `RUUVIDASH_PASSWORD` set to a unique password if you want to enable Settings. Add `OPENAI_API_KEY` only if you want on-demand AI comparisons. Keep the file private.
+Copy `.env.example` to `.env` and set `RUUVIDASH_PASSWORD` to a unique password if you want to enable Settings. Add `OPENAI_API_KEY` only if you want on-demand AI comparisons. Keep the file private.
 
 ```sh
 docker compose up -d --build
