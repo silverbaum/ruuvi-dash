@@ -144,7 +144,15 @@ Archiving only changes visibility. Retention can remove readings while preservin
 
 A hidden sensor still records readings. It stays out of public views and AI reports. A shorter retention period removes older measurements during automatic cleanup at startup and hourly. Manual pruning shows a count and requires confirmation. A cutoff of zero days can erase all history.
 
-**AI analysis** runs only when you choose Analyze on Overview. Sign in or enter the password in the disclosure. Each request sends the site description, visible sensor names and IDs, fresh latest readings and aggregate comparisons to the OpenAI Responses API. Reports include temperature, humidity, pressure, calculated dew point, trends, standard deviations, sharp changes within 30 minutes and clock-aligned bucket means and extremes. No raw history is sent. Comparisons use UTC.
+### AI analysis
+
+On **Overview**, open **AI analysis**, choose a period and select **Analyze**. Sign in or enter the password in the form. Opening the panel or changing the period makes no AI request.
+
+The report starts with a short summary. Expand a finding to see the measurements behind it, the model's confidence in the observation, and any possible explanation or suggested check. The model can return up to four findings or none. It looks for recent changes over an hour, day and night patterns over a day, recurring events over a week, and sustained shifts over four weeks. Explanations are hypotheses.
+
+**Data coverage** shows how much of each period has usable data, the longest uncovered stretch in the selected period and whether the latest reading was fresh. The server weights averages, standard deviations and trends by time so bursts of frequent readings have less influence. Each reading represents conditions until the next sample or the configured freshness limit, whichever comes first. With a zero freshness setting, weighting uses a ten-minute limit. Gaps contribute no weight. Extrema and sharp changes within 30 minutes still use individual observations.
+
+The server sends the site description, visible sensor names and IDs, fresh latest values, recording mode and interval, coverage and aggregate comparisons to the OpenAI Responses API. Metrics include temperature, relative humidity, pressure and dew point. No raw history is sent. The browser supplies its time zone for local timestamps, which may differ from the sensor location. Comparison windows and buckets stay aligned to UTC.
 
 | Focus | Baseline |
 | --- | --- |
@@ -220,6 +228,12 @@ just run
 | `just generated` | Detect generated-code drift without editing the checkout |
 | `just e2e` | Build and test the embedded app with Playwright and a temporary database |
 | `just smoke` | Build, ingest, restart and verify persistence in a temporary container |
-| `just verify` | Run all checks, tests and builds |
+| `just verify` | Run the standard checks, tests and builds, including the Docker restart check |
+
+#### Optional live analysis test
+
+`just analysis-live PATH_TO_BACKUP` makes **one billable OpenAI request**. It runs separately from `just test`, `just race`, `just verify` and CI. Provide a standalone v2 SQLite backup with recording settings (schema 8 or later) and set `OPENAI_API_KEY` in the ignored `.env.local` file. The test also reads `OPENAI_MODEL` and `RUUVIDASH_AI_REASONING_EFFORT` from that file.
+
+The test reads the backup in read-only mode, copies visible measurements into a temporary database with anonymous sensor labels, and shifts timestamps so the last reading is current. It checks all four report windows locally, then submits the hourly comparison through the application using Europe/Helsinki time. It excludes original names, IDs and site text. Only use readings you are comfortable sending as summaries and fresh latest values.
 
 See [OpenAPI](openapi.json) for the HTTP contract. CI runs verification on pushes and pull requests. The manual workflow can publish a verified image to GHCR under `next` and a commit tag. It leaves `latest` untouched.

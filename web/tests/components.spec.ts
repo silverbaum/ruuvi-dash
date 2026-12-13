@@ -22,7 +22,35 @@ test('analysis disclosure submits once, keeps the password out of headers and re
   await page.route('**/api/history?*', (route) => route.fulfill({ json: sample.series }))
   await page.route('**/analyze?*', (route) => {
     count++
-    return route.fulfill({ json: { analysis: 'Humidity rose in the bedroom.', deviation: true } })
+    const timezone = new URL(route.request().url()).searchParams.get('timezone')
+    return route.fulfill({
+      json: {
+        analysis: 'Humidity rose in the bedroom.',
+        deviation: true,
+        timezone,
+        asOf: now,
+        quality: 'Some baseline readings are missing.',
+        coverage: [{ sensor: 'Bedroom', focus: 98.5, baseline: 62, longestGap: 54, fresh: false }],
+        findings: [
+          {
+            title: 'Overnight rise',
+            importance: 'unusual',
+            confidence: 'high',
+            evidence: 'Humidity rose by 12 percentage points.',
+            explanation: 'Ventilation may have changed.',
+            recommendation: 'Check the window.',
+          },
+          {
+            title: 'Stable temperature',
+            importance: 'positive',
+            confidence: 'medium',
+            evidence: 'Temperature stayed near 21 °C.',
+            explanation: null,
+            recommendation: null,
+          },
+        ],
+      },
+    })
   })
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/')
@@ -36,13 +64,30 @@ test('analysis disclosure submits once, keeps the password out of headers and re
   await expect(page.getByText(/same hour on the previous/)).toBeVisible()
   await input.fill('ä☀')
   expect(count).toBe(0)
-  const pending = page.waitForRequest('**/analyze?window=hour')
+  const pending = page.waitForRequest('**/analyze?window=hour&timezone=*')
   await page.getByRole('button', { name: 'Analyze', exact: true }).click()
   const req = await pending
   expect(req.method()).toBe('POST')
   expect(req.headers()).not.toHaveProperty('password')
   expect(new URLSearchParams(req.postData()!).get('password')).toBe('ä☀')
   await expect(page.locator('.result')).toContainText('Humidity rose')
+  expect(new URL(req.url()).searchParams.get('timezone')).toBe(
+    await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+  )
+  await expect(page.getByText('High confidence', { exact: false })).toBeVisible()
+  await expect(page.getByText(/Check the window/)).toBeVisible()
+  await expect(page.getByText(/Some baseline/)).toBeVisible()
+  await page.getByText('Stable temperature').click()
+  await expect(page.getByText(/Temperature stayed/)).toBeVisible()
+  await expect(page.getByText('Suggested check')).toHaveCount(1)
+  await page.getByText('Data coverage').click()
+  await expect(page.getByText('Baseline 62%')).toBeVisible()
+  await expect(page.getByText('Stale at analysis time')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(page.getByText('Selected period 98.5%')).toBeVisible()
+  await page.getByLabel('Analysis window').selectOption('month')
+  await expect(page.locator('.result')).toHaveCount(0)
   await expect(input).toHaveValue('')
   expect(count).toBe(1)
 })

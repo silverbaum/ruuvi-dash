@@ -39,3 +39,7 @@ race:
     CGO_ENABLED=1 go test -race ./...
 
 verify: generated check test race e2e smoke
+
+# One billable Responses request with anonymous summaries from a v2 backup.
+analysis-live $RUUVIDASH_ANALYSIS_BACKUP:
+    node scripts/analysis-live.mjs

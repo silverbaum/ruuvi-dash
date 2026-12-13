@@ -469,6 +469,14 @@
             }
           },
           {
+            "name": "timezone",
+            "in": "query",
+            "description": "Browser IANA time zone for local report times. Defaults to UTC.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "required": false,
@@ -1073,15 +1081,122 @@
       },
       "Insight": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "analysis",
-          "deviation"
+          "findings",
+          "quality",
+          "deviation",
+          "coverage",
+          "timezone",
+          "asOf"
         ],
         "properties": {
           "analysis": {
             "type": "string"
           },
+          "findings": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
+          },
+          "quality": {
+            "type": "string"
+          },
           "deviation": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            }
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "importance",
+          "confidence",
+          "evidence",
+          "explanation",
+          "recommendation"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "string",
+            "enum": [
+              "unusual",
+              "noteworthy",
+              "positive"
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string",
+            "nullable": true
+          },
+          "recommendation": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Coverage": {
+        "type": "object",
+        "required": [
+          "sensor",
+          "focus",
+          "baseline",
+          "longestGap",
+          "fresh"
+        ],
+        "properties": {
+          "sensor": {
+            "type": "string"
+          },
+          "focus": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percentage of the period covered by readings"
+          },
+          "baseline": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percentage of the period covered by readings"
+          },
+          "longestGap": {
+            "type": "integer",
+            "description": "Longest uncovered part of the focus period in seconds"
+          },
+          "fresh": {
             "type": "boolean"
           }
         }

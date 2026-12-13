@@ -515,6 +515,8 @@ export interface paths {
             parameters: {
                 query?: {
                     window?: string;
+                    /** @description Browser IANA time zone for local report times. Defaults to UTC. */
+                    timezone?: string;
                 };
                 header?: {
                     "X-CSRF-Token"?: string;
@@ -791,7 +793,33 @@ export interface components {
         };
         Insight: {
             analysis: string;
+            findings: components["schemas"]["Finding"][];
+            quality: string;
             deviation: boolean;
+            coverage: components["schemas"]["Coverage"][];
+            timezone: string;
+            /** Format: int64 */
+            asOf: number;
+        };
+        Finding: {
+            title: string;
+            /** @enum {string} */
+            importance: "unusual" | "noteworthy" | "positive";
+            /** @enum {string} */
+            confidence: "high" | "medium" | "low";
+            evidence: string;
+            explanation: string | null;
+            recommendation: string | null;
+        };
+        Coverage: {
+            sensor: string;
+            /** @description Percentage of the period covered by readings */
+            focus: number;
+            /** @description Percentage of the period covered by readings */
+            baseline: number;
+            /** @description Longest uncovered part of the focus period in seconds */
+            longestGap: number;
+            fresh: boolean;
         };
         Error: {
             message: string;
