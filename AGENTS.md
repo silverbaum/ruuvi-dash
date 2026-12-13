@@ -4,7 +4,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 
 ## Workflow
 
-- Install Go 1.26+, Node 26, just and sqlc 1.30.0. Run `just install`.
+- Run `mise install` for the Go, Node, just and sqlc versions pinned in mise.toml, then `just install`. Update mise.toml, the Dockerfile and CI together when changing toolchain versions.
 - Use `just check`, `just test` and `just race` during development. Run `just verify` before release. It includes Playwright and a Docker restart test.
 - `just build` compiles the frontend before embedding it in `bin/ruuvi`. `just run` serves on port 8000. Use a fresh database and port for experiments.
 - Change the schema in ordered SQL files in migrations/. Append new migrations, preserving existing numbers. Edit queries.sql and run `just generate`. Keep generated internal/db and web/src/api.d.ts in sync with SQL and openapi.json. Commit go.sum and web/package-lock.json with dependency changes.

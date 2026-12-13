@@ -179,9 +179,10 @@ To restore, stop the server. Keep an untouched copy of the previous data directo
 
 ## Develop and verify
 
-Use Go 1.26 or newer, Node 26, npm, just and sqlc 1.30.0. Full verification also needs a C compiler for Go race tests, Chromium dependencies, curl, Docker and Compose.
+`mise.toml` pins Go, Node, just and sqlc. Run `mise install` to get them, or install Go 1.26 or newer, Node 26, just and sqlc 1.30.0 yourself. Full verification also needs a C compiler for Go race tests, Chromium dependencies, curl, Docker and Compose.
 
 ```sh
+mise install
 just install
 just verify
 just run
