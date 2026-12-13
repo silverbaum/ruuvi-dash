@@ -77,9 +77,9 @@ func TestGatewayAuthorization(t *testing.T) {
 					t.Fatal("bad credential response", w.Code)
 				}
 			}
-			cfg, err := a.Settings(t.Context())
+			gateways, err := a.Gateways(t.Context())
 			check(t, err)
-			if cfg.Gateway != "" || cfg.LastPost != 0 || cfg.LastAuthorization.Valid {
+			if len(gateways) != 0 {
 				t.Fatal("unauthorized packet paired gateway")
 			}
 			count(t, a, 0)
@@ -94,7 +94,7 @@ func TestGatewayAuthorization(t *testing.T) {
 			count(t, a, 1)
 			c, _ := signIn(t, a)
 			admin := call(t, a, "GET", "/api/admin", "", 200, c, "").Body.String()
-			if strings.Contains(admin, key) || !strings.Contains(admin, `"lastAuthorization":true`) || !strings.Contains(admin, `"gatewayAuthRequired":true`) {
+			if strings.Contains(admin, key) || !strings.Contains(admin, `"mac":"GW"`) || !strings.Contains(admin, `"lastAuthorization":true`) || !strings.Contains(admin, `"gatewayAuthRequired":true`) {
 				t.Fatal("incorrect gateway diagnostics")
 			}
 		})
@@ -116,9 +116,9 @@ func TestGatewayLegacyHeadersAndPrepairing(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatal(w.Code)
 		}
-		cfg, err := a.Settings(t.Context())
+		gateways, err := a.Gateways(t.Context())
 		check(t, err)
-		if !cfg.LastAuthorization.Valid || cfg.LastAuthorization.Bool != (len(headers) > 0) {
+		if len(gateways) != 1 || gateways[0].Mac != "GW" || !gateways[0].LastAuthorization.Valid || gateways[0].LastAuthorization.Bool != (len(headers) > 0) {
 			t.Fatal("incorrect header presence")
 		}
 	}
@@ -132,12 +132,57 @@ func TestGatewayConcurrentPairing(t *testing.T) {
 		wg.Go(func() {
 			body := strings.Replace(sample(100, 10), "GW", mac, 1)
 			w := sendPacket(a, body)
-			cfg, err := a.Settings(t.Context())
-			if err != nil || (w.Code != 200 && w.Code != 403) || (w.Code == 200) != (cfg.Gateway == mac) {
+			gateways, err := a.Gateways(t.Context())
+			if err != nil || (w.Code != 200 && w.Code != 403) || len(gateways) != 1 || (w.Code == 200) != (gateways[0].Mac == mac) {
 				t.Errorf("gateway %s status %d, error %v", mac, w.Code, err)
 			}
 		})
 	}
 	wg.Wait()
 	count(t, a, 1)
+}
+
+func TestMultiGatewayAndNormalization(t *testing.T) {
+	for _, bad := range []string{"AA,,BB", "AA,aa", strings.Repeat("a", 129)} {
+		t.Setenv("RUUVIDASH_GATEWAY", bad)
+		if s, err := openStore(filepath.Join(t.TempDir(), "bad.db")); err == nil {
+			s.Close()
+			t.Fatalf("accepted invalid RUUVIDASH_GATEWAY %q", bad)
+		}
+	}
+	t.Setenv("RUUVIDASH_GATEWAY", "aa:bb, cc:dd")
+	t.Setenv("RUUVIDASH_GATEWAY_AUTHORIZATION", "")
+	s, err := openStore(filepath.Join(t.TempDir(), "multi.db"))
+	check(t, err)
+	defer s.Close()
+	a, err := newApp(s, "")
+	check(t, err)
+	if sendPacket(a, strings.Replace(sample(100, 10), "GW", "aa:bb", 1), "Bearer tok").Code != 200 {
+		t.Fatal("lowercase first gateway rejected")
+	}
+	if sendPacket(a, strings.Replace(sample(101, 11), "GW", "CC:DD", 1)).Code != 200 {
+		t.Fatal("second gateway rejected")
+	}
+	if sendPacket(a, strings.Replace(sample(102, 12), "GW", "EE:FF", 1)).Code != 403 {
+		t.Fatal("unlisted gateway accepted")
+	}
+	gateways, err := a.Gateways(t.Context())
+	check(t, err)
+	if len(gateways) != 2 ||
+		gateways[0].Mac != "AA:BB" || gateways[0].LastPost == 0 || !gateways[0].LastAuthorization.Valid || !gateways[0].LastAuthorization.Bool ||
+		gateways[1].Mac != "CC:DD" || gateways[1].LastPost == 0 || !gateways[1].LastAuthorization.Valid || gateways[1].LastAuthorization.Bool {
+		t.Fatal(gateways)
+	}
+	count(t, a, 2)
+
+	// Auto-pairing normalizes incoming lowercase MACs.
+	auto := isolated(t)
+	post(t, auto, strings.Replace(sample(200, 15), "GW", "gw:01", 1), 200)
+	post(t, auto, strings.Replace(sample(201, 16), "GW", "GW:01", 1), 200)
+	post(t, auto, strings.Replace(sample(202, 17), "GW", "gw:02", 1), 403)
+	paired, err := auto.Gateways(t.Context())
+	check(t, err)
+	if len(paired) != 1 || paired[0].Mac != "GW:01" {
+		t.Fatal(paired)
+	}
 }

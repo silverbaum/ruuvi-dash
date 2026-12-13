@@ -8,6 +8,7 @@
     LogOut,
     Download,
     LockKeyhole,
+    Plus,
     Save,
     Trash2,
   } from '@lucide/svelte'
@@ -31,6 +32,8 @@
   let filter = $state('All')
   const filters = ['All', 'Online', 'Offline', 'Inactive', 'Archived', 'Hidden']
   let activity = $derived(new Map(admin?.activity.map((row) => [row.mac, row])))
+  let gatewayMap = $derived(new Map(admin?.gateways.map((row) => [row.mac, row])))
+  let lastPost = $derived(Math.max(0, ...(admin?.gateways.map((row) => row.lastPost) ?? [])))
   let rows = $derived(
     admin?.settings.sensors.map((sensor, index) => {
       const record = activity.get(sensor.mac)
@@ -53,8 +56,31 @@
     return () => clearTimeout(timer)
   })
   let retention = $state(0)
-  let savedGateway = ''
+  let savedGateways: string[] = []
+  let newGateway = $state('')
   let checked = $state(nowSeconds())
+  function sameList(a: string[], b: string[]) {
+    return a.length === b.length && a.every((value, index) => value === b[index])
+  }
+  function commitNewGateway() {
+    const mac = newGateway.trim().toUpperCase()
+    if (!mac) return
+    if (mac.length > 128) throw new Error('Invalid gateway MAC')
+    if (admin!.settings.gateways.includes(mac)) throw new Error('Gateway already listed')
+    admin!.settings.gateways = [...admin!.settings.gateways, mac].sort()
+    newGateway = ''
+  }
+  function addGateway() {
+    error = ''
+    try {
+      commitNewGateway()
+    } catch (e) {
+      error = (e as Error).message
+    }
+  }
+  function removeGateway(mac: string) {
+    admin!.settings.gateways = admin!.settings.gateways.filter((item) => item !== mac)
+  }
   async function action(work: () => Promise<void>) {
     error = ''
     notice = ''
@@ -70,7 +96,8 @@
   async function load() {
     admin = await api<Schema['Admin']>('/api/admin')
     retention = admin.settings.retention
-    savedGateway = admin.settings.gateway
+    savedGateways = [...admin.settings.gateways]
+    newGateway = ''
     checked = nowSeconds()
   }
   onMount(() => {
@@ -81,8 +108,8 @@
     if (!admin || signal?.aborted) return
     // Keep unsaved names, order and visibility while the gateway adds tags.
     const settings = admin.settings
-    if (settings.gateway === savedGateway) settings.gateway = result.settings.gateway
-    savedGateway = result.settings.gateway
+    if (sameList(settings.gateways, savedGateways)) settings.gateways = [...result.settings.gateways]
+    savedGateways = [...result.settings.gateways]
     const known = new Set(settings.sensors.map((s) => s.mac))
     const incoming = new Set(result.settings.sensors.map((s) => s.mac))
     settings.sensors = [
@@ -127,6 +154,15 @@
     await refresh()
   }
   async function save() {
+    commitNewGateway()
+    if (
+      savedGateways.length > 0 &&
+      admin!.settings.gateways.length === 0 &&
+      !window.confirm(
+        'Remove all allowed gateways? The next gateway that sends a valid packet will pair automatically.',
+      )
+    )
+      return
     if (
       admin!.settings.retention < retention &&
       !window.confirm(
@@ -161,7 +197,7 @@
 <div class="heading">
   <div>
     <h1>Settings</h1>
-    <p>Manage your sensors and gateway.</p>
+    <p>Manage your sensors and gateways.</p>
   </div>
   {#if overview.csrf}<button class="secondary" onclick={() => action(logout)}>
       <LogOut size={16} />Sign out
@@ -346,17 +382,64 @@
     </section>
     <div class="two">
       <section class="panel settings stack">
-        <h2>Gateway</h2>
-        <label>
-          Allowed gateway MAC<input
-            bind:value={admin.settings.gateway}
-            maxlength="128"
-            placeholder="Pair on next request"
-          />
-        </label>
+        <h2>Gateways</h2>
+        {#if admin.settings.gateways.length}
+          <ul class="gateways">
+            {#each admin.settings.gateways as mac (mac)}
+              {@const status = gatewayMap.get(mac)}
+              <li class="gateway-item">
+                <div class="gateway-info">
+                  <strong>{mac}</strong>
+                  <div class="reading">
+                    {#if status?.lastPost}
+                      Last packet {age(status.lastPost, now)}
+                    {:else if status}
+                      No packets yet
+                    {:else}
+                      Unsaved
+                    {/if}
+                    {#if status?.lastAuthorization != null}
+                      · {status.lastAuthorization
+                        ? 'Authorization header included'
+                        : 'No Authorization header'}
+                    {/if}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="icon"
+                  aria-label={'Remove gateway ' + mac}
+                  onclick={() => removeGateway(mac)}
+                >
+                  <Trash2 size={17} />
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p>No gateways listed. The next gateway that sends a valid packet will pair automatically.</p>
+        {/if}
+        <div class="gateway-add row">
+          <label>
+            Add gateway MAC<input
+              bind:value={newGateway}
+              maxlength="128"
+              placeholder="AA:BB:CC:DD:EE:FF"
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addGateway()
+                }
+              }}
+            />
+          </label>
+          <button type="button" class="secondary" disabled={!newGateway.trim()} onclick={addGateway}>
+            <Plus size={16} />Add
+          </button>
+        </div>
         <p>
-          A blank address pairs the next gateway that sends a valid packet. A MAC address alone cannot
-          verify the sender.
+          Leave the list empty to pair the next gateway automatically. A MAC address alone cannot verify
+          the sender.
         </p>
         <div>
           <h3>Gateway authorization</h3>
@@ -364,11 +447,6 @@
             {admin.gatewayAuthRequired
               ? 'The server requires a matching Authorization header.'
               : 'The server does not check the Authorization header.'}
-            {#if admin.lastAuthorization != null}
-              {admin.lastAuthorization
-                ? 'The last accepted packet included this header.'
-                : 'The last accepted packet arrived without this header.'}
-            {/if}
           </p>
         </div>
         <label>
@@ -417,7 +495,7 @@
       </button>
     </p>
     <div class="diagnostics">
-      <span>Last packet<b>{admin.lastPost ? age(admin.lastPost, nowSeconds()) : 'Never'}</b></span>
+      <span>Last packet<b>{lastPost ? age(lastPost, now) : 'Never'}</b></span>
       <span>Readings<b>{admin.samples.toLocaleString()}</b></span>
       <span>Oldest<b>{admin.oldest ? new Date(admin.oldest * 1000).toLocaleDateString() : '—'}</b></span>
       <span>Database<b>{(admin.bytes / 1048576).toFixed(2)} MB</b></span>
@@ -537,6 +615,47 @@
     margin: 0;
     min-height: 0;
   }
+  .gateways {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .gateway-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .gateway-info {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .gateway-info strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 580;
+  }
+  .gateway-item .icon {
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+  }
+  .gateway-add {
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .gateway-add label {
+    flex: 1;
+  }
+  .gateway-add button {
+    flex-shrink: 0;
+  }
   @media (max-width: 1030px) {
     .sensor-item {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -553,6 +672,15 @@
     .sensor-item {
       grid-template-columns: minmax(0, 1fr);
       gap: 8px;
+    }
+  }
+  @media (max-width: 720px) {
+    .gateway-add {
+      flex-wrap: wrap;
+    }
+    .gateway-add label,
+    .gateway-add button {
+      width: 100%;
     }
   }
 </style>

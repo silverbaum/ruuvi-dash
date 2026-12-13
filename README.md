@@ -47,7 +47,7 @@ Add `RUUVIDASH_ADDR=127.0.0.1:8000` to the environment file when a reverse proxy
 
 ## Connect a gateway
 
-Configure decoded JSON forwarding to `http://<server>:8000/request` or the corresponding HTTPS address. Keep the same host, port and path when switching over from v1. Set `RUUVIDASH_GATEWAY` on first startup to restrict pairing to a known gateway. Otherwise the first valid batch sets the allowed gateway. Change it in Settings. A MAC address identifies a gateway but does not authenticate it. Restrict write access to your network or to the gateway at the proxy.
+Configure decoded JSON forwarding to `http://<server>:8000/request` or the corresponding HTTPS address. Keep the same host, port and path when switching over from v1. Set `RUUVIDASH_GATEWAY` on first startup to one or more comma-separated gateway MACs (case-insensitive). Otherwise the first valid batch sets the initial allowed gateway. Add or remove gateways in **Settings → Gateways**; clearing the list turns automatic pairing back on. A MAC address identifies a gateway but does not authenticate it. Restrict write access to your network or to the gateway at the proxy.
 
 Example payload for `POST /request` with `Content-Type: application/json`
 
@@ -77,17 +77,17 @@ Acceleration defaults to **g**, matching [Ruuvi’s decoded gateway examples](ht
 SQLite stores each signed axis in g with its reading. Missing and null axes stay null, including on readings collected before the upgrade. The dashboard shows available axes and computes the magnitude including gravity as `sqrt(X² + Y² + Z²)` when all three are present. A stationary tag typically reads around 1 g.
 
 - HTTP 200 confirms the transaction committed. The response matches the Flask success format in [the recorded response](testdata/gateway-response.json). The `data` object maps each visible tag key to its latest retained reading, including tags absent from the current batch. Pressure is in kPa, the three acceleration fields are null and there is no timestamp. The dashboard reads real acceleration from SQLite.
-- The gateway may resend timestamped readings. An existing tag and timestamp pair counts as a duplicate while retained. Untimestamped readings use arrival time and are always stored.
-- Late measurements appear in history without displacing more recent readings. Invalid batches, including timestamps below zero or more than five minutes ahead of the server, return 400. A different gateway returns 403. A storage failure returns a server error and rolls back the batch.
+- The gateway may resend timestamped readings. An existing tag and timestamp pair counts as a duplicate while retained, including when two gateways hear the same tag. Untimestamped readings use arrival time and are always stored, so two gateways sending untimestamped readings for the same tag will each store a sample.
+- Late measurements appear in history without displacing more recent readings. Invalid batches, including timestamps below zero or more than five minutes ahead of the server, return 400. A gateway not on the allowed list returns 403. A storage failure returns a server error and rolls back the batch.
 - The dashboard reloads the committed snapshot on stream connection, reconnection and change notifications. **Live** indicates the connection to the server. Sensor freshness uses measurement time.
 
 ### Gateway compatibility and cutover
 
-The Flask example sender on `main` read `RUUVIDASH_API_KEY` and sent it in `Authorization`. Neither Flask receiver checked that variable. V2 accepts requests with or without the header by default. It requires the exact paired `data.gw_mac` on every accepted request, even after a restart. The main Flask branch accepted multiple gateways. The later analysis branch paired the first one until restart.
+The Flask example sender on `main` read `RUUVIDASH_API_KEY` and sent it in `Authorization`. Neither Flask receiver checked that variable. V2 accepts requests with or without the header by default. Once one or more gateways are listed, it accepts only those `data.gw_mac` addresses (matched case-insensitively), even after a restart. The main Flask branch accepted any gateway. The later analysis branch paired the first one until restart.
 
 1. Keep the existing public URL, TLS certificate chain, proxy access controls, request body and headers intact. Keep v1 running with its own volume. Start v2 on a different internal port with a fresh volume and a new admin password. Keep that port private.
-2. If you already know the exact `gw_mac` from a trusted packet, seed `RUUVIDASH_GATEWAY` **before the first start**. For an existing v2 database set **Allowed gateway MAC** in Settings. Otherwise restrict the route to the intended sender before first pairing. Even a valid packet with an empty tag map can pair the receiver. Never post sample data to production.
-3. Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` empty until you know the exact header reaching the app. **Settings → Gateway** reports whether the last accepted packet carried an Authorization header. Only this yes/no flag is saved. A proxy may consume that header itself. Keep any existing proxy authentication in place.
+2. If you already know the `gw_mac` addresses from trusted packets, seed `RUUVIDASH_GATEWAY` (comma-separated) **before the first start**. For an existing v2 database manage them in **Settings → Gateways**. Otherwise restrict the route to the intended sender before first pairing. Even a valid packet with an empty tag map can pair the receiver. Never post sample data to production.
+3. Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` empty until you know the exact header reaching the app. **Settings → Gateways** reports per gateway whether its last accepted packet carried an Authorization header. Only this yes/no flag is saved. A proxy may consume that header itself. Keep any existing proxy authentication in place.
 4. Where possible, mirror a few real uploads at the trusted proxy to an isolated v2 instance while v1 still answers the gateway. Check the v2 HTTP status, gateway MAC, last packet time, per-tag timestamps, retained counts and readings. Keep credentials and request bodies out of logs. Expect retries with identical timestamps to leave counts unchanged. Check that stationary acceleration magnitude is around 1 g when available.
 5. Switch only the proxy upstream once you have seen several good reporting intervals. Check fresh measurements again. If requests fail or readings stop, route traffic back to v1. Keep both databases intact. Readings sent only to v2 are not copied back to v1.
 
@@ -162,7 +162,7 @@ A hidden sensor still records readings. It stays out of public views and AI repo
 | `RUUVIDASH_SECRET_KEY` | Optional session signing secret. Defaults to a random secret stored in SQLite |
 | `OPENAI_API_KEY` | Required for analysis. Kept in the server environment |
 | `RUUVIDASH_ACCEL_UNIT` | Incoming acceleration unit, `g` (default) or `mg` |
-| `RUUVIDASH_GATEWAY` | Initial allowed gateway, otherwise pair on first valid packet |
+| `RUUVIDASH_GATEWAY` | Initial comma-separated allowed gateway MACs (case-insensitive), otherwise pair on first valid packet |
 | `RUUVIDASH_GATEWAY_AUTHORIZATION` | Optional exact Authorization header value for POST /request, checked on every upload when set |
 | `RUUVIDASH_LIVE_STALE_SECONDS` | Initial freshness interval, default 600 |
 | `OPENAI_MODEL` | Initial model, default `gpt-5.6-luna`. Choose a model available to your account |

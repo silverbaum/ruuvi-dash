@@ -13,7 +13,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Decoded gateway upload. Requires the paired gw_mac. An exact Authorization header is also required when configured on the server. */
+        /** @description Decoded gateway upload. Requires an allowed gw_mac, or pairs the first valid gateway when none are configured. An exact Authorization header is also required when configured on the server. */
         post: {
             parameters: {
                 query?: never;
@@ -739,8 +739,13 @@ export interface components {
             inactive_hours: number;
             archive_days: number;
         };
+        GatewayStatus: {
+            mac: string;
+            lastPost: number;
+            lastAuthorization: boolean | null;
+        };
         Settings: {
-            gateway: string;
+            gateways: string[];
             retention: number;
             stale: number;
             site: string;
@@ -752,13 +757,12 @@ export interface components {
         };
         Admin: {
             settings: components["schemas"]["Settings"];
-            lastPost: number;
+            gateways: components["schemas"]["GatewayStatus"][];
             samples: number;
             oldest: number;
             bytes: number;
             activity: components["schemas"]["Activity"][];
             gatewayAuthRequired: boolean;
-            lastAuthorization: boolean | null;
         };
         Prune: {
             before: number;

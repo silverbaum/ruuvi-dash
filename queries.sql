@@ -2,10 +2,25 @@
 SELECT * FROM config WHERE id=1;
 
 -- name: Configure :exec
-UPDATE config SET gateway=?, retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1;
+UPDATE config SET retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1;
 
 -- name: AcceptGateway :execrows
-UPDATE config SET gateway=sqlc.arg(gateway), last_post=sqlc.arg(last_post), last_authorization=sqlc.arg(last_authorization) WHERE id=1 AND (gateway='' OR gateway=sqlc.arg(gateway));
+INSERT INTO gateways(mac, last_post, last_authorization)
+SELECT sqlc.arg(mac), sqlc.arg(last_post), sqlc.arg(last_authorization)
+WHERE NOT EXISTS (SELECT 1 FROM gateways)
+   OR EXISTS (SELECT 1 FROM gateways WHERE mac=sqlc.arg(mac))
+ON CONFLICT(mac) DO UPDATE SET
+    last_post=excluded.last_post,
+    last_authorization=excluded.last_authorization;
+
+-- name: Gateways :many
+SELECT mac, last_post, last_authorization FROM gateways ORDER BY mac;
+
+-- name: AddGateway :exec
+INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING;
+
+-- name: DeleteGateway :exec
+DELETE FROM gateways WHERE mac=?;
 
 -- name: Register :exec
 INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))

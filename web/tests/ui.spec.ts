@@ -142,16 +142,45 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await page.getByRole('link', { name: 'Settings' }).click()
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByText(/last accepted packet arrived without this header/)).toBeVisible()
+  await expect(page.getByText(/No Authorization header/)).toBeVisible()
   await page.getByPlaceholder('Display name').fill('Office')
+  await page.getByLabel('Add gateway MAC').fill('gw2')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.locator('.gateway-item')).toHaveCount(2)
   await page.getByText('Save changes').click()
   await expect(page.getByText('Settings saved')).toBeVisible()
   await page.getByText('Settings saved').click()
+  expect(
+    (
+      await request.post('/request', {
+        data: { data: { gw_mac: 'gw2', tags: {} } },
+      })
+    ).status(),
+  ).toBe(200)
+  expect(
+    (
+      await request.post('/request', {
+        data: { data: { gw_mac: 'other', tags: {} } },
+      })
+    ).status(),
+  ).toBe(403)
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: info.outputPath('admin.png'), fullPage: true })
   await page.reload()
   await expect(page.getByPlaceholder('Display name')).toHaveValue('Office')
+  await expect(page.locator('.gateway-item')).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.getByLabel('Remove gateway GW2').click()
+  await page.getByText('Save changes').click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await expect(page.locator('.gateway-item')).toHaveCount(1)
+  expect(
+    (
+      await request.post('/request', {
+        data: { data: { gw_mac: 'gw2', tags: {} } },
+      })
+    ).status(),
+  ).toBe(403)
   const download = page.waitForEvent('download')
   await page.getByText('Download backup').click()
   expect((await download).suggestedFilename()).toMatch(/\.db$/)
@@ -232,7 +261,7 @@ test('temporary sensors in Overview, Explore and Settings', async ({ page, reque
   await settings.click()
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByText(/last accepted packet included this header/)).toBeVisible()
+  await expect(page.getByText(/Authorization header included/)).toBeVisible()
   const items = page.locator('.sensor-item')
   await expect(items).toHaveCount(4)
   await expect(items.filter({ hasText: 'Shed' }).locator('time')).toHaveAttribute(

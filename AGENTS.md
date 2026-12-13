@@ -21,7 +21,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 
 ## Invariants
 
-- Validate the entire packet. Pair the gateway and commit the batch atomically before HTTP success or SSE notification. Reject other gateways. Treat a null timestamp as a new arrival. Deduplicate stamped readings by sensor and measurement time. Preserve late arrivals without moving the latest reading backwards. Convert Pa to kPa once.
+- Validate the entire packet. Pair the first valid gateway when none are configured and commit the batch atomically before HTTP success or SSE notification. Reject gateways not on the allowed list. Treat a null timestamp as a new arrival. Deduplicate stamped readings by sensor and measurement time. Preserve late arrivals without moving the latest reading backwards. Convert Pa to kPa once.
 - Preserve the Flask success response for POST /request in testdata/gateway-response.json. Keep hidden tags out of the response. Gateway Authorization is opt-in and independent of admin sessions. Never log or persist the received credential.
 - Use parameterized SQL and allowlist dynamic metrics. Never point v2 at the legacy database. Avoid in-memory state that determines durable behavior. SSE clients re-fetch committed snapshots after reconnect.
 - Treat empty or whitespace-only passwords as disabled. Compare configured passwords exactly, including Unicode and spaces. Keep secure, HttpOnly, SameSite=Strict admin cookies and session-bound CSRF protection. Require the custom header for login. Use a form field for password-based analysis. Never expose database errors, credentials or upstream error bodies.

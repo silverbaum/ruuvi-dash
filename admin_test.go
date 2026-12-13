@@ -73,7 +73,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 	cfg.Sensors[0], cfg.Sensors[1] = cfg.Sensors[1], cfg.Sensors[0]
 	cfg.Retention = 55
 	cfg.Stale = 123
-	cfg.Gateway = "new"
+	cfg.Gateways = []string{"second", "new"}
 	cfg.Site = "A cottage"
 	cfg.Model = "model-x"
 	cfg.Effort = "medium"
@@ -89,23 +89,28 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 		call(t, b, "GET", "/api/admin", "", 200, c, "")
 		config, err := b.Settings(t.Context())
 		check(t, err)
-		if config.Gateway != "new" || config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "A cottage" || config.Model != "model-x" || config.Effort != "medium" {
-			t.Fatal("missing saved settings")
+		gateways, err := b.Gateways(t.Context())
+		check(t, err)
+		if len(gateways) != 2 || gateways[0].Mac != "NEW" || gateways[1].Mac != "SECOND" ||
+			config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "A cottage" || config.Model != "model-x" || config.Effort != "medium" {
+			t.Fatal("missing saved settings", gateways, config)
 		}
 		post(t, b, string(data), 403)
+		post(t, b, strings.Replace(sample(1700000002, 20), "GW", "new", 1), 200)
+		post(t, b, strings.Replace(sample(1700000003, 21), "GW", "SECOND", 1), 200)
 		sensors, err := b.list(t.Context(), false)
 		check(t, err)
-		if len(sensors) != 1 || !sensors[0].Pinned || sensors[0].Name != "Kitchen" || sensors[0].Position != 0 {
+		if len(sensors) != 2 || !sensors[0].Pinned || sensors[0].Name != "Kitchen" || sensors[0].Position != 0 {
 			t.Fatal(sensors)
 		}
-		count(t, b, 2)
+		count(t, b, 4)
 		preview := call(t, b, "POST", "/api/admin/prune", `{"before":1700000001}`, 200, c, csrf)
 		if !strings.Contains(preview.Body.String(), `"count":1`) {
 			t.Fatal(preview.Body)
 		}
-		count(t, b, 2)
+		count(t, b, 4)
 		call(t, b, "POST", "/api/admin/prune", `{"before":1700000001,"confirm":true}`, 200, c, csrf)
-		count(t, b, 1)
+		count(t, b, 3)
 		check(t, b.Close())
 	}
 	rotated := boot(t, a.path, "different")
@@ -116,13 +121,65 @@ func TestAdminWriteRollsBack(t *testing.T) {
 	a := isolated(t)
 	post(t, a, sample(time.Now().Unix(), 20), 200)
 	c, csrf := signIn(t, a)
-	call(t, a, "POST", "/api/admin/settings", `{"gateway":"wrong","retention":1,"stale":10,"inactive_hours":24,"archive_days":7,"model":"abc","effort":"low","sensors":[{"mac":"AA","name":"wrong"},{"mac":"unknown"}]}`, 400, c, csrf)
-	cfg, err := a.Settings(t.Context())
+	call(t, a, "POST", "/api/admin/settings", `{"gateways":["wrong"],"retention":1,"stale":10,"inactive_hours":24,"archive_days":7,"model":"abc","effort":"low","sensors":[{"mac":"AA","name":"wrong"},{"mac":"unknown"}]}`, 400, c, csrf)
+	gateways, err := a.Gateways(t.Context())
 	check(t, err)
 	list, err := a.Sensors(t.Context())
 	check(t, err)
-	if cfg.Gateway != "GW" || list[0].Name != "" {
+	if len(gateways) != 1 || gateways[0].Mac != "GW" || list[0].Name != "" {
 		t.Fatal("partial settings update")
+	}
+}
+
+func TestAdminGatewaysPreserveStatusAndValidation(t *testing.T) {
+	a := isolated(t)
+	if sendPacket(a, sample(100, 20), "Bearer tok").Code != 200 {
+		t.Fatal("initial packet failed")
+	}
+	before, err := a.Gateways(t.Context())
+	check(t, err)
+	if len(before) != 1 || before[0].LastPost == 0 || !before[0].LastAuthorization.Valid || !before[0].LastAuthorization.Bool {
+		t.Fatal(before)
+	}
+	c, csrf := signIn(t, a)
+	var data struct {
+		Settings settings
+		Gateways []gatewayStatus
+	}
+	res := call(t, a, "GET", "/api/admin", "", 200, c, "")
+	check(t, json.Unmarshal(res.Body.Bytes(), &data))
+	cfg := data.Settings
+	cfg.Gateways = []string{"gw", "gw2"}
+	raw, err := json.Marshal(cfg)
+	check(t, err)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+	res = call(t, a, "GET", "/api/admin", "", 200, c, "")
+	check(t, json.Unmarshal(res.Body.Bytes(), &data))
+	if len(data.Gateways) != 2 ||
+		data.Gateways[0].Mac != "GW" || data.Gateways[0].LastPost != before[0].LastPost || data.Gateways[0].LastAuthorization == nil || !*data.Gateways[0].LastAuthorization ||
+		data.Gateways[1].Mac != "GW2" || data.Gateways[1].LastPost != 0 || data.Gateways[1].LastAuthorization != nil {
+		t.Fatal(data.Gateways)
+	}
+	tooMany := make([]string, maxGateways+1)
+	for i := range tooMany {
+		tooMany[i] = strings.Repeat("A", 2) + string(rune('0'+i/10)) + string(rune('0'+i%10))
+	}
+	for _, bad := range [][]string{{" "}, {"a", "A"}, {strings.Repeat("a", 129)}, tooMany} {
+		cfg.Gateways = bad
+		raw, err = json.Marshal(cfg)
+		check(t, err)
+		call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
+	}
+	// Clearing all gateways re-enables automatic pairing.
+	cfg.Gateways = []string{}
+	raw, err = json.Marshal(cfg)
+	check(t, err)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+	post(t, a, strings.Replace(sample(101, 21), "GW", "fresh", 1), 200)
+	after, err := a.Gateways(t.Context())
+	check(t, err)
+	if len(after) != 1 || after[0].Mac != "FRESH" {
+		t.Fatal(after)
 	}
 }
 

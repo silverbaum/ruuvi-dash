@@ -108,10 +108,10 @@ func TestMalformedPacketDoesNotClaimGateway(t *testing.T) {
 		sample(time.Now().Unix()+400, 1)} {
 		post(t, a, x, 400)
 	}
-	c, err := a.Settings(t.Context())
+	gateways, err := a.Gateways(t.Context())
 	check(t, err)
-	if c.Gateway != "" {
-		t.Fatal(c.Gateway)
+	if len(gateways) != 0 {
+		t.Fatal(gateways)
 	}
 	count(t, a, 0)
 }
@@ -145,9 +145,9 @@ func TestIngestRollbackAndRetry(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	count(t, a, 0)
-	c, err := a.Settings(t.Context())
+	gateways, err := a.Gateways(t.Context())
 	check(t, err)
-	if c.Gateway != "" {
+	if len(gateways) != 0 {
 		t.Fatal("gateway not rolled back")
 	}
 	_, err = a.Exec("DROP TRIGGER fail")
@@ -223,7 +223,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 4 {
+	if version != 5 {
 		t.Fatal(version)
 	}
 }
@@ -330,5 +330,50 @@ func TestMilliGAndInvalidAcceleration(t *testing.T) {
 	check(t, err)
 	if !r.AccelX.Valid || r.AccelX.Float64 != 0 || r.AccelY.Float64 != -0.01 || r.AccelZ.Float64 != 1 {
 		t.Fatal(r)
+	}
+}
+
+func TestGatewayMigrationFromV4(t *testing.T) {
+	setupV4 := func(t *testing.T, extraSQL string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "v4.db")
+		conn, err := sql.Open("sqlite", path)
+		check(t, err)
+		for _, name := range []string{"001_core.sql", "002_acceleration.sql", "003_lifecycle.sql", "004_gateway.sql"} {
+			script, err := migrations.ReadFile("migrations/" + name)
+			check(t, err)
+			_, err = conn.Exec(string(script))
+			check(t, err)
+		}
+		_, err = conn.Exec(extraSQL + "\nPRAGMA user_version=4;")
+		check(t, err)
+		check(t, conn.Close())
+		return path
+	}
+
+	pairedPath := setupV4(t, `UPDATE config SET gateway=' aa:bb:cc ', last_post=1700000123, last_authorization=1 WHERE id=1;`)
+	a := boot(t, pairedPath, "")
+	gateways, err := a.Gateways(t.Context())
+	check(t, err)
+	if len(gateways) != 1 || gateways[0].Mac != "AA:BB:CC" || gateways[0].LastPost != 1700000123 ||
+		!gateways[0].LastAuthorization.Valid || !gateways[0].LastAuthorization.Bool {
+		t.Fatal(gateways)
+	}
+	post(t, a, strings.Replace(sample(100, 20), "GW", "aa:bb:cc", 1), 200)
+	post(t, a, strings.Replace(sample(101, 21), "GW", "other", 1), 403)
+	count(t, a, 1)
+
+	emptyPath := setupV4(t, `UPDATE config SET gateway='   ', last_post=0 WHERE id=1;`)
+	b := boot(t, emptyPath, "")
+	empty, err := b.Gateways(t.Context())
+	check(t, err)
+	if len(empty) != 0 {
+		t.Fatal(empty)
+	}
+	post(t, b, strings.Replace(sample(100, 20), "GW", "first", 1), 200)
+	paired, err := b.Gateways(t.Context())
+	check(t, err)
+	if len(paired) != 1 || paired[0].Mac != "FIRST" {
+		t.Fatal(paired)
 	}
 }

@@ -23,6 +23,12 @@ type Config struct {
 	LastAuthorization sql.NullBool `json:"last_authorization"`
 }
 
+type Gateway struct {
+	Mac               string       `json:"mac"`
+	LastPost          int64        `json:"last_post"`
+	LastAuthorization sql.NullBool `json:"last_authorization"`
+}
+
 type Reading struct {
 	ID           int64           `json:"id"`
 	Mac          string          `json:"mac"`

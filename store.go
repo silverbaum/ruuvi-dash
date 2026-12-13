@@ -119,13 +119,21 @@ func (s *store) migrate() error {
 		err = s.WithTx(tx).Configure(context.Background(), db.ConfigureParams{
 			Retention: c.Retention, Stale: stale,
 			InactiveHours: inactive, ArchiveDays: max(c.ArchiveDays, inactive/24+1),
-			Site:    env("RUUVIDASH_SITE_DESCRIPTION", c.Site),
-			Model:   env("OPENAI_MODEL", env("RUUVIDASH_AI_MODEL", c.Model)),
-			Effort:  env("RUUVIDASH_AI_REASONING_EFFORT", c.Effort),
-			Gateway: os.Getenv("RUUVIDASH_GATEWAY"),
+			Site:   env("RUUVIDASH_SITE_DESCRIPTION", c.Site),
+			Model:  env("OPENAI_MODEL", env("RUUVIDASH_AI_MODEL", c.Model)),
+			Effort: env("RUUVIDASH_AI_REASONING_EFFORT", c.Effort),
 		})
 		if err != nil {
 			return err
+		}
+		gateways, err := parseGatewayEnv(os.Getenv("RUUVIDASH_GATEWAY"))
+		if err != nil {
+			return err
+		}
+		for _, mac := range gateways {
+			if err = s.WithTx(tx).AddGateway(context.Background(), mac); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -182,7 +190,39 @@ type packet struct {
 	} `json:"data"`
 }
 
+const maxGateways = 64
+
 func validID(s string) bool { return len(s) <= 128 && strings.TrimSpace(s) != "" }
+
+func normalizeGateway(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
+
+func parseGateways(list []string) ([]string, error) {
+	if len(list) > maxGateways {
+		return nil, problem{400, "Too many gateways"}
+	}
+	seen := make(map[string]bool, len(list))
+	result := make([]string, 0, len(list))
+	for _, raw := range list {
+		if !validID(raw) {
+			return nil, problem{400, "Invalid gateway MAC"}
+		}
+		mac := normalizeGateway(raw)
+		if seen[mac] {
+			return nil, problem{400, "Duplicate gateway"}
+		}
+		seen[mac] = true
+		result = append(result, mac)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+func parseGatewayEnv(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	return parseGateways(strings.Split(raw, ","))
+}
 
 // Flask always sent null axes in the pressure-normalized acknowledgement.
 // The actual acceleration readings remain available through the dashboard API.
@@ -203,10 +243,10 @@ type receipt struct {
 }
 
 func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error) {
-	g := p.Data.Gateway
-	if !validID(g) || p.Data.Tags == nil {
+	if !validID(p.Data.Gateway) || p.Data.Tags == nil {
 		return receipt{}, badPacket
 	}
+	g := normalizeGateway(p.Data.Gateway)
 	macs := make([]string, 0, len(p.Data.Tags))
 	for mac, t := range p.Data.Tags {
 		if !validID(mac) || !validID(t.ID) || t.Temperature == nil || t.Humidity == nil || t.Pressure == nil {
@@ -231,7 +271,7 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 	defer tx.Rollback()
 	q := s.WithTx(tx)
 	count, err := q.AcceptGateway(ctx, db.AcceptGatewayParams{
-		Gateway: g, LastPost: now,
+		Mac: g, LastPost: now,
 		LastAuthorization: sql.NullBool{Bool: p.hasAuthorization, Valid: true},
 	})
 	if err != nil {

@@ -136,12 +136,23 @@ func (a *app) logout(w http.ResponseWriter, _ *http.Request) error {
 
 type settings struct {
 	db.ConfigureParams
-	Sensors []db.Sensor `json:"sensors"`
+	Gateways []string    `json:"gateways"`
+	Sensors  []db.Sensor `json:"sensors"`
+}
+
+type gatewayStatus struct {
+	Mac               string `json:"mac"`
+	LastPost          int64  `json:"lastPost"`
+	LastAuthorization *bool  `json:"lastAuthorization"`
 }
 
 func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	c, err := a.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	gateways, err := a.Gateways(ctx)
 	if err != nil {
 		return err
 	}
@@ -164,18 +175,25 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	a.renew(w, a.sessionID(r))
+	allowed := make([]string, len(gateways))
+	status := make([]gatewayStatus, len(gateways))
+	for i, g := range gateways {
+		allowed[i] = g.Mac
+		var lastAuth *bool
+		if g.LastAuthorization.Valid {
+			v := g.LastAuthorization.Bool
+			lastAuth = &v
+		}
+		status[i] = gatewayStatus{Mac: g.Mac, LastPost: g.LastPost, LastAuthorization: lastAuth}
+	}
 	cfg := settings{db.ConfigureParams{
-		Gateway: c.Gateway, Retention: c.Retention, Stale: c.Stale,
+		Retention: c.Retention, Stale: c.Stale,
 		InactiveHours: c.InactiveHours, ArchiveDays: c.ArchiveDays,
 		Site: c.Site, Model: c.Model, Effort: c.Effort,
-	}, sensors}
-	var lastAuth *bool
-	if c.LastAuthorization.Valid {
-		lastAuth = &c.LastAuthorization.Bool
-	}
+	}, allowed, sensors}
 	return respond(w, map[string]any{
-		"settings": cfg, "activity": activity, "lastPost": c.LastPost, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
-		"gatewayAuthRequired": a.gatewayAuthorization != "", "lastAuthorization": lastAuth,
+		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
+		"gatewayAuthRequired": a.gatewayAuthorization != "",
 	})
 }
 
@@ -184,9 +202,12 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &x); err != nil {
 		return err
 	}
-	x.Gateway = strings.TrimSpace(x.Gateway)
+	gateways, err := parseGateways(x.Gateways)
+	if err != nil {
+		return err
+	}
 	if x.Stale < 0 || x.Stale > 31536000 || x.Retention < 1 || x.Retention > 3650 ||
-		len(x.Gateway) > 128 || len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {
+		len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {
 		return problem{400, "Check the settings and try again"}
 	}
 	if x.InactiveHours <= x.Stale/3600 || x.InactiveHours >= 3650*24 ||
@@ -207,6 +228,26 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	q := a.WithTx(tx)
 	if err = q.Configure(ctx, x.ConfigureParams); err != nil {
 		return err
+	}
+	existing, err := q.Gateways(ctx)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[string]bool, len(gateways))
+	for _, mac := range gateways {
+		wanted[mac] = true
+	}
+	for _, g := range existing {
+		if !wanted[g.Mac] {
+			if err = q.DeleteGateway(ctx, g.Mac); err != nil {
+				return err
+			}
+		}
+	}
+	for _, mac := range gateways {
+		if err = q.AddGateway(ctx, mac); err != nil {
+			return err
+		}
 	}
 	seen := make(map[string]bool)
 	for i, s := range x.Sensors {

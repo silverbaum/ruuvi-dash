@@ -11,17 +11,23 @@ import (
 )
 
 const acceptGateway = `-- name: AcceptGateway :execrows
-UPDATE config SET gateway=?1, last_post=?2, last_authorization=?3 WHERE id=1 AND (gateway='' OR gateway=?1)
+INSERT INTO gateways(mac, last_post, last_authorization)
+SELECT ?1, ?2, ?3
+WHERE NOT EXISTS (SELECT 1 FROM gateways)
+   OR EXISTS (SELECT 1 FROM gateways WHERE mac=?1)
+ON CONFLICT(mac) DO UPDATE SET
+    last_post=excluded.last_post,
+    last_authorization=excluded.last_authorization
 `
 
 type AcceptGatewayParams struct {
-	Gateway           string       `json:"gateway"`
+	Mac               string       `json:"mac"`
 	LastPost          int64        `json:"last_post"`
 	LastAuthorization sql.NullBool `json:"last_authorization"`
 }
 
 func (q *Queries) AcceptGateway(ctx context.Context, arg AcceptGatewayParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, acceptGateway, arg.Gateway, arg.LastPost, arg.LastAuthorization)
+	result, err := q.db.ExecContext(ctx, acceptGateway, arg.Mac, arg.LastPost, arg.LastAuthorization)
 	if err != nil {
 		return 0, err
 	}
@@ -60,12 +66,20 @@ func (q *Queries) Activity(ctx context.Context) ([]SensorActivity, error) {
 	return items, nil
 }
 
+const addGateway = `-- name: AddGateway :exec
+INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING
+`
+
+func (q *Queries) AddGateway(ctx context.Context, mac string) error {
+	_, err := q.db.ExecContext(ctx, addGateway, mac)
+	return err
+}
+
 const configure = `-- name: Configure :exec
-UPDATE config SET gateway=?, retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1
+UPDATE config SET retention=?, stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1
 `
 
 type ConfigureParams struct {
-	Gateway       string `json:"gateway"`
 	Retention     int64  `json:"retention"`
 	Stale         int64  `json:"stale"`
 	InactiveHours int64  `json:"inactive_hours"`
@@ -77,7 +91,6 @@ type ConfigureParams struct {
 
 func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 	_, err := q.db.ExecContext(ctx, configure,
-		arg.Gateway,
 		arg.Retention,
 		arg.Stale,
 		arg.InactiveHours,
@@ -86,6 +99,15 @@ func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 		arg.Model,
 		arg.Effort,
 	)
+	return err
+}
+
+const deleteGateway = `-- name: DeleteGateway :exec
+DELETE FROM gateways WHERE mac=?
+`
+
+func (q *Queries) DeleteGateway(ctx context.Context, mac string) error {
+	_, err := q.db.ExecContext(ctx, deleteGateway, mac)
 	return err
 }
 
@@ -178,6 +200,33 @@ func (q *Queries) GatewaySnapshot(ctx context.Context) ([]GatewaySnapshotRow, er
 			&i.Humidity,
 			&i.Pressure,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gateways = `-- name: Gateways :many
+SELECT mac, last_post, last_authorization FROM gateways ORDER BY mac
+`
+
+func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
+	rows, err := q.db.QueryContext(ctx, gateways)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Gateway{}
+	for rows.Next() {
+		var i Gateway
+		if err := rows.Scan(&i.Mac, &i.LastPost, &i.LastAuthorization); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

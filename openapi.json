@@ -69,7 +69,7 @@
             }
           }
         },
-        "description": "Decoded gateway upload. Requires the paired gw_mac. An exact Authorization header is also required when configured on the server.",
+        "description": "Decoded gateway upload. Requires an allowed gw_mac, or pairs the first valid gateway when none are configured. An exact Authorization header is also required when configured on the server.",
         "security": [
           {},
           {
@@ -872,10 +872,30 @@
           }
         }
       },
+      "GatewayStatus": {
+        "type": "object",
+        "required": [
+          "mac",
+          "lastPost",
+          "lastAuthorization"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "lastPost": {
+            "type": "integer"
+          },
+          "lastAuthorization": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
       "Settings": {
         "type": "object",
         "required": [
-          "gateway",
+          "gateways",
           "retention",
           "stale",
           "site",
@@ -886,8 +906,11 @@
           "archive_days"
         ],
         "properties": {
-          "gateway": {
-            "type": "string"
+          "gateways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "retention": {
             "type": "integer"
@@ -922,20 +945,22 @@
         "type": "object",
         "required": [
           "settings",
-          "lastPost",
+          "gateways",
           "samples",
           "oldest",
           "bytes",
           "activity",
-          "gatewayAuthRequired",
-          "lastAuthorization"
+          "gatewayAuthRequired"
         ],
         "properties": {
           "settings": {
             "$ref": "#/components/schemas/Settings"
           },
-          "lastPost": {
-            "type": "integer"
+          "gateways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayStatus"
+            }
           },
           "samples": {
             "type": "integer"
@@ -954,10 +979,6 @@
           },
           "gatewayAuthRequired": {
             "type": "boolean"
-          },
-          "lastAuthorization": {
-            "type": "boolean",
-            "nullable": true
           }
         }
       },
