@@ -17,6 +17,34 @@ Open [the dashboard](http://localhost:8000). **View demo** displays generated re
 
 Compose uses project `ruuvi-dash-v2` and a dedicated `ruuvi-v2` volume. Set `RUUVIDASH_PORT=8001` to try it alongside v1. Keep the original application, database and volume intact while testing. V2 starts with an empty database and refuses to open a v1 database containing the old `data` table. There is no automatic v1 history import.
 
+## Run without Docker
+
+`just build` produces `bin/ruuvi`, a static executable with the dashboard and migrations embedded. It needs nothing else at runtime. Node is only needed on the machine that builds it. To build for another machine, such as a Raspberry Pi, run `npm --prefix web run build` once and then `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/ruuvi .`.
+
+The executable reads configuration from environment variables only, not from `.env`. It listens on `RUUVIDASH_ADDR` (default `:8000`) and creates `ruuvi-v2.db` in the working directory unless `RUUVIDASH_DATABASE_PATH` is set. `RUUVIDASH_PORT` applies to Compose only.
+
+```sh
+RUUVIDASH_PASSWORD='…' RUUVIDASH_DATABASE_PATH=/srv/ruuvi/ruuvi-v2.db ./bin/ruuvi
+```
+
+### systemd
+
+[deploy/ruuvi-dash.service](deploy/ruuvi-dash.service) runs the executable as an unprivileged dynamic user with a sandbox. The database lives in `/var/lib/ruuvi-dash` and settings in `/etc/ruuvi-dash/env`, which uses the same format as `.env.example`. Quote values containing spaces.
+
+```sh
+sudo install -m 0755 bin/ruuvi /usr/local/bin/ruuvi
+sudo install -d -m 0700 /etc/ruuvi-dash
+sudo install -m 0600 .env.example /etc/ruuvi-dash/env
+sudoedit /etc/ruuvi-dash/env
+sudo install -m 0644 deploy/ruuvi-dash.service /etc/systemd/system/ruuvi-dash.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ruuvi-dash
+curl -fsS http://localhost:8000/healthz
+journalctl -u ruuvi-dash -f
+```
+
+Add `RUUVIDASH_ADDR=127.0.0.1:8000` to the environment file when a reverse proxy on the same host terminates HTTPS. To upgrade, install the new executable and run `sudo systemctl restart ruuvi-dash`. Migrations run on startup.
+
 ## Connect a gateway
 
 Configure decoded JSON forwarding to `http://<server>:8000/request` or the corresponding HTTPS address. Keep the same host, port and path when switching over from v1. Set `RUUVIDASH_GATEWAY` on first startup to restrict pairing to a known gateway. Otherwise the first valid batch sets the allowed gateway. Change it in Settings. A MAC address identifies a gateway but does not authenticate it. Restrict write access to your network or to the gateway at the proxy.
