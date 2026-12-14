@@ -31,9 +31,15 @@ func boot(t *testing.T, path, password string) *app {
 	return bootWithInterval(t, path, password)
 }
 
+type blockNetworkTransport struct{}
+
+func (blockNetworkTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("unexpected outbound network request in test")
+}
+
 func bootWithInterval(t *testing.T, path, password string) *app {
 	t.Helper()
-	for _, k := range []string{"RUUVIDASH_GATEWAY", "RUUVIDASH_GATEWAY_AUTHORIZATION", "RUUVIDASH_SECRET_KEY", "OPENAI_API_KEY", "RUUVIDASH_LIVE_STALE_SECONDS"} {
+	for _, k := range []string{"RUUVIDASH_GATEWAY", "RUUVIDASH_GATEWAY_AUTHORIZATION", "RUUVIDASH_SECRET_KEY", "OPENAI_API_KEY", "RUUVIDASH_LIVE_STALE_SECONDS", "RUUVIDASH_ELERING_URL", "RUUVIDASH_PORSSISAHKO_URL", "RUUVIDASH_FMI_URL"} {
 		t.Setenv(k, "")
 	}
 	s, err := openStore(path)
@@ -41,6 +47,8 @@ func bootWithInterval(t *testing.T, path, password string) *app {
 	t.Cleanup(func() { s.Close() })
 	a, err := newApp(s, password)
 	check(t, err)
+	a.energyClient = &http.Client{Transport: blockNetworkTransport{}}
+	a.allowBackfill = false
 	return a
 }
 
@@ -229,7 +237,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 10 {
+	if version != 11 {
 		t.Fatal(version)
 	}
 }

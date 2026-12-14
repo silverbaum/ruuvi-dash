@@ -48,10 +48,17 @@ func newApp(s *store, password string) (*app, error) {
 	return &app{
 		gatewayAuthorization: auth,
 		store:                s, password: password, key: mac(secret, password),
-		apiKey:   strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
-		endpoint: "https://api.openai.com/v1/responses",
-		client:   &http.Client{Timeout: 11 * time.Minute},
-		changed:  make(chan struct{}), done: make(chan struct{}), analysisLock: make(chan struct{}, 1),
+		apiKey:         strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
+		endpoint:       "https://api.openai.com/v1/responses",
+		client:         &http.Client{Timeout: 11 * time.Minute},
+		energyClient:   &http.Client{Timeout: 15 * time.Second},
+		eleringURL:     env("RUUVIDASH_ELERING_URL", defaultEleringURL),
+		porssisahkoURL: env("RUUVIDASH_PORSSISAHKO_URL", defaultPorssisahkoURL),
+		fmiURL:         env("RUUVIDASH_FMI_URL", defaultFMIURL),
+		nowFn:          time.Now,
+		energyWake:     make(chan struct{}, 1),
+		allowBackfill:  true,
+		changed:        make(chan struct{}), done: make(chan struct{}), analysisLock: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -174,6 +181,7 @@ type sensorConfig struct {
 	Position         int64             `json:"position"`
 	Hidden           bool              `json:"hidden"`
 	Pinned           bool              `json:"pinned"`
+	Role             optField[string]  `json:"role"`
 	LocationType     optField[string]  `json:"location_type"`
 	Description      optField[string]  `json:"description"`
 	TempMin          optField[float64] `json:"temp_min"`
@@ -190,6 +198,7 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 		Position:         s.Position,
 		Hidden:           s.Hidden,
 		Pinned:           s.Pinned,
+		Role:             optField[string]{Set: true, Valid: true, Value: s.Role},
 		LocationType:     optField[string]{Set: true, Valid: true, Value: s.LocationType},
 		Description:      optField[string]{Set: true, Valid: true, Value: s.Description},
 		TempMin:          optField[float64]{Set: true, Valid: s.TempMin.Valid, Value: s.TempMin.Float64},
@@ -429,8 +438,21 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if s.MovementExpected.Set {
 			moveExp = sql.NullBool{Bool: s.MovementExpected.Value, Valid: s.MovementExpected.Valid}
 		}
+		role := cur.Role
+		if s.Role.Set {
+			if s.Role.Valid {
+				role = strings.TrimSpace(s.Role.Value)
+			} else {
+				role = ""
+			}
+		}
+		switch role {
+		case "", "outdoor", "indoor":
+		default:
+			return problem{400, "Invalid sensor role"}
+		}
 		n, err := q.EditSensor(ctx, db.EditSensorParams{
-			Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned,
+			Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned, Role: role,
 			LocationType: locType, Description: desc,
 			TempMin: tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
 			MovementExpected: moveExp,
@@ -441,6 +463,13 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if n != 1 {
 			return problem{400, "Unknown sensor"}
 		}
+	}
+	outdoorCount, err := q.CountOutdoorSensors(ctx)
+	if err != nil {
+		return err
+	}
+	if outdoorCount > 1 {
+		return problem{400, "Only one sensor can have the outdoor role"}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

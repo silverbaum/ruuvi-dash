@@ -386,11 +386,12 @@ type sensor struct {
 	Position int64          `json:"position"`
 	Hidden   bool           `json:"hidden"`
 	Pinned   bool           `json:"pinned"`
+	Role     string         `json:"role"`
 	Latest   *latestReading `json:"latest"`
 }
 
 func (s *store) list(ctx context.Context, all bool) ([]sensor, error) {
-	rows, err := s.QueryContext(ctx, `SELECT s.mac,s.name,s.position,s.hidden,s.pinned,r.measured,r.temperature,r.humidity,r.pressure,
+	rows, err := s.QueryContext(ctx, `SELECT s.mac,s.name,s.position,s.hidden,s.pinned,s.role,r.measured,r.temperature,r.humidity,r.pressure,
  r.accel_x,r.accel_y,r.accel_z,r.acceleration
  FROM sensors s LEFT JOIN readings r ON r.id=(SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1)
  WHERE ? OR NOT s.hidden ORDER BY s.position,s.mac`, all)
@@ -404,7 +405,7 @@ func (s *store) list(ctx context.Context, all bool) ([]sensor, error) {
 		var t sql.NullInt64
 		var temp, h, p sql.NullFloat64
 		var latest latestReading
-		if err := rows.Scan(&sn.Mac, &sn.Name, &sn.Position, &sn.Hidden, &sn.Pinned, &t, &temp, &h, &p,
+		if err := rows.Scan(&sn.Mac, &sn.Name, &sn.Position, &sn.Hidden, &sn.Pinned, &sn.Role, &t, &temp, &h, &p,
 			&latest.AccelX, &latest.AccelY, &latest.AccelZ, &latest.Acceleration); err != nil {
 			return nil, err
 		}

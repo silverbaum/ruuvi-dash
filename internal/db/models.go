@@ -65,10 +65,66 @@ type Config struct {
 	AnalysisRetention     int64        `json:"analysis_retention"`
 }
 
+type EnergyConfig struct {
+	ID             int64           `json:"id"`
+	Enabled        bool            `json:"enabled"`
+	PublicVisible  bool            `json:"public_visible"`
+	Area           string          `json:"area"`
+	PriceSource    string          `json:"price_source"`
+	ForecastSource string          `json:"forecast_source"`
+	Latitude       sql.NullFloat64 `json:"latitude"`
+	Longitude      sql.NullFloat64 `json:"longitude"`
+	VatPercent     float64         `json:"vat_percent"`
+	MarginC        float64         `json:"margin_c"`
+	TransferDayC   float64         `json:"transfer_day_c"`
+	TransferNightC sql.NullFloat64 `json:"transfer_night_c"`
+	TaxC           float64         `json:"tax_c"`
+	ComfortFloor   float64         `json:"comfort_floor"`
+	FrostFloor     float64         `json:"frost_floor"`
+	MaxHeatKw      sql.NullFloat64 `json:"max_heat_kw"`
+}
+
+type EnergyModel struct {
+	ID               int64           `json:"id"`
+	Created          int64           `json:"created"`
+	Kind             string          `json:"kind"`
+	FittedFrom       sql.NullInt64   `json:"fitted_from"`
+	FittedTo         sql.NullInt64   `json:"fitted_to"`
+	BaseKw           float64         `json:"base_kw"`
+	UaKwPerK         float64         `json:"ua_kw_per_k"`
+	KneeC            sql.NullFloat64 `json:"knee_c"`
+	UaColdKwPerK     sql.NullFloat64 `json:"ua_cold_kw_per_k"`
+	CapacityKwhPerK  sql.NullFloat64 `json:"capacity_kwh_per_k"`
+	LagHours         float64         `json:"lag_hours"`
+	ResidualSdKwhDay sql.NullFloat64 `json:"residual_sd_kwh_day"`
+	R2               sql.NullFloat64 `json:"r2"`
+	CvRmse           sql.NullFloat64 `json:"cv_rmse"`
+	Days             sql.NullInt64   `json:"days"`
+	Active           bool            `json:"active"`
+}
+
 type Gateway struct {
 	Mac               string       `json:"mac"`
 	LastPost          int64        `json:"last_post"`
 	LastAuthorization sql.NullBool `json:"last_authorization"`
+}
+
+type MeterImport struct {
+	ID       int64  `json:"id"`
+	Sha256   []byte `json:"sha256"`
+	Filename string `json:"filename"`
+	Imported int64  `json:"imported"`
+	Rows     int64  `json:"rows"`
+	First    int64  `json:"first"`
+	Last     int64  `json:"last"`
+}
+
+type MeterReading struct {
+	Start    int64           `json:"start"`
+	End      int64           `json:"end"`
+	Kwh      float64         `json:"kwh"`
+	SpotC    sql.NullFloat64 `json:"spot_c"`
+	ImportID int64           `json:"import_id"`
 }
 
 type Reading struct {
@@ -101,6 +157,7 @@ type Sensor struct {
 	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
 	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
 	MovementExpected sql.NullBool    `json:"movement_expected"`
+	Role             string          `json:"role"`
 }
 
 type SensorActivity struct {
@@ -108,4 +165,21 @@ type SensorActivity struct {
 	First   int64  `json:"first"`
 	Last    int64  `json:"last"`
 	Samples int64  `json:"samples"`
+}
+
+type SpotPrice struct {
+	Area    string  `json:"area"`
+	Start   int64   `json:"start"`
+	End     int64   `json:"end"`
+	EurMwh  float64 `json:"eur_mwh"`
+	Source  string  `json:"source"`
+	Fetched int64   `json:"fetched"`
+}
+
+type WeatherForecast struct {
+	Start       int64           `json:"start"`
+	Temperature float64         `json:"temperature"`
+	Wind        sql.NullFloat64 `json:"wind"`
+	Issued      int64           `json:"issued"`
+	Source      string          `json:"source"`
 }

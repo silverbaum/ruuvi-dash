@@ -590,10 +590,17 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["id", "saved"],
+                  "required": [
+                    "id",
+                    "saved"
+                  ],
                   "properties": {
-                    "id": { "type": "string" },
-                    "saved": { "type": "boolean" }
+                    "id": {
+                      "type": "string"
+                    },
+                    "saved": {
+                      "type": "boolean"
+                    }
                   }
                 }
               }
@@ -619,7 +626,9 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -651,7 +660,9 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -717,8 +728,22 @@
     "/api/analysis/compare": {
       "get": {
         "parameters": [
-          { "name": "a", "in": "query", "required": true, "schema": { "type": "string" } },
-          { "name": "b", "in": "query", "required": true, "schema": { "type": "string" } }
+          {
+            "name": "a",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "b",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -753,13 +778,23 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["analysis", "findings", "quality"],
+                  "required": [
+                    "analysis",
+                    "findings",
+                    "quality"
+                  ],
                   "properties": {
-                    "analysis": { "type": "string" },
-                    "quality": { "type": "string" },
+                    "analysis": {
+                      "type": "string"
+                    },
+                    "quality": {
+                      "type": "string"
+                    },
                     "findings": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Finding" }
+                      "items": {
+                        "$ref": "#/components/schemas/Finding"
+                      }
                     }
                   }
                 }
@@ -873,6 +908,227 @@
                   "mac": {
                     "type": "string"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/energy": {
+      "get": {
+        "description": "Current spot prices, virtual burn rate estimate, timing advice, and active thermal model summary.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/energy": {
+      "get": {
+        "description": "Admin energy configuration, models, imports, diagnostics, and active model report.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminEnergy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "description": "Save energy tariff, data sources, coordinates, and coasting floors.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/energy/import": {
+      "post": {
+        "description": "Preview (?dry_run=1) or commit an imported electricity meter CSV or XLSX file.",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeterImportResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/energy/fit": {
+      "post": {
+        "description": "Fit a candidate thermal building model from imported meter data and role sensors without activating it.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFitResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/energy/activate": {
+      "post": {
+        "description": "Activate the seed model or a fitted candidate model.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1123,6 +1379,14 @@
           "movement_expected": {
             "type": "boolean",
             "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "",
+              "outdoor",
+              "indoor"
+            ]
           }
         }
       },
@@ -1159,6 +1423,14 @@
           },
           "pinned": {
             "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "",
+              "outdoor",
+              "indoor"
+            ]
           }
         }
       },
@@ -1264,22 +1536,22 @@
           },
           "temperature_change": {
             "type": "number",
-            "minimum": 0.000001,
-            "description": "Temperature difference in °C"
+            "minimum": 1e-06,
+            "description": "Temperature difference in \u00b0C"
           },
           "humidity_change": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "description": "Humidity difference in percentage points"
           },
           "pressure_change": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "description": "Pressure difference in kPa"
           },
           "acceleration_change": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "description": "Acceleration vector difference in g"
           },
           "record_interval_seconds": {
@@ -1427,42 +1699,83 @@
           "asOf"
         ],
         "properties": {
-          "id": { "type": "string" },
-          "requestId": { "type": "string" },
-          "saved": { "type": "boolean" },
-          "saveError": { "type": "string" },
-          "analysis": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "saveError": {
+            "type": "string"
+          },
+          "analysis": {
+            "type": "string"
+          },
           "findings": {
             "type": "array",
             "maxItems": 4,
-            "items": { "$ref": "#/components/schemas/Finding" }
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
           },
-          "quality": { "type": "string" },
-          "deviation": { "type": "boolean" },
+          "quality": {
+            "type": "string"
+          },
+          "deviation": {
+            "type": "boolean"
+          },
           "coverage": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Coverage" }
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            }
           },
-          "timezone": { "type": "string" },
-          "asOf": { "type": "integer", "format": "int64" },
-          "scope": { "$ref": "#/components/schemas/AnalysisScope" },
+          "timezone": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/AnalysisScope"
+          },
           "sensors": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/SensorRef" }
+            "items": {
+              "$ref": "#/components/schemas/SensorRef"
+            }
           },
           "evidence": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/EvidenceItem" }
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            }
           },
           "resolvedFindings": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/ResolvedFinding" }
+            "items": {
+              "$ref": "#/components/schemas/ResolvedFinding"
+            }
           },
-          "model": { "type": "string" },
-          "reasoningEffort": { "type": "string" },
-          "promptVersion": { "type": "string" },
-          "schemaVersion": { "type": "integer" },
-          "statsVersion": { "type": "integer" }
+          "model": {
+            "type": "string"
+          },
+          "reasoningEffort": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "type": "integer"
+          },
+          "statsVersion": {
+            "type": "integer"
+          }
         }
       },
       "Finding": {
@@ -1476,120 +1789,323 @@
           "recommendation"
         ],
         "properties": {
-          "title": { "type": "string" },
-          "category": { "type": "string" },
-          "direction": { "type": "string" },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
           "importance": {
             "type": "string",
-            "enum": ["unusual", "noteworthy", "positive"]
+            "enum": [
+              "unusual",
+              "noteworthy",
+              "positive"
+            ]
           },
           "confidence": {
             "type": "string",
-            "enum": ["high", "medium", "low"]
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
           },
-          "evidence": { "type": "string" },
-          "explanation": { "type": "string", "nullable": true },
-          "recommendation": { "type": "string", "nullable": true },
+          "evidence": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string",
+            "nullable": true
+          },
+          "recommendation": {
+            "type": "string",
+            "nullable": true
+          },
           "evidenceIds": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "explore": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/ExploreTarget" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExploreTarget"
+              }
+            ]
           },
           "visualization": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/VisualizationSpec" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VisualizationSpec"
+              }
+            ]
           },
           "recurrence": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/FindingRecurrence" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FindingRecurrence"
+              }
+            ]
           }
         }
       },
       "AnalysisSpan": {
         "type": "object",
-        "required": ["start", "end", "bucket", "period"],
+        "required": [
+          "start",
+          "end",
+          "bucket",
+          "period"
+        ],
         "properties": {
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "bucket": { "type": "integer" },
-          "period": { "type": "integer" }
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "bucket": {
+            "type": "integer"
+          },
+          "period": {
+            "type": "integer"
+          }
         }
       },
       "AnalysisScope": {
         "type": "object",
-        "required": ["start", "end", "windowKey", "baselineMode", "timezone", "objective", "asOf"],
+        "required": [
+          "start",
+          "end",
+          "windowKey",
+          "baselineMode",
+          "timezone",
+          "objective",
+          "asOf"
+        ],
         "properties": {
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "windowKey": { "type": "string" },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "metrics": { "type": "array", "items": { "type": "string" } },
-          "baselineMode": { "type": "string" },
-          "baseline": { "type": "array", "items": { "$ref": "#/components/schemas/AnalysisSpan" } },
-          "timezone": { "type": "string" },
-          "objective": { "type": "string" },
-          "question": { "type": "string" },
-          "asOf": { "type": "integer" }
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "windowKey": {
+            "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "baselineMode": {
+            "type": "string"
+          },
+          "baseline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalysisSpan"
+            }
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "integer"
+          }
         }
       },
       "SensorRef": {
         "type": "object",
-        "required": ["id", "mac", "name", "label", "position"],
+        "required": [
+          "id",
+          "mac",
+          "name",
+          "label",
+          "position"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "mac": { "type": "string" },
-          "name": { "type": "string" },
-          "label": { "type": "string" },
-          "position": { "type": "integer" },
-          "locationType": { "type": "string" },
-          "description": { "type": "string" },
-          "tempMin": { "type": "number", "nullable": true },
-          "tempMax": { "type": "number", "nullable": true },
-          "humidityMin": { "type": "number", "nullable": true },
-          "humidityMax": { "type": "number", "nullable": true },
-          "movementExpected": { "type": "boolean", "nullable": true }
+          "id": {
+            "type": "string"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "locationType": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tempMin": {
+            "type": "number",
+            "nullable": true
+          },
+          "tempMax": {
+            "type": "number",
+            "nullable": true
+          },
+          "humidityMin": {
+            "type": "number",
+            "nullable": true
+          },
+          "humidityMax": {
+            "type": "number",
+            "nullable": true
+          },
+          "movementExpected": {
+            "type": "boolean",
+            "nullable": true
+          }
         }
       },
       "EvidenceItem": {
         "type": "object",
-        "required": ["id", "kind", "sensors", "sensorMacs", "metric", "start", "end", "value", "unit", "summary"],
+        "required": [
+          "id",
+          "kind",
+          "sensors",
+          "sensorMacs",
+          "metric",
+          "start",
+          "end",
+          "value",
+          "unit",
+          "summary"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "kind": { "type": "string" },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "sensorMacs": { "type": "array", "items": { "type": "string" } },
-          "metric": { "type": "string" },
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "marker": { "type": "integer", "nullable": true },
-          "compareStart": { "type": "integer", "nullable": true },
-          "compareEnd": { "type": "integer", "nullable": true },
-          "value": { "type": "number" },
-          "unit": { "type": "string" },
-          "summary": { "type": "string" },
-          "occurrences": { "type": "integer" }
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sensorMacs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metric": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "marker": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compareStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compareEnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer"
+          }
         }
       },
       "ExploreTarget": {
         "type": "object",
-        "required": ["sensors", "metric", "start", "end"],
+        "required": [
+          "sensors",
+          "metric",
+          "start",
+          "end"
+        ],
         "properties": {
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "metric": { "type": "string" },
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "compareStart": { "type": "integer", "nullable": true },
-          "compareEnd": { "type": "integer", "nullable": true },
-          "marker": { "type": "integer", "nullable": true },
-          "occurrences": { "type": "integer" }
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metric": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "compareStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compareEnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "marker": {
+            "type": "integer",
+            "nullable": true
+          },
+          "occurrences": {
+            "type": "integer"
+          }
         }
       },
       "VisualizationSpec": {
         "type": "object",
-        "required": ["type", "metric", "sensors", "title"],
+        "required": [
+          "type",
+          "metric",
+          "sensors",
+          "title"
+        ],
         "properties": {
           "type": {
             "type": "string",
@@ -1608,222 +2124,643 @@
               "period_comparison"
             ]
           },
-          "metric": { "type": "string" },
-          "secondaryMetric": { "type": "string", "nullable": true },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "evidenceIds": { "type": "array", "items": { "type": "string" } },
-          "title": { "type": "string" },
-          "highlight": { "type": "string" }
+          "metric": {
+            "type": "string"
+          },
+          "secondaryMetric": {
+            "type": "string",
+            "nullable": true
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidenceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "highlight": {
+            "type": "string"
+          }
         }
       },
       "FindingRecurrence": {
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["new", "recurring", "improving", "no_longer_observed", "insufficient_evidence"]
+            "enum": [
+              "new",
+              "recurring",
+              "improving",
+              "no_longer_observed",
+              "insufficient_evidence"
+            ]
           },
-          "streak": { "type": "integer" },
-          "priorReportId": { "type": "string" },
-          "priorDate": { "type": "integer" },
-          "note": { "type": "string" },
-          "history": { "type": "array", "items": { "type": "string" } }
+          "streak": {
+            "type": "integer"
+          },
+          "priorReportId": {
+            "type": "string"
+          },
+          "priorDate": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       },
       "ResolvedFinding": {
         "type": "object",
-        "required": ["title", "category", "sensors", "metric", "status", "priorReportId", "priorDate", "note"],
+        "required": [
+          "title",
+          "category",
+          "sensors",
+          "metric",
+          "status",
+          "priorReportId",
+          "priorDate",
+          "note"
+        ],
         "properties": {
-          "title": { "type": "string" },
-          "category": { "type": "string" },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "metric": { "type": "string" },
-          "status": { "type": "string" },
-          "priorReportId": { "type": "string" },
-          "priorDate": { "type": "integer" },
-          "note": { "type": "string" }
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metric": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priorReportId": {
+            "type": "string"
+          },
+          "priorDate": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          }
         }
       },
       "AnalysisPreview": {
         "type": "object",
-        "required": ["scope", "sensors", "coverage", "evidenceCount", "payloadBytes", "durationSecs", "model", "effort", "willSave", "isAdmin", "recordOnChange", "aiAvailable"],
+        "required": [
+          "scope",
+          "sensors",
+          "coverage",
+          "evidenceCount",
+          "payloadBytes",
+          "durationSecs",
+          "model",
+          "effort",
+          "willSave",
+          "isAdmin",
+          "recordOnChange",
+          "aiAvailable"
+        ],
         "properties": {
-          "scope": { "$ref": "#/components/schemas/AnalysisScope" },
-          "sensors": { "type": "array", "items": { "$ref": "#/components/schemas/SensorRef" } },
-          "coverage": { "type": "array", "items": { "$ref": "#/components/schemas/Coverage" } },
-          "missingSensors": { "type": "array", "items": { "type": "string" } },
-          "evidenceCount": { "type": "integer" },
-          "payloadBytes": { "type": "integer" },
-          "durationSecs": { "type": "integer" },
-          "model": { "type": "string" },
-          "effort": { "type": "string" },
-          "willSave": { "type": "boolean" },
-          "isAdmin": { "type": "boolean" },
-          "recordOnChange": { "type": "boolean" },
-          "aiAvailable": { "type": "boolean" }
+          "scope": {
+            "$ref": "#/components/schemas/AnalysisScope"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SensorRef"
+            }
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            }
+          },
+          "missingSensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidenceCount": {
+            "type": "integer"
+          },
+          "payloadBytes": {
+            "type": "integer"
+          },
+          "durationSecs": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "willSave": {
+            "type": "boolean"
+          },
+          "isAdmin": {
+            "type": "boolean"
+          },
+          "recordOnChange": {
+            "type": "boolean"
+          },
+          "aiAvailable": {
+            "type": "boolean"
+          }
         }
       },
       "VisualizationRequest": {
         "type": "object",
-        "required": ["type", "metric", "start", "end"],
+        "required": [
+          "type",
+          "metric",
+          "start",
+          "end"
+        ],
         "properties": {
-          "type": { "type": "string" },
-          "metric": { "type": "string" },
-          "secondaryMetric": { "type": "string" },
-          "mode": { "type": "string" },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "compareMode": { "type": "string" },
-          "compareStart": { "type": "integer", "nullable": true },
-          "compareEnd": { "type": "integer", "nullable": true },
-          "timezone": { "type": "string" },
-          "highlight": { "type": "string" },
-          "highlightStart": { "type": "integer", "nullable": true },
-          "highlightEnd": { "type": "integer", "nullable": true },
-          "reportId": { "type": "string" }
+          "type": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "secondaryMetric": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "compareMode": {
+            "type": "string"
+          },
+          "compareStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compareEnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "highlight": {
+            "type": "string"
+          },
+          "highlightStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "highlightEnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "reportId": {
+            "type": "string"
+          }
         }
       },
       "VisualizationResponse": {
         "type": "object",
-        "required": ["type", "metric", "unit", "timezone", "start", "end", "sensors", "expired", "data"],
+        "required": [
+          "type",
+          "metric",
+          "unit",
+          "timezone",
+          "start",
+          "end",
+          "sensors",
+          "expired",
+          "data"
+        ],
         "properties": {
-          "type": { "type": "string" },
-          "metric": { "type": "string" },
-          "secondaryMetric": { "type": "string" },
-          "mode": { "type": "string" },
-          "unit": { "type": "string" },
-          "secondaryUnit": { "type": "string" },
-          "timezone": { "type": "string" },
-          "start": { "type": "integer" },
-          "end": { "type": "integer" },
-          "highlight": { "type": "string" },
-          "highlightStart": { "type": "integer", "nullable": true },
-          "highlightEnd": { "type": "integer", "nullable": true },
+          "type": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "secondaryMetric": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "secondaryUnit": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "highlight": {
+            "type": "string"
+          },
+          "highlightStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "highlightEnd": {
+            "type": "integer",
+            "nullable": true
+          },
           "sensors": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["mac", "name", "label", "position"],
+              "required": [
+                "mac",
+                "name",
+                "label",
+                "position"
+              ],
               "properties": {
-                "mac": { "type": "string" },
-                "name": { "type": "string" },
-                "label": { "type": "string" },
-                "position": { "type": "integer" },
-                "locationType": { "type": "string" },
-                "tempMin": { "type": "number", "nullable": true },
-                "tempMax": { "type": "number", "nullable": true },
-                "humidityMin": { "type": "number", "nullable": true },
-                "humidityMax": { "type": "number", "nullable": true }
+                "mac": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                },
+                "locationType": {
+                  "type": "string"
+                },
+                "tempMin": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempMax": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humidityMin": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humidityMax": {
+                  "type": "number",
+                  "nullable": true
+                }
               }
             }
           },
-          "expired": { "type": "boolean" },
-          "note": { "type": "string" },
-          "data": { "type": "object", "additionalProperties": true }
+          "expired": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
         }
       },
       "SavedReportSummary": {
         "type": "object",
-        "required": ["id", "createdAt", "focusStart", "focusEnd", "timezone", "objective", "windowKey", "model", "reasoningEffort", "analysis", "sensorCount", "noteworthyCount", "unusualCount", "positiveCount", "deviation"],
+        "required": [
+          "id",
+          "createdAt",
+          "focusStart",
+          "focusEnd",
+          "timezone",
+          "objective",
+          "windowKey",
+          "model",
+          "reasoningEffort",
+          "analysis",
+          "sensorCount",
+          "noteworthyCount",
+          "unusualCount",
+          "positiveCount",
+          "deviation"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "createdAt": { "type": "integer" },
-          "focusStart": { "type": "integer" },
-          "focusEnd": { "type": "integer" },
-          "timezone": { "type": "string" },
-          "objective": { "type": "string" },
-          "question": { "type": "string" },
-          "windowKey": { "type": "string" },
-          "model": { "type": "string" },
-          "reasoningEffort": { "type": "string" },
-          "analysis": { "type": "string" },
-          "sensorCount": { "type": "integer" },
-          "sensors": { "type": "array", "items": { "type": "string" } },
-          "noteworthyCount": { "type": "integer" },
-          "unusualCount": { "type": "integer" },
-          "positiveCount": { "type": "integer" },
-          "deviation": { "type": "boolean" }
+          "id": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "focusStart": {
+            "type": "integer"
+          },
+          "focusEnd": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "windowKey": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "reasoningEffort": {
+            "type": "string"
+          },
+          "analysis": {
+            "type": "string"
+          },
+          "sensorCount": {
+            "type": "integer"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noteworthyCount": {
+            "type": "integer"
+          },
+          "unusualCount": {
+            "type": "integer"
+          },
+          "positiveCount": {
+            "type": "integer"
+          },
+          "deviation": {
+            "type": "boolean"
+          }
         }
       },
       "SavedReportList": {
         "type": "object",
-        "required": ["items", "total", "limit", "offset"],
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
         "properties": {
-          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SavedReportSummary" } },
-          "total": { "type": "integer" },
-          "limit": { "type": "integer" },
-          "offset": { "type": "integer" }
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedReportSummary"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
         }
       },
       "SavedReportDetail": {
         "allOf": [
-          { "$ref": "#/components/schemas/Insight" },
+          {
+            "$ref": "#/components/schemas/Insight"
+          },
           {
             "type": "object",
-            "required": ["createdAt", "dataExpired"],
+            "required": [
+              "createdAt",
+              "dataExpired"
+            ],
             "properties": {
-              "createdAt": { "type": "integer" },
-              "dataExpired": { "type": "boolean" }
+              "createdAt": {
+                "type": "integer"
+              },
+              "dataExpired": {
+                "type": "boolean"
+              }
             }
           }
         ]
       },
       "ReportComparison": {
         "type": "object",
-        "required": ["reportA", "reportB", "compatible", "warnings", "sharedSensors", "findingDiffs"],
+        "required": [
+          "reportA",
+          "reportB",
+          "compatible",
+          "warnings",
+          "sharedSensors",
+          "findingDiffs"
+        ],
         "properties": {
-          "reportA": { "$ref": "#/components/schemas/SavedReportDetail" },
-          "reportB": { "$ref": "#/components/schemas/SavedReportDetail" },
-          "compatible": { "type": "boolean" },
-          "warnings": { "type": "array", "items": { "type": "string" } },
+          "reportA": {
+            "$ref": "#/components/schemas/SavedReportDetail"
+          },
+          "reportB": {
+            "$ref": "#/components/schemas/SavedReportDetail"
+          },
+          "compatible": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "sharedSensors": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["mac", "label", "eventsPerDayA", "eventsPerDayB", "eventsPerDayDelta", "coverageA", "coverageB", "coverageDelta"],
+              "required": [
+                "mac",
+                "label",
+                "eventsPerDayA",
+                "eventsPerDayB",
+                "eventsPerDayDelta",
+                "coverageA",
+                "coverageB",
+                "coverageDelta"
+              ],
               "properties": {
-                "mac": { "type": "string" },
-                "label": { "type": "string" },
-                "tempMeanA": { "type": "number", "nullable": true },
-                "tempMeanB": { "type": "number", "nullable": true },
-                "tempMeanDelta": { "type": "number", "nullable": true },
-                "tempSdA": { "type": "number", "nullable": true },
-                "tempSdB": { "type": "number", "nullable": true },
-                "tempSdDelta": { "type": "number", "nullable": true },
-                "humMeanA": { "type": "number", "nullable": true },
-                "humMeanB": { "type": "number", "nullable": true },
-                "humMeanDelta": { "type": "number", "nullable": true },
-                "overnightA": { "type": "number", "nullable": true },
-                "overnightB": { "type": "number", "nullable": true },
-                "overnightDelta": { "type": "number", "nullable": true },
-                "tempOutsidePctA": { "type": "number", "nullable": true },
-                "tempOutsidePctB": { "type": "number", "nullable": true },
-                "humOutsidePctA": { "type": "number", "nullable": true },
-                "humOutsidePctB": { "type": "number", "nullable": true },
-                "eventsPerDayA": { "type": "number" },
-                "eventsPerDayB": { "type": "number" },
-                "eventsPerDayDelta": { "type": "number" },
-                "coverageA": { "type": "number" },
-                "coverageB": { "type": "number" },
-                "coverageDelta": { "type": "number" }
+                "mac": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "tempMeanA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempMeanB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempMeanDelta": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempSdA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempSdB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempSdDelta": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humMeanA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humMeanB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humMeanDelta": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "overnightA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "overnightB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "overnightDelta": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempOutsidePctA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "tempOutsidePctB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humOutsidePctA": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "humOutsidePctB": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "eventsPerDayA": {
+                  "type": "number"
+                },
+                "eventsPerDayB": {
+                  "type": "number"
+                },
+                "eventsPerDayDelta": {
+                  "type": "number"
+                },
+                "coverageA": {
+                  "type": "number"
+                },
+                "coverageB": {
+                  "type": "number"
+                },
+                "coverageDelta": {
+                  "type": "number"
+                }
               }
             }
           },
-          "onlyInA": { "type": "array", "items": { "type": "string" } },
-          "onlyInB": { "type": "array", "items": { "type": "string" } },
+          "onlyInA": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "onlyInB": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "findingDiffs": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["category", "sensor", "status"],
+              "required": [
+                "category",
+                "sensor",
+                "status"
+              ],
               "properties": {
-                "category": { "type": "string" },
-                "sensor": { "type": "string" },
-                "status": { "type": "string" },
-                "titleA": { "type": "string" },
-                "titleB": { "type": "string" }
+                "category": {
+                  "type": "string"
+                },
+                "sensor": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "titleA": {
+                  "type": "string"
+                },
+                "titleB": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -2059,6 +2996,1025 @@
             "type": "number",
             "nullable": true,
             "description": "Always null in the legacy acknowledgement."
+          }
+        }
+      },
+      "EnergyConfig": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "public_visible",
+          "area",
+          "price_source",
+          "forecast_source",
+          "vat_percent",
+          "margin_c",
+          "transfer_day_c",
+          "tax_c",
+          "comfort_floor",
+          "frost_floor"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "public_visible": {
+            "type": "boolean"
+          },
+          "area": {
+            "type": "string",
+            "enum": [
+              "FI"
+            ]
+          },
+          "price_source": {
+            "type": "string",
+            "enum": [
+              "elering",
+              "porssisahko"
+            ]
+          },
+          "forecast_source": {
+            "type": "string",
+            "enum": [
+              "",
+              "fmi"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "vat_percent": {
+            "type": "number"
+          },
+          "margin_c": {
+            "type": "number"
+          },
+          "transfer_day_c": {
+            "type": "number"
+          },
+          "transfer_night_c": {
+            "type": "number",
+            "nullable": true
+          },
+          "tax_c": {
+            "type": "number"
+          },
+          "comfort_floor": {
+            "type": "number"
+          },
+          "frost_floor": {
+            "type": "number"
+          },
+          "max_heat_kw": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "EnergyPriceSlot": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "spotInclC",
+          "marginC",
+          "transferC",
+          "taxC",
+          "allInC",
+          "tier",
+          "tempSource"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "spotInclC": {
+            "type": "number"
+          },
+          "marginC": {
+            "type": "number"
+          },
+          "transferC": {
+            "type": "number"
+          },
+          "taxC": {
+            "type": "number"
+          },
+          "allInC": {
+            "type": "number"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "cheap",
+              "normal",
+              "expensive"
+            ]
+          },
+          "estKW": {
+            "type": "number",
+            "nullable": true
+          },
+          "estCostEur": {
+            "type": "number",
+            "nullable": true
+          },
+          "tempC": {
+            "type": "number",
+            "nullable": true
+          },
+          "tempSource": {
+            "type": "string",
+            "enum": [
+              "",
+              "forecast",
+              "persistence"
+            ]
+          }
+        }
+      },
+      "BurnComparison": {
+        "type": "object",
+        "required": [
+          "weatherFactor",
+          "priceFactor",
+          "totalFactor",
+          "typicalKWh",
+          "typicalPriceC",
+          "trailingDays"
+        ],
+        "properties": {
+          "weatherFactor": {
+            "type": "number"
+          },
+          "priceFactor": {
+            "type": "number"
+          },
+          "totalFactor": {
+            "type": "number"
+          },
+          "typicalKWh": {
+            "type": "number"
+          },
+          "typicalPriceC": {
+            "type": "number"
+          },
+          "trailingDays": {
+            "type": "integer"
+          }
+        }
+      },
+      "BurnRate": {
+        "type": "object",
+        "required": [
+          "status",
+          "message",
+          "measured",
+          "uncalibrated",
+          "forecastMode",
+          "usesHiddenSensor",
+          "pricedQuarters",
+          "totalQuarters",
+          "outdoorName",
+          "indoorCount"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "configure_sensors",
+              "stale_outdoor",
+              "stale_indoor",
+              "no_prices"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "measured": {
+            "type": "boolean"
+          },
+          "uncalibrated": {
+            "type": "boolean"
+          },
+          "forecastMode": {
+            "type": "string",
+            "enum": [
+              "forecast",
+              "persistence"
+            ]
+          },
+          "usesHiddenSensor": {
+            "type": "boolean"
+          },
+          "nowKW": {
+            "type": "number",
+            "nullable": true
+          },
+          "nowEurPerHour": {
+            "type": "number",
+            "nullable": true
+          },
+          "priceNowC": {
+            "type": "number",
+            "nullable": true
+          },
+          "todayKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "todayEur": {
+            "type": "number",
+            "nullable": true
+          },
+          "uncertaintyKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "pricedQuarters": {
+            "type": "integer"
+          },
+          "totalQuarters": {
+            "type": "integer"
+          },
+          "outdoorTemp": {
+            "type": "number",
+            "nullable": true
+          },
+          "outdoorName": {
+            "type": "string"
+          },
+          "outdoorAge": {
+            "type": "integer",
+            "nullable": true
+          },
+          "indoorTemp": {
+            "type": "number",
+            "nullable": true
+          },
+          "indoorCount": {
+            "type": "integer"
+          },
+          "comparison": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BurnComparison"
+              }
+            ]
+          }
+        }
+      },
+      "CheapestWindow": {
+        "type": "object",
+        "required": [
+          "hours",
+          "start",
+          "end",
+          "avgC",
+          "horizonAvgC",
+          "saving6kWEur"
+        ],
+        "properties": {
+          "hours": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "avgC": {
+            "type": "number"
+          },
+          "horizonAvgC": {
+            "type": "number"
+          },
+          "saving6kWEur": {
+            "type": "number"
+          }
+        }
+      },
+      "CoastAdvice": {
+        "type": "object",
+        "required": [
+          "mode",
+          "message",
+          "tauWarning"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "coast",
+              "preheat",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "tCoastHours": {
+            "type": "number",
+            "nullable": true
+          },
+          "endIndoorC": {
+            "type": "number",
+            "nullable": true
+          },
+          "preheatDeltaC": {
+            "type": "number",
+            "nullable": true
+          },
+          "preheatStart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "preheatEnd": {
+            "type": "integer",
+            "nullable": true
+          },
+          "preheatAvgC": {
+            "type": "number",
+            "nullable": true
+          },
+          "preheatKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "savingEur": {
+            "type": "number",
+            "nullable": true
+          },
+          "tauWarning": {
+            "type": "string"
+          }
+        }
+      },
+      "TimingPeak": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "durationMin",
+          "avgC",
+          "maxC",
+          "estKWh",
+          "atStakeEur"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "durationMin": {
+            "type": "integer"
+          },
+          "avgC": {
+            "type": "number"
+          },
+          "maxC": {
+            "type": "number"
+          },
+          "estKWh": {
+            "type": "number"
+          },
+          "atStakeEur": {
+            "type": "number"
+          },
+          "coast": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CoastAdvice"
+              }
+            ]
+          }
+        }
+      },
+      "TimingAdvice": {
+        "type": "object",
+        "required": [
+          "flatDay",
+          "flatMessage",
+          "windows",
+          "peaks",
+          "coastingStatus",
+          "tauWarning"
+        ],
+        "properties": {
+          "flatDay": {
+            "type": "boolean"
+          },
+          "flatMessage": {
+            "type": "string"
+          },
+          "horizonAvgC": {
+            "type": "number",
+            "nullable": true
+          },
+          "horizonMedianC": {
+            "type": "number",
+            "nullable": true
+          },
+          "trailing30dMedianC": {
+            "type": "number",
+            "nullable": true
+          },
+          "p10C": {
+            "type": "number",
+            "nullable": true
+          },
+          "p25C": {
+            "type": "number",
+            "nullable": true
+          },
+          "p75C": {
+            "type": "number",
+            "nullable": true
+          },
+          "p90C": {
+            "type": "number",
+            "nullable": true
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheapestWindow"
+            }
+          },
+          "peaks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimingPeak"
+            }
+          },
+          "coastingStatus": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "needs_calibration",
+              "no_sensors"
+            ]
+          },
+          "tauHours": {
+            "type": "number",
+            "nullable": true
+          },
+          "tauWarning": {
+            "type": "string"
+          }
+        }
+      },
+      "EnergyModelSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "created",
+          "kind",
+          "baseKW",
+          "uaKWPerK",
+          "lagHours",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "created": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "seed",
+              "fit"
+            ]
+          },
+          "fittedFrom": {
+            "type": "integer",
+            "nullable": true
+          },
+          "fittedTo": {
+            "type": "integer",
+            "nullable": true
+          },
+          "baseKW": {
+            "type": "number"
+          },
+          "uaKWPerK": {
+            "type": "number"
+          },
+          "kneeC": {
+            "type": "number",
+            "nullable": true
+          },
+          "uaColdKWPerK": {
+            "type": "number",
+            "nullable": true
+          },
+          "capacityKWhPerK": {
+            "type": "number",
+            "nullable": true
+          },
+          "tauHours": {
+            "type": "number",
+            "nullable": true
+          },
+          "lagHours": {
+            "type": "number"
+          },
+          "residualSDKWhDay": {
+            "type": "number",
+            "nullable": true
+          },
+          "r2": {
+            "type": "number",
+            "nullable": true
+          },
+          "cvRMSE": {
+            "type": "number",
+            "nullable": true
+          },
+          "days": {
+            "type": "integer",
+            "nullable": true
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EnergySnapshot": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "publicVisible",
+          "demo",
+          "now",
+          "timezone",
+          "area",
+          "priceSource",
+          "forecastSource",
+          "priceFeedError",
+          "forecastError",
+          "pricesUpdatedAt",
+          "forecastIssuedAt",
+          "prices"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "publicVisible": {
+            "type": "boolean"
+          },
+          "demo": {
+            "type": "boolean"
+          },
+          "now": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "priceSource": {
+            "type": "string"
+          },
+          "forecastSource": {
+            "type": "string"
+          },
+          "priceFeedError": {
+            "type": "string"
+          },
+          "forecastError": {
+            "type": "string"
+          },
+          "pricesUpdatedAt": {
+            "type": "integer"
+          },
+          "forecastIssuedAt": {
+            "type": "integer"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnergyPriceSlot"
+            }
+          },
+          "burn": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BurnRate"
+              }
+            ]
+          },
+          "timing": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimingAdvice"
+              }
+            ]
+          },
+          "model": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyModelSummary"
+              }
+            ]
+          }
+        }
+      },
+      "MeterImportRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "imported",
+          "rows",
+          "first",
+          "last"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "imported": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "integer"
+          },
+          "first": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          }
+        }
+      },
+      "EnergyPeriodStats": {
+        "type": "object",
+        "required": [
+          "count",
+          "first",
+          "last",
+          "totalKWh"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "first": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          },
+          "totalKWh": {
+            "type": "number"
+          },
+          "kwhPerHDD": {
+            "type": "number",
+            "nullable": true
+          },
+          "hddBaseC": {
+            "type": "number",
+            "nullable": true
+          },
+          "weightedSpotC": {
+            "type": "number",
+            "nullable": true
+          },
+          "marketAvgSpotC": {
+            "type": "number",
+            "nullable": true
+          },
+          "captureRatio": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "PriceFeedStats": {
+        "type": "object",
+        "required": [
+          "count",
+          "first",
+          "last",
+          "fetched"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "first": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          },
+          "fetched": {
+            "type": "integer"
+          }
+        }
+      },
+      "ModelDailyPoint": {
+        "type": "object",
+        "required": [
+          "day",
+          "date",
+          "actualKWh",
+          "predictedKWh",
+          "residualKWh",
+          "zScore",
+          "flagged",
+          "meanTout",
+          "meanTin",
+          "holdout"
+        ],
+        "properties": {
+          "day": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string"
+          },
+          "actualKWh": {
+            "type": "number"
+          },
+          "predictedKWh": {
+            "type": "number"
+          },
+          "residualKWh": {
+            "type": "number"
+          },
+          "zScore": {
+            "type": "number"
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "meanTout": {
+            "type": "number"
+          },
+          "meanTin": {
+            "type": "number"
+          },
+          "holdout": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TauCheck": {
+        "type": "object",
+        "required": [
+          "episodes",
+          "warning"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "integer"
+          },
+          "empiricalTauHours": {
+            "type": "number",
+            "nullable": true
+          },
+          "modelTauHours": {
+            "type": "number",
+            "nullable": true
+          },
+          "disagreementPct": {
+            "type": "number",
+            "nullable": true
+          },
+          "warning": {
+            "type": "string"
+          }
+        }
+      },
+      "ModelFitResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "insufficient",
+          "message",
+          "dailyPoints"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "insufficient": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "candidate": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyModelSummary"
+              }
+            ]
+          },
+          "holdoutR2": {
+            "type": "number",
+            "nullable": true
+          },
+          "holdoutRMSE": {
+            "type": "number",
+            "nullable": true
+          },
+          "fullCVRMSE": {
+            "type": "number",
+            "nullable": true
+          },
+          "dailyPoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelDailyPoint"
+            }
+          },
+          "tauCheck": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TauCheck"
+              }
+            ]
+          },
+          "periodStats": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyPeriodStats"
+              }
+            ]
+          }
+        }
+      },
+      "MeterImportResult": {
+        "type": "object",
+        "required": [
+          "dryRun",
+          "committed",
+          "sha256",
+          "duplicateFile",
+          "filename",
+          "format",
+          "rows",
+          "skippedBlank",
+          "first",
+          "last",
+          "resolutionSec",
+          "totalKWh",
+          "gaps",
+          "overlaps",
+          "hasSpotPrice",
+          "backfillQueued"
+        ],
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "committed": {
+            "type": "boolean"
+          },
+          "importId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "duplicateFile": {
+            "type": "boolean"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer"
+          },
+          "skippedBlank": {
+            "type": "integer"
+          },
+          "first": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          },
+          "resolutionSec": {
+            "type": "integer"
+          },
+          "totalKWh": {
+            "type": "number"
+          },
+          "gaps": {
+            "type": "integer"
+          },
+          "overlaps": {
+            "type": "integer"
+          },
+          "hasSpotPrice": {
+            "type": "boolean"
+          },
+          "weightedSpotC": {
+            "type": "number",
+            "nullable": true
+          },
+          "marketAvgSpotC": {
+            "type": "number",
+            "nullable": true
+          },
+          "captureRatio": {
+            "type": "number",
+            "nullable": true
+          },
+          "backfillQueued": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminEnergy": {
+        "type": "object",
+        "required": [
+          "config",
+          "models",
+          "imports",
+          "meterStats",
+          "priceStats",
+          "forecastIssued",
+          "priceFeedError",
+          "forecastError"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/EnergyConfig"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnergyModelSummary"
+            }
+          },
+          "imports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeterImportRecord"
+            }
+          },
+          "meterStats": {
+            "$ref": "#/components/schemas/EnergyPeriodStats"
+          },
+          "priceStats": {
+            "$ref": "#/components/schemas/PriceFeedStats"
+          },
+          "forecastIssued": {
+            "type": "integer"
+          },
+          "priceFeedError": {
+            "type": "string"
+          },
+          "forecastError": {
+            "type": "string"
+          },
+          "activeReport": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModelFitResult"
+              }
+            ]
           }
         }
       }

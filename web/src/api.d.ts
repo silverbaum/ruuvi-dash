@@ -1044,6 +1044,279 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/energy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Current spot prices, virtual burn rate estimate, timing advice, and active thermal model summary. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EnergySnapshot"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/energy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Admin energy configuration, models, imports, diagnostics, and active model report. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminEnergy"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** @description Save energy tariff, data sources, coordinates, and coasting floors. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["EnergyConfig"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OK"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/energy/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Preview (?dry_run=1) or commit an imported electricity meter CSV or XLSX file. */
+        post: {
+            parameters: {
+                query?: {
+                    dry_run?: "0" | "1";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MeterImportResult"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/energy/fit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Fit a candidate thermal building model from imported meter data and role sensors without activating it. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelFitResult"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/energy/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Activate the seed model or a fitted candidate model. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        id: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OK"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1116,6 +1389,8 @@ export interface components {
             humidity_min?: number | null;
             humidity_max?: number | null;
             movement_expected?: boolean | null;
+            /** @enum {string} */
+            role?: "" | "outdoor" | "indoor";
         };
         Sensor: {
             mac: string;
@@ -1124,6 +1399,8 @@ export interface components {
             hidden: boolean;
             latest: components["schemas"]["Point"] | null;
             pinned: boolean;
+            /** @enum {string} */
+            role?: "" | "outdoor" | "indoor";
         };
         Overview: {
             sensors: components["schemas"]["Sensor"][];
@@ -1508,6 +1785,250 @@ export interface components {
             accelY: number | null;
             /** @description Always null in the legacy acknowledgement. */
             accelZ: number | null;
+        };
+        EnergyConfig: {
+            enabled: boolean;
+            public_visible: boolean;
+            /** @enum {string} */
+            area: "FI";
+            /** @enum {string} */
+            price_source: "elering" | "porssisahko";
+            /** @enum {string} */
+            forecast_source: "" | "fmi";
+            latitude?: number | null;
+            longitude?: number | null;
+            vat_percent: number;
+            margin_c: number;
+            transfer_day_c: number;
+            transfer_night_c?: number | null;
+            tax_c: number;
+            comfort_floor: number;
+            frost_floor: number;
+            max_heat_kw?: number | null;
+        };
+        EnergyPriceSlot: {
+            start: number;
+            end: number;
+            spotInclC: number;
+            marginC: number;
+            transferC: number;
+            taxC: number;
+            allInC: number;
+            /** @enum {string} */
+            tier: "cheap" | "normal" | "expensive";
+            estKW?: number | null;
+            estCostEur?: number | null;
+            tempC?: number | null;
+            /** @enum {string} */
+            tempSource: "" | "forecast" | "persistence";
+        };
+        BurnComparison: {
+            weatherFactor: number;
+            priceFactor: number;
+            totalFactor: number;
+            typicalKWh: number;
+            typicalPriceC: number;
+            trailingDays: number;
+        };
+        BurnRate: {
+            /** @enum {string} */
+            status: "ready" | "configure_sensors" | "stale_outdoor" | "stale_indoor" | "no_prices";
+            message: string;
+            measured: boolean;
+            uncalibrated: boolean;
+            /** @enum {string} */
+            forecastMode: "forecast" | "persistence";
+            usesHiddenSensor: boolean;
+            nowKW?: number | null;
+            nowEurPerHour?: number | null;
+            priceNowC?: number | null;
+            todayKWh?: number | null;
+            todayEur?: number | null;
+            uncertaintyKWh?: number | null;
+            pricedQuarters: number;
+            totalQuarters: number;
+            outdoorTemp?: number | null;
+            outdoorName: string;
+            outdoorAge?: number | null;
+            indoorTemp?: number | null;
+            indoorCount: number;
+            comparison?: components["schemas"]["BurnComparison"] | null;
+        };
+        CheapestWindow: {
+            hours: number;
+            start: number;
+            end: number;
+            avgC: number;
+            horizonAvgC: number;
+            saving6kWEur: number;
+        };
+        CoastAdvice: {
+            /** @enum {string} */
+            mode: "coast" | "preheat" | "partial" | "unavailable";
+            message: string;
+            tCoastHours?: number | null;
+            endIndoorC?: number | null;
+            preheatDeltaC?: number | null;
+            preheatStart?: number | null;
+            preheatEnd?: number | null;
+            preheatAvgC?: number | null;
+            preheatKWh?: number | null;
+            savingEur?: number | null;
+            tauWarning: string;
+        };
+        TimingPeak: {
+            start: number;
+            end: number;
+            durationMin: number;
+            avgC: number;
+            maxC: number;
+            estKWh: number;
+            atStakeEur: number;
+            coast?: components["schemas"]["CoastAdvice"] | null;
+        };
+        TimingAdvice: {
+            flatDay: boolean;
+            flatMessage: string;
+            horizonAvgC?: number | null;
+            horizonMedianC?: number | null;
+            trailing30dMedianC?: number | null;
+            p10C?: number | null;
+            p25C?: number | null;
+            p75C?: number | null;
+            p90C?: number | null;
+            windows: components["schemas"]["CheapestWindow"][];
+            peaks: components["schemas"]["TimingPeak"][];
+            /** @enum {string} */
+            coastingStatus: "ready" | "needs_calibration" | "no_sensors";
+            tauHours?: number | null;
+            tauWarning: string;
+        };
+        EnergyModelSummary: {
+            id: number;
+            created: number;
+            /** @enum {string} */
+            kind: "seed" | "fit";
+            fittedFrom?: number | null;
+            fittedTo?: number | null;
+            baseKW: number;
+            uaKWPerK: number;
+            kneeC?: number | null;
+            uaColdKWPerK?: number | null;
+            capacityKWhPerK?: number | null;
+            tauHours?: number | null;
+            lagHours: number;
+            residualSDKWhDay?: number | null;
+            r2?: number | null;
+            cvRMSE?: number | null;
+            days?: number | null;
+            active: boolean;
+        };
+        EnergySnapshot: {
+            enabled: boolean;
+            publicVisible: boolean;
+            demo: boolean;
+            now: number;
+            timezone: string;
+            area: string;
+            priceSource: string;
+            forecastSource: string;
+            priceFeedError: string;
+            forecastError: string;
+            pricesUpdatedAt: number;
+            forecastIssuedAt: number;
+            prices: components["schemas"]["EnergyPriceSlot"][];
+            burn?: components["schemas"]["BurnRate"] | null;
+            timing?: components["schemas"]["TimingAdvice"] | null;
+            model?: components["schemas"]["EnergyModelSummary"] | null;
+        };
+        MeterImportRecord: {
+            id: number;
+            filename: string;
+            imported: number;
+            rows: number;
+            first: number;
+            last: number;
+        };
+        EnergyPeriodStats: {
+            count: number;
+            first: number;
+            last: number;
+            totalKWh: number;
+            kwhPerHDD?: number | null;
+            hddBaseC?: number | null;
+            weightedSpotC?: number | null;
+            marketAvgSpotC?: number | null;
+            captureRatio?: number | null;
+        };
+        PriceFeedStats: {
+            count: number;
+            first: number;
+            last: number;
+            fetched: number;
+        };
+        ModelDailyPoint: {
+            day: number;
+            date: string;
+            actualKWh: number;
+            predictedKWh: number;
+            residualKWh: number;
+            zScore: number;
+            flagged: boolean;
+            meanTout: number;
+            meanTin: number;
+            holdout: boolean;
+        };
+        TauCheck: {
+            episodes: number;
+            empiricalTauHours?: number | null;
+            modelTauHours?: number | null;
+            disagreementPct?: number | null;
+            warning: string;
+        };
+        ModelFitResult: {
+            ok: boolean;
+            insufficient: boolean;
+            message: string;
+            candidate?: components["schemas"]["EnergyModelSummary"] | null;
+            holdoutR2?: number | null;
+            holdoutRMSE?: number | null;
+            fullCVRMSE?: number | null;
+            dailyPoints: components["schemas"]["ModelDailyPoint"][];
+            tauCheck?: components["schemas"]["TauCheck"] | null;
+            periodStats?: components["schemas"]["EnergyPeriodStats"] | null;
+        };
+        MeterImportResult: {
+            dryRun: boolean;
+            committed: boolean;
+            importId?: number | null;
+            sha256: string;
+            duplicateFile: boolean;
+            filename: string;
+            format: string;
+            rows: number;
+            skippedBlank: number;
+            first: number;
+            last: number;
+            resolutionSec: number;
+            totalKWh: number;
+            gaps: number;
+            overlaps: number;
+            hasSpotPrice: boolean;
+            weightedSpotC?: number | null;
+            marketAvgSpotC?: number | null;
+            captureRatio?: number | null;
+            backfillQueued: boolean;
+        };
+        AdminEnergy: {
+            config: components["schemas"]["EnergyConfig"];
+            models: components["schemas"]["EnergyModelSummary"][];
+            imports: components["schemas"]["MeterImportRecord"][];
+            meterStats: components["schemas"]["EnergyPeriodStats"];
+            priceStats: components["schemas"]["PriceFeedStats"];
+            forecastIssued: number;
+            priceFeedError: string;
+            forecastError: string;
+            activeReport?: components["schemas"]["ModelFitResult"] | null;
         };
     };
     responses: never;

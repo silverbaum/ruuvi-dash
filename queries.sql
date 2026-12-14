@@ -57,7 +57,7 @@ SELECT EXISTS (
 DELETE FROM readings WHERE id=? AND provisional;
 
 -- name: EditSensor :execrows
-UPDATE sensors SET name=?, position=?, hidden=?, pinned=?,
+UPDATE sensors SET name=?, position=?, hidden=?, pinned=?, role=?,
     location_type=?, description=?, temp_min=?, temp_max=?,
     humidity_min=?, humidity_max=?, movement_expected=? WHERE mac=?;
 
@@ -130,3 +130,132 @@ WHERE NOT r.invalidated
       LEFT JOIN sensors s ON s.mac = ars.mac
       WHERE ars.report_id = r.id AND (s.mac IS NULL OR s.hidden)
   );
+
+-- name: CountOutdoorSensors :one
+SELECT CAST(count(*) AS INTEGER) FROM sensors WHERE role = 'outdoor';
+
+-- name: EnergyConfig :one
+SELECT * FROM energy_config WHERE id = 1;
+
+-- name: SaveEnergyConfig :exec
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
+    latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
+    tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=? WHERE id = 1;
+
+-- name: UpsertSpotPrice :exec
+INSERT INTO spot_prices(area, start, "end", eur_mwh, source, fetched)
+VALUES(?, ?, ?, ?, ?, ?)
+ON CONFLICT(area, start) DO UPDATE SET
+    "end" = excluded."end",
+    eur_mwh = excluded.eur_mwh,
+    source = excluded.source,
+    fetched = excluded.fetched;
+
+-- name: SpotPricesRange :many
+SELECT area, start, "end", eur_mwh, source, fetched
+FROM spot_prices
+WHERE area = ? AND "end" > ? AND start < ?
+ORDER BY start;
+
+-- name: LatestSpotPriceEnd :one
+SELECT CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS latest_end FROM spot_prices WHERE area = ?;
+
+-- name: SpotPriceStats :one
+SELECT CAST(count(*) AS INTEGER) AS count,
+       CAST(COALESCE(MIN(start), 0) AS INTEGER) AS first_ts,
+       CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS last_ts,
+       CAST(COALESCE(MAX(fetched), 0) AS INTEGER) AS fetched
+FROM spot_prices WHERE area = ?;
+
+-- name: DeleteOldForecast :exec
+DELETE FROM weather_forecast WHERE start < ?;
+
+-- name: ClearForecast :exec
+DELETE FROM weather_forecast;
+
+-- name: InsertForecast :exec
+INSERT INTO weather_forecast(start, temperature, wind, issued, source)
+VALUES(?, ?, ?, ?, ?)
+ON CONFLICT(start) DO UPDATE SET
+    temperature = excluded.temperature,
+    wind = excluded.wind,
+    issued = excluded.issued,
+    source = excluded.source;
+
+-- name: ForecastRange :many
+SELECT start, temperature, wind, issued, source
+FROM weather_forecast
+WHERE start >= ? AND start <= ?
+ORDER BY start;
+
+-- name: ForecastIssued :one
+SELECT CAST(COALESCE(MAX(issued), 0) AS INTEGER) FROM weather_forecast;
+
+-- name: MeterImportByHash :one
+SELECT * FROM meter_imports WHERE sha256 = ?;
+
+-- name: InsertMeterImport :one
+INSERT INTO meter_imports(sha256, filename, imported, rows, first, last)
+VALUES(?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: MeterImports :many
+SELECT id, filename, imported, rows, first AS first_ts, last AS last_ts
+FROM meter_imports
+ORDER BY imported DESC, id DESC;
+
+-- name: UpsertMeterReading :exec
+INSERT INTO meter_readings(start, "end", kwh, spot_c, import_id)
+VALUES(?, ?, ?, ?, ?)
+ON CONFLICT(start) DO UPDATE SET
+    "end" = excluded."end",
+    kwh = excluded.kwh,
+    spot_c = excluded.spot_c,
+    import_id = excluded.import_id;
+
+-- name: MeterReadingsRange :many
+SELECT start, "end", kwh, spot_c, import_id
+FROM meter_readings
+WHERE start >= ? AND start < ?
+ORDER BY start;
+
+-- name: AllMeterReadings :many
+SELECT start, "end", kwh, spot_c, import_id
+FROM meter_readings
+ORDER BY start;
+
+-- name: MeterReadingsStats :one
+SELECT CAST(count(*) AS INTEGER) AS count,
+       CAST(COALESCE(MIN(start), 0) AS INTEGER) AS first_ts,
+       CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS last_ts,
+       CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh
+FROM meter_readings;
+
+-- name: MeterReadingStartsInRange :many
+SELECT start FROM meter_readings WHERE start >= ? AND start <= ?;
+
+-- name: EnergyModels :many
+SELECT * FROM energy_models ORDER BY active DESC, created DESC, id DESC;
+
+-- name: ActiveEnergyModel :one
+SELECT * FROM energy_models WHERE active = TRUE;
+
+-- name: GetEnergyModel :one
+SELECT * FROM energy_models WHERE id = ?;
+
+-- name: CountEnergyModels :one
+SELECT CAST(count(*) AS INTEGER) FROM energy_models;
+
+-- name: InsertEnergyModel :one
+INSERT INTO energy_models(
+    created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
+    knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
+    residual_sd_kwh_day, r2, cv_rmse, days, active
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: DeactivateEnergyModels :exec
+UPDATE energy_models SET active = FALSE WHERE active = TRUE;
+
+-- name: ActivateEnergyModel :execrows
+UPDATE energy_models SET active = TRUE WHERE id = ?;

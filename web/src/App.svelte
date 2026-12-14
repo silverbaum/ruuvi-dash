@@ -28,11 +28,14 @@
   } from './data'
   import type { AnalyzeDraft, ExploreDeepLink } from './analysis'
   import Acceleration from './Acceleration.svelte'
+  import BurnRate from './BurnRate.svelte'
   import Card from './Card.svelte'
   import Chart from './Chart.svelte'
   import Settings from './Settings.svelte'
+  import TimingStrip from './TimingStrip.svelte'
   import Analysis from './Analysis.svelte'
   import AnalysisPage from './AnalysisPage.svelte'
+  import { demoEnergy } from './energy'
   const allPages = [
     { url: '/', name: 'Overview', icon: LayoutGrid },
     { url: '/explore', name: 'Explore', icon: ChartSpline },
@@ -60,6 +63,7 @@
   let connected = $state(false)
   let error = $state('')
   let overview = $state<Schema['Overview']>()
+  let energy = $state<Schema['EnergySnapshot'] | null>(null)
   let signedIn = $derived(Boolean(overview?.csrf))
   let visibleNav = $derived(
     allPages.map((item, index) => ({ ...item, index })).filter((item) => item.index !== 2 || signedIn),
@@ -67,6 +71,7 @@
   let now = $state(nowSeconds())
   let demo = $state(false)
   let demoVisible = $derived(demo && page !== 3)
+  let activeEnergy = $derived(demo ? demoEnergy(now) : energy?.enabled ? energy : null)
   let sparks = $state<Series>({})
   let data = $derived(demo ? preview(now - 86400, now, 'temperature') : null)
   let allSensors = $derived(data?.sensors ?? overview?.sensors ?? [])
@@ -139,7 +144,12 @@
     queue = queue.then(async () => {
       queued = false
       try {
-        overview = await api<Schema['Overview']>('/api/overview')
+        const [ov, en] = await Promise.all([
+          api<Schema['Overview']>('/api/overview'),
+          api<Schema['EnergySnapshot']>('/api/energy').catch(() => null),
+        ])
+        overview = ov
+        energy = en
         now = overview.now
         error = ''
       } catch (e) {
@@ -452,6 +462,10 @@
             </div>
           {:else}
             {#if !page}
+              {#if !showingInactive && activeEnergy}
+                <BurnRate energy={activeEnergy} {now} />
+                <TimingStrip energy={activeEnergy} />
+              {/if}
               <div class="cards">
                 {#each sensors as sensor (sensor.mac)}
                   <Card

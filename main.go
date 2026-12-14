@@ -66,6 +66,7 @@ func main() {
 			}
 		}
 	}()
+	go a.runEnergyPoller(ctx)
 	go func() {
 		log.Printf("Ruuvi Dash v2 listening on %s", server.Addr)
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
@@ -87,6 +88,15 @@ type app struct {
 	key                  []byte
 	apiKey, endpoint     string
 	client               *http.Client
+	energyClient         *http.Client
+	eleringURL           string
+	porssisahkoURL       string
+	fmiURL               string
+	nowFn                func() time.Time
+	energyWake           chan struct{}
+	energyMu             sync.Mutex
+	energy               energyRuntime
+	allowBackfill        bool
 	analysisLock         chan struct{}
 	mu                   sync.Mutex
 	changed, done        chan struct{}
@@ -149,6 +159,12 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/admin/forget", a.protect(a.forget))
 	mux.Handle("POST /api/admin/prune", a.protect(a.prune))
 	mux.Handle("GET /api/admin/backup", a.protect(a.backup))
+	mux.Handle("GET /api/energy", handler(a.energyHandler))
+	mux.Handle("GET /api/admin/energy", a.protect(a.adminEnergyGetHandler))
+	mux.Handle("POST /api/admin/energy", a.protect(a.adminEnergyPostHandler))
+	mux.Handle("POST /api/admin/energy/import", a.protect(a.adminEnergyImportHandler))
+	mux.Handle("POST /api/admin/energy/fit", a.protect(a.adminEnergyFitHandler))
+	mux.Handle("POST /api/admin/energy/activate", a.protect(a.adminEnergyActivateHandler))
 	mux.Handle("POST /analyze", handler(a.analyze))
 	mux.Handle("POST /api/analyze/preview", handler(a.analyzePreview))
 	mux.Handle("POST /api/analyze/visualization", handler(a.visualizationHandler))

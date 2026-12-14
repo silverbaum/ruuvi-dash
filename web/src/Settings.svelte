@@ -16,6 +16,7 @@
   } from '@lucide/svelte'
   import { api, age, palette, sensorStatus, nowSeconds, type Schema } from './data'
   import { locationPresets, locationLabel } from './analysis'
+  import EnergySettings from './EnergySettings.svelte'
   let {
     overview,
     refresh,
@@ -238,6 +239,7 @@
       ...admin!.settings,
       sensors: admin!.settings.sensors.map((s) => ({
         ...s,
+        role: s.role ?? '',
         location_type: s.location_type ?? '',
         description: s.description ?? '',
         temp_min: parseOptionalBound(s.temp_min),
@@ -405,6 +407,8 @@
                 {status}
               </strong>
               {#if s.hidden}<strong>Hidden</strong>{/if}
+              {#if s.role === 'outdoor'}<strong class="role-tag">Outdoor</strong>{/if}
+              {#if s.role === 'indoor'}<strong class="role-tag">Indoor</strong>{/if}
               {#if record}<span>{age(record.last, now)}</span>{/if}
             </div>
             <div>
@@ -429,6 +433,19 @@
             {/if}
           </div>
           <div class="sensor-options">
+            <select
+              class="role-select"
+              aria-label={'Role ' + s.mac}
+              value={s.role ?? ''}
+              onchange={(e) => {
+                const v = e.currentTarget.value as '' | 'outdoor' | 'indoor'
+                s.role = v
+              }}
+            >
+              <option value="">Role: none</option>
+              <option value="outdoor">Outdoor</option>
+              <option value="indoor">Indoor</option>
+            </select>
             <label>
               <input
                 type="checkbox"
@@ -771,6 +788,12 @@
   <div class="save">
     <button form="admin-settings" disabled={busy} class="primary"><Save size={16} />Save changes</button>
   </div>
+  <EnergySettings
+    {overview}
+    {refresh}
+    onNotice={(msg) => (notice = msg)}
+    onError={(msg) => (error = msg)}
+  />
 {/if}
 {#if editingSensor}
   {@const s = editingSensor}
@@ -998,6 +1021,19 @@
   }
   .statusline .offline {
     color: var(--danger);
+  }
+  .statusline .role-tag {
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--grid);
+    border-radius: 4px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .role-select {
+    min-height: 34px;
+    padding: 4px 8px;
+    font-size: 13px;
   }
   .sensor-options {
     flex-direction: column;
