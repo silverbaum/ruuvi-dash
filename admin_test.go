@@ -75,7 +75,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 	cfg.Retention = 55
 	cfg.Stale = 123
 	cfg.Gateways = []string{"second", "new"}
-	cfg.Site = "A cottage"
+	cfg.Site = "Test site"
 	cfg.Model = "model-x"
 	cfg.Effort = "medium"
 	raw, err := json.Marshal(cfg)
@@ -93,7 +93,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 		gateways, err := b.Gateways(t.Context())
 		check(t, err)
 		if len(gateways) != 2 || gateways[0].Mac != "NEW" || gateways[1].Mac != "SECOND" ||
-			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "A cottage" || config.Model != "model-x" || config.Effort != "medium" {
+			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "Test site" || config.Model != "model-x" || config.Effort != "medium" {
 			t.Fatal("missing saved settings", gateways, config)
 		}
 		post(t, b, string(data), 403)

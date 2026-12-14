@@ -28,6 +28,7 @@
   } from './data'
   import type { AnalyzeDraft, ExploreDeepLink } from './analysis'
   import Acceleration from './Acceleration.svelte'
+  import EnergyForecast from './EnergyForecast.svelte'
   import BurnRate from './BurnRate.svelte'
   import Card from './Card.svelte'
   import Chart from './Chart.svelte'
@@ -144,13 +145,13 @@
     queue = queue.then(async () => {
       queued = false
       try {
-        const [ov, en] = await Promise.all([
-          api<Schema['Overview']>('/api/overview'),
-          api<Schema['EnergySnapshot']>('/api/energy').catch(() => null),
-        ])
+        const snapshot = api<Schema['EnergySnapshot']>('/api/energy').catch(() => null)
+        const ov = await api<Schema['Overview']>('/api/overview')
+        if (Boolean(ov.csrf) !== signedIn) energy = null
         overview = ov
-        energy = en
         now = overview.now
+        const en = await snapshot
+        energy = ov.csrf || en?.publicVisible ? en : null
         error = ''
       } catch (e) {
         error = (e as Error).message
@@ -462,10 +463,6 @@
             </div>
           {:else}
             {#if !page}
-              {#if !showingInactive && activeEnergy}
-                <BurnRate energy={activeEnergy} {now} />
-                <TimingStrip energy={activeEnergy} />
-              {/if}
               <div class="cards">
                 {#each sensors as sensor (sensor.mac)}
                   <Card
@@ -495,7 +492,16 @@
               canAnalyze={signedIn}
               onAnalyzeRange={startAnalyzeFromExplore}
             />
-            {#if !page}<Acceleration {sensors} {now} stale={overview.stale} />{/if}
+            {#if !page}
+              <Acceleration {sensors} {now} stale={overview.stale} />
+              {#if !showingInactive && activeEnergy}
+                <div class="panel electricity">
+                  <BurnRate energy={activeEnergy} {now} />
+                  <EnergyForecast energy={activeEnergy} />
+                </div>
+                <TimingStrip energy={activeEnergy} />
+              {/if}
+            {/if}
           {/if}
         </div>
       {/if}
@@ -549,5 +555,8 @@
     .sensor-tabs button {
       font-size: clamp(15px, 4.4vw, 18px);
     }
+  }
+  .electricity {
+    margin: 24px 0 14px;
   }
 </style>

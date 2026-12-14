@@ -140,7 +140,22 @@ SELECT * FROM energy_config WHERE id = 1;
 -- name: SaveEnergyConfig :exec
 UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
-    tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=? WHERE id = 1;
+    tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
+    occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
+    manual_targets=?, planned_stays=?, station_id=?, resolved_station=? WHERE id = 1;
+
+-- name: SetResolvedStation :execrows
+UPDATE energy_config SET resolved_station=?
+WHERE id=1 AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL;
+
+-- name: SaveObservation :execrows
+INSERT INTO weather_observations(station, start, temperature) VALUES(?, ?, ?)
+ON CONFLICT(station, start) DO UPDATE SET temperature=excluded.temperature
+WHERE temperature IS NOT excluded.temperature;
+
+-- name: StationHours :many
+SELECT * FROM weather_observations WHERE station=? AND start>=? AND start<? ORDER BY start;
+
 
 -- name: UpsertSpotPrice :exec
 INSERT INTO spot_prices(area, start, "end", eur_mwh, source, fetched)
@@ -228,11 +243,9 @@ ORDER BY start;
 SELECT CAST(count(*) AS INTEGER) AS count,
        CAST(COALESCE(MIN(start), 0) AS INTEGER) AS first_ts,
        CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS last_ts,
-       CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh
+       CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh,
+       CAST(COALESCE(SUM("end" - start), 0) / 3600.0 AS REAL) AS hours
 FROM meter_readings;
-
--- name: MeterReadingStartsInRange :many
-SELECT start FROM meter_readings WHERE start >= ? AND start <= ?;
 
 -- name: EnergyModels :many
 SELECT * FROM energy_models ORDER BY active DESC, created DESC, id DESC;
@@ -250,8 +263,10 @@ SELECT CAST(count(*) AS INTEGER) FROM energy_models;
 INSERT INTO energy_models(
     created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
-    residual_sd_kwh_day, r2, cv_rmse, days, active
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    solar_gain_kw_per_kwm2, occ_kw,
+    residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
+    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: DeactivateEnergyModels :exec

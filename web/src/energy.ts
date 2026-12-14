@@ -226,7 +226,6 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
         preheatAvgC: null,
         preheatKWh: null,
         savingEur: Math.max(0.25, atStake * 0.9),
-        tauWarning: '',
       },
     })
   }
@@ -237,6 +236,33 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
     enabled: true,
     publicVisible: true,
     demo: true,
+    spotOnly: false,
+    outlook: {
+      days: [146, 122, 98, 105, 126, 133, 120].map((kWh, i) => {
+        const spread = kWh * (0.12 + 0.04 * i)
+        const price = i ? 0.14 : 24.8 / kWh
+        return {
+          start: nowSec + i * 86400,
+          kWh,
+          low: kWh - spread,
+          high: kWh + spread,
+          euro: kWh * price,
+          euroLow: (kWh - spread) * price,
+          euroHigh: (kWh + spread) * price,
+          estimated: i > 0,
+          measured: false,
+        }
+      }),
+      weekKWh: 850,
+      weekLow: 740,
+      weekHigh: 960,
+      weekEuro: 123.36,
+      weekEuroLow: 107,
+      weekEuroHigh: 139,
+      weekDays: 7,
+      expectedC: 14,
+      priceBasis: 'simulated average',
+    },
     now: nowSec,
     timezone: HELSINKI_TZ,
     area: 'FI',
@@ -259,7 +285,6 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
       priceNowC: cur.allInC,
       todayKWh: 146,
       todayEur: 24.8,
-      uncertaintyKWh: 11,
       pricedQuarters: 96,
       totalQuarters: 96,
       outdoorTemp: -16.2,
@@ -267,6 +292,8 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
       outdoorAge: 120,
       indoorTemp: 14.1,
       indoorCount: 3,
+      occupancyMode: 'unoccupied',
+      occupancySource: 'sensor',
       comparison: {
         weatherFactor: 1.3,
         priceFactor: 1.5,
@@ -305,9 +332,14 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
       capacityKWhPerK: 11.5,
       tauHours: 58,
       lagHours: 6,
+      solarGainKWPerKWM2: 1.45,
+      occKW: 0,
       residualSDKWhDay: 5.6,
       r2: 0.93,
       cvRMSE: 11.2,
+      weeklyCVRMSE: 9.8,
+      dailyBandPct: 18,
+      weeklyBandPct: 9,
       days: 88,
       active: true,
     },

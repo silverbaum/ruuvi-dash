@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"path/filepath"
@@ -456,14 +458,14 @@ func detectColumns(table [][]string) (columnMap, bool) {
 			case cm.endCol < 0 && (h == "end" || h == "end time" || h == "endtime" ||
 				h == "loppuaika" || strings.HasPrefix(h, "loppuaika") || strings.HasPrefix(h, "end time")):
 				cm.endCol = c
+			case cm.spotCol < 0 && (h == "price" || h == "hinta" || strings.Contains(h, "spot") ||
+				strings.HasPrefix(h, "price ") || strings.HasPrefix(h, "hinta ")):
+				cm.spotCol = c
 			case cm.kwhCol < 0 && (h == "consumption" || h == "kwh" || h == "kulutus" ||
 				h == "määrä" || h == "maara" || h == "energy" || h == "quantity" ||
 				h == "value" || h == "amount" || strings.Contains(h, "kwh") ||
 				strings.Contains(h, "kulutus") || strings.Contains(h, "määrä") || strings.Contains(h, "consumption")):
 				cm.kwhCol = c
-			case cm.spotCol < 0 && (h == "spotprice" || h == "spot price" || h == "spot" ||
-				h == "spot c" || h == "price" || h == "hinta" || strings.Contains(h, "spot")):
-				cm.spotCol = c
 			}
 		}
 		if cm.startCol >= 0 && cm.kwhCol >= 0 {
@@ -716,24 +718,24 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 		}
 		seenStarts[st] = true
 
+		if st%900 != 0 {
+			return nil, problem{400, fmt.Sprintf("Row %d: start time must fall on a quarter hour", rec.rowNum)}
+		}
 		en := st + slotLen[st]
-		if rec.hasEnd && !rec.end.ambiguous {
-			candEnd := rec.end.utcSec
-			// Note: Finnish retailer exports label the first repeated October hour as 03:00 -> 04:00
-			// where wall-clock 04:00 is unambiguously EET (+2h), giving candEnd - st == 7200s
-			// even though the slot is 1 hour (st -> st+3600). Use resSec in that exact case.
-			if !(isFirstAmb[i] && candEnd-st == slotLen[st]+3600) && candEnd > st && (candEnd-st == 900 || candEnd-st == 3600) {
-				en = candEnd
-			}
-		} else if rec.hasEnd && rec.end.ambiguous {
-			if rec.end.summerSec > st && (rec.end.summerSec-st == 900 || rec.end.summerSec-st == 3600) {
-				en = rec.end.summerSec
-			} else if rec.end.winterSec > st && (rec.end.winterSec-st == 900 || rec.end.winterSec-st == 3600) {
-				en = rec.end.winterSec
+		if rec.hasEnd {
+			var ok bool
+			if en, ok = explicitMeterEnd(rec.end, st, isFirstAmb[i]); !ok {
+				return nil, problem{400, fmt.Sprintf("Row %d: interval must be 15 or 60 minutes", rec.rowNum)}
 			}
 		}
-		if en <= st {
-			return nil, problem{400, fmt.Sprintf("Row %d: end time must be after start time", rec.rowNum)}
+		if en-st == 3600 && st%3600 != 0 {
+			return nil, problem{400, fmt.Sprintf("Row %d: hourly reading must start on the hour", rec.rowNum)}
+		}
+		if rec.kwh > maxMeterKW*float64(en-st)/3600 {
+			return nil, problem{400, fmt.Sprintf("Row %d: %s kWh in %d minutes is not a plausible reading", rec.rowNum, strconv.FormatFloat(rec.kwh, 'g', 4, 64), (en-st)/60)}
+		}
+		if rec.spotC != nil && (*rec.spotC < minMeterSpotC || *rec.spotC > maxMeterSpotC) {
+			return nil, problem{400, fmt.Sprintf("Row %d: spot price %s c/kWh is outside the market range", rec.rowNum, strconv.FormatFloat(*rec.spotC, 'g', 4, 64))}
 		}
 		rows = append(rows, parsedMeterRow{Start: st, End: en, KWh: rec.kwh, SpotC: rec.spotC})
 		totalKWh += rec.kwh
@@ -746,6 +748,9 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 	}
 
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Start < rows[j].Start })
+	if i := firstMeterOverlap(rows); i >= 0 {
+		return nil, problem{400, fmt.Sprintf("Readings starting %s and %s overlap", meterTime(rows[i-1].Start), meterTime(rows[i].Start))}
+	}
 
 	// Count missing interval gaps between consecutive sorted rows.
 	gaps := 0
@@ -776,6 +781,92 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 		}
 	}
 	return out, nil
+}
+
+const (
+	maxMeterKW    = 1000
+	minMeterSpotC = -100
+	maxMeterSpotC = 1000
+)
+
+// explicitMeterEnd accepts a 15- or 60-minute interval. Finnish exports label the first
+// repeated October hour 03:00 -> 04:00, where 04:00 is already EET, so that one row
+// reads as two hours and is taken as one.
+func explicitMeterEnd(end parsedTime, st int64, firstRepeatedHour bool) (int64, bool) {
+	candidates := []int64{end.utcSec}
+	if end.ambiguous {
+		candidates = []int64{end.summerSec, end.winterSec}
+	}
+	for _, c := range candidates {
+		switch d := c - st; {
+		case d == 900 || d == 3600:
+			return c, true
+		case firstRepeatedHour && d == 7200:
+			return st + 3600, true
+		}
+	}
+	return 0, false
+}
+
+// mergeMeterRanges counts new rows that replace a stored reading with the same start
+// and reports the first new row whose interval would overlap another after the import.
+// Overlaps among stored rows alone are not the new file's fault and are ignored.
+func mergeMeterRanges(existing []db.MeterReading, rows []parsedMeterRow) (int, []int64) {
+	merged := make(map[int64]parsedMeterRow, len(existing)+len(rows))
+	isNew := make(map[int64]bool, len(rows))
+	for _, e := range existing {
+		merged[e.Start] = parsedMeterRow{Start: e.Start, End: e.End}
+	}
+	replaced := 0
+	for _, r := range rows {
+		if _, ok := merged[r.Start]; ok {
+			replaced++
+		}
+		merged[r.Start] = r
+		isNew[r.Start] = true
+	}
+	all := slices.SortedFunc(maps.Values(merged), func(x, y parsedMeterRow) int { return cmp.Compare(x.Start, y.Start) })
+	var reach parsedMeterRow
+	for i, r := range all {
+		if i > 0 && r.Start < reach.End && (isNew[r.Start] || isNew[reach.Start]) {
+			if isNew[r.Start] {
+				return replaced, []int64{r.Start, reach.Start}
+			}
+			return replaced, []int64{reach.Start, r.Start}
+		}
+		if r.End > reach.End {
+			reach = r
+		}
+	}
+	return replaced, nil
+}
+
+func checkMeterOverlaps(ctx context.Context, q *db.Queries, parsed *parsedMeterFile) (int, error) {
+	existing, err := q.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{
+		Start:   parsed.First - 3600,
+		Start_2: parsed.Last,
+	})
+	if err != nil {
+		return 0, err
+	}
+	overlaps, conflict := mergeMeterRanges(existing, parsed.Rows)
+	if conflict != nil {
+		return 0, problem{400, fmt.Sprintf("The reading starting %s overlaps an imported reading starting %s with a different interval", meterTime(conflict[0]), meterTime(conflict[1]))}
+	}
+	return overlaps, nil
+}
+
+func firstMeterOverlap(rows []parsedMeterRow) int {
+	for i := 1; i < len(rows); i++ {
+		if rows[i].Start < rows[i-1].End {
+			return i
+		}
+	}
+	return -1
+}
+
+func meterTime(ts int64) string {
+	return time.Unix(ts, 0).In(helsinkiLoc).Format("2.1.2006 15:04")
 }
 
 // meterSlotLengths gives each start its own interval length, so a file that switches
@@ -875,22 +966,9 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 		return dupErr
 	}
 
-	existingStarts, err := a.MeterReadingStartsInRange(ctx, db.MeterReadingStartsInRangeParams{
-		Start:   parsed.First,
-		Start_2: parsed.Last,
-	})
+	overlaps, err := checkMeterOverlaps(ctx, a.Queries, parsed)
 	if err != nil {
 		return err
-	}
-	existingSet := make(map[int64]bool, len(existingStarts))
-	for _, st := range existingStarts {
-		existingSet[st] = true
-	}
-	overlaps := 0
-	for _, row := range parsed.Rows {
-		if existingSet[row.Start] {
-			overlaps++
-		}
 	}
 
 	result := meterImportResult{
@@ -928,6 +1006,10 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
+	// Another import may have committed since the preview above.
+	if _, err := checkMeterOverlaps(ctx, q, parsed); err != nil {
+		return err
+	}
 	importID, err := q.InsertMeterImport(ctx, db.InsertMeterImportParams{
 		Sha256:   sumBytes[:],
 		Filename: filename,
@@ -964,6 +1046,9 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	// when energy is enabled (and without blocking the HTTP response).
 	if cfg, err := a.EnergyConfig(ctx); err == nil && cfg.Enabled && a.allowBackfill {
 		result.BackfillQueued = true
+		if cfg.ForecastSource == "fmi" {
+			a.wakeEnergyPoller()
+		}
 		area := cfg.Area
 		first, last := parsed.First, parsed.Last
 		go func() {

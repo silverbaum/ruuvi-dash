@@ -5,11 +5,9 @@
   import { age } from './data'
   import {
     formatCents,
-    formatEur,
     formatEurPerHour,
     formatFactor,
     formatKW,
-    formatKWh,
     formatTempC,
     helsinkiDate,
     type EnergySnapshot,
@@ -26,9 +24,16 @@
     if (!model || model.kind === 'seed') return 'Estimate · seed model (uncalibrated)'
     return `Estimate · fitted ${helsinkiDate(model.created)}`
   })
+  let occupancyLabel = $derived.by(() => {
+    if (!burn?.occupancyMode || burn.occupancySource === 'default') return ''
+    const mode = burn.occupancyMode === 'occupied' ? 'Occupied' : 'Unoccupied'
+    if (burn.occupancySource === 'manual') return `${mode} (manual forecast)`
+    if (burn.occupancySource === 'sensor') return `${mode} (indoor sensor)`
+    return mode
+  })
 </script>
 
-<section class="panel burn-rate" aria-label="Heating burn rate">
+<section class="burn-rate" aria-label="Heating burn rate">
   {#if energy.priceFeedError}
     <div class="feed-alert" role="alert">
       <AlertTriangle size={15} />
@@ -65,39 +70,6 @@
     </div>
   </div>
 
-  {#if burn?.status === 'ready' && burn.todayKWh != null}
-    <div class="burn-today">
-      <div class="today-figure">
-        <span class="today-label">Today</span>
-        <b>{burn.measured ? '' : '~'}{formatKWh(burn.todayKWh)}</b>
-        {#if burn.todayEur != null}
-          <span class="sep">/</span>
-          <b>{burn.measured ? '' : '~'}{formatEur(burn.todayEur)}</b>
-        {/if}
-        {#if !burn.measured}
-          <small class="uncertainty">
-            {#if burn.uncertaintyKWh != null}
-              (±{Math.round(burn.uncertaintyKWh)} kWh)
-            {:else}
-              (uncalibrated)
-            {/if}
-          </small>
-        {/if}
-      </div>
-
-      {#if burn.comparison}
-        <div class="today-factor">
-          <span class="factor-total">{formatFactor(burn.comparison.totalFactor)} a typical day</span>
-          <small class="factor-split">
-            weather {formatFactor(burn.comparison.weatherFactor)}, price {formatFactor(
-              burn.comparison.priceFactor,
-            )}
-          </small>
-        </div>
-      {/if}
-    </div>
-  {/if}
-
   <div class="burn-context">
     {#if burn?.outdoorTemp != null}
       <span>
@@ -117,7 +89,22 @@
     {/if}
     {#if burn?.priceNowC != null}
       <span>
-        Price now <b>{formatCents(burn.priceNowC)}</b> all-in
+        Price now <b>{formatCents(burn.priceNowC)}</b>
+        {energy.spotOnly ? 'spot' : 'all-in'}
+      </span>
+    {/if}
+    {#if occupancyLabel}
+      <span>
+        Today <b>{occupancyLabel}</b>
+      </span>
+    {/if}
+    {#if burn?.status === 'ready' && burn.comparison}
+      <span
+        title="Weather {formatFactor(burn.comparison.weatherFactor)}, price {formatFactor(
+          burn.comparison.priceFactor,
+        )}"
+      >
+        Today <b>{formatFactor(burn.comparison.totalFactor)}</b> a typical day’s cost
       </span>
     {/if}
     {#if burn?.status === 'ready' && burn.forecastMode === 'persistence'}
@@ -130,12 +117,17 @@
       <span class="assumption">Admin view (uses hidden role sensor)</span>
     {/if}
   </div>
+  {#if energy.forecastError}<p class="note">{energy.forecastError}</p>{/if}
 </section>
 
 <style>
+  .note {
+    font-size: 13px;
+  }
+
   .burn-rate {
     padding: 18px 22px;
-    margin-bottom: 14px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -166,13 +158,14 @@
   }
   .burn-title {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 6px;
     font-weight: 580;
     color: var(--muted);
     font-size: 14px;
   }
   .burn-title :global(svg) {
+    align-self: center;
     color: var(--accent);
   }
   .burn-kw {
@@ -223,52 +216,6 @@
   }
   .badge.uncal {
     color: var(--faint);
-  }
-  .burn-today {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px 20px;
-    padding-top: 10px;
-    border-top: 1px solid var(--grid);
-  }
-  .today-figure {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px;
-    font-size: 15px;
-  }
-  .today-label {
-    color: var(--muted);
-    margin-right: 4px;
-  }
-  .today-figure b {
-    font-weight: 640;
-    color: var(--ink);
-  }
-  .sep {
-    color: var(--faint);
-  }
-  .uncertainty {
-    color: var(--muted);
-    font-size: 13px;
-  }
-  .today-factor {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    font-size: 13px;
-  }
-  .factor-total {
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .factor-split {
-    color: var(--muted);
-    font-size: 13px;
   }
   .burn-context {
     display: flex;

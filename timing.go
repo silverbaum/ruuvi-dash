@@ -40,7 +40,6 @@ type coastAdvice struct {
 	PreheatAvgC   *float64 `json:"preheatAvgC"`
 	PreheatKWh    *float64 `json:"preheatKWh"`
 	SavingEur     *float64 `json:"savingEur"`
-	TauWarning    string   `json:"tauWarning"`
 }
 
 type timingPeak struct {
@@ -72,16 +71,18 @@ type timingAdvice struct {
 }
 
 type timingInput struct {
-	Now             int64
-	Config          db.EnergyConfig
-	Model           thermalModel
-	Prices          []db.SpotPrice
-	Forecast        []db.WeatherForecast
-	SensorsReady    bool
-	OutdoorTempNow  float64
-	OutdoorLagNow   float64
-	IndoorTempNow   float64
-	TauCheckWarning string
+	Now              int64
+	Config           db.EnergyConfig
+	Model            thermalModel
+	Prices           []db.SpotPrice
+	Forecast         []db.WeatherForecast
+	SensorsReady     bool
+	OutdoorTempNow   float64
+	OutdoorLagNow    float64
+	IndoorTempNow    float64
+	ForecastIndoorC  *float64
+	ForecastOccupied float64
+	TauCheck         *tauCheck
 }
 
 // percentile computes a linear-interpolated percentile p in [0, 100] from a slice.
@@ -171,16 +172,9 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 		Windows:    []cheapestWindow{},
 		Peaks:      []timingPeak{},
 		TauHours:   in.Model.tauHours(),
-		TauWarning: in.TauCheckWarning,
+		TauWarning: tauWarning(in),
 	}
-	switch {
-	case in.Model.CapacityKWhPerK == nil || *in.Model.CapacityKWhPerK <= 0:
-		advice.CoastingStatus = "needs_calibration"
-	case !in.SensorsReady:
-		advice.CoastingStatus = "no_sensors"
-	default:
-		advice.CoastingStatus = "ready"
-	}
+	advice.CoastingStatus = coastingStatus(in)
 
 	if maxEnd <= nowQ {
 		return []energyPriceSlot{}, advice
@@ -189,12 +183,21 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 	// Build contiguous quarter-hour horizon slots from nowQ to maxEnd (capped at 48h).
 	limitEnd := min(maxEnd, nowQ+48*3600)
 	maxHeat := nullFloatPtr(in.Config.MaxHeatKw)
+	latPtr := nullFloatPtr(in.Config.Latitude)
+	tInForecast := in.IndoorTempNow
+	if in.ForecastIndoorC != nil {
+		tInForecast = *in.ForecastIndoorC
+	}
 	lagOut := in.OutdoorLagNow
 	if !in.SensorsReady {
 		lagOut = 0
 	}
 
+	_, todayEnd := helsinkiDayBounds(time.Unix(in.Now, 0))
+	stays := staysFromConfig(in.Config)
 	slots := make([]energyPriceSlot, 0, (limitEnd-nowQ)/900)
+	heat := make([]slotHeat, 0, (limitEnd-nowQ)/900)
+	var shortfall float64
 	allInVals := make([]float64, 0, (limitEnd-nowQ)/900)
 	for q := nowQ; q < limitEnd; q += 900 {
 		p, ok := lookupSpotPrice(in.Prices, q)
@@ -212,6 +215,7 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 			AllInC:    bd.AllInC,
 			Tier:      "normal",
 		}
+		var heatKWh float64
 		if in.SensorsReady {
 			tOut := in.OutdoorTempNow
 			src := "persistence"
@@ -224,14 +228,28 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 			if q > nowQ {
 				lagOut = ewmaStep(lagOut, tOut, 0.25, in.Model.LagHours)
 			}
-			kw := predictPowerKW(in.Model, in.IndoorTempNow, lagOut, 0, maxHeat)
+			occ := in.ForecastOccupied
+			if q >= todayEnd {
+				tInForecast, occ = targetForDate(in.Config, stays, time.Unix(q, 0))
+			}
+			kw, heatKW := in.Model.predictCapped(powerInput{
+				Timestamp: q,
+				Tin:       tInForecast,
+				ToutLag:   lagOut,
+				DTinDt:    0,
+				Latitude:  latPtr,
+				Occupied:  occ,
+				MaxHeatKW: maxHeat,
+			}, &shortfall, 0.25)
 			costEur := kw * 0.25 * bd.AllInC / 100.0
+			heatKWh = heatKW * 0.25
 			slot.TempC = floatPtr(tOut)
 			slot.TempSource = src
 			slot.EstKW = floatPtr(kw)
 			slot.EstCostEur = floatPtr(costEur)
 		}
 		slots = append(slots, slot)
+		heat = append(heat, slotHeat{kwh: heatKWh, holdC: heldIndoorC(tInForecast, shortfall, in.Model.CapacityKWhPerK)})
 		allInVals = append(allInVals, bd.AllInC)
 	}
 
@@ -277,7 +295,7 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 
 	// 2. Peaks to avoid (expensive runs merged across <= 15 min gaps, ranked by € at stake).
 	if !flatDay {
-		advice.Peaks = findTimingPeaks(slots, p50, in)
+		advice.Peaks = findTimingPeaks(slots, heat, p50, in)
 	}
 	return slots, advice
 }
@@ -319,7 +337,7 @@ func findCheapestWindow(slots []energyPriceSlot, hours int, horizonAvgC float64)
 	}, true
 }
 
-func findTimingPeaks(slots []energyPriceSlot, horizonMedianC float64, in timingInput) []timingPeak {
+func findTimingPeaks(slots []energyPriceSlot, heat []slotHeat, horizonMedianC float64, in timingInput) []timingPeak {
 	type span struct{ lo, hi int } // inclusive indices in slots
 	var raw []span
 	for i := 0; i < len(slots); i++ {
@@ -360,7 +378,7 @@ func findTimingPeaks(slots []energyPriceSlot, horizonMedianC float64, in timingI
 			if i == sp.lo || sl.AllInC > maxPrice {
 				maxPrice = sl.AllInC
 			}
-			qKWh := slotHeatKWh(sl, in.Model)
+			qKWh := heat[i].kwh
 			estKWh += qKWh
 			if sl.AllInC > horizonMedianC {
 				atStake += qKWh * (sl.AllInC - horizonMedianC) / 100.0
@@ -381,12 +399,12 @@ func findTimingPeaks(slots []energyPriceSlot, horizonMedianC float64, in timingI
 			EstKWh:      estKWh,
 			AtStakeEur:  atStake,
 		}
-		if in.Model.CapacityKWhPerK != nil && *in.Model.CapacityKWhPerK > 0 && in.SensorsReady {
+		if coastingStatus(in) == "ready" {
 			tOut := in.OutdoorTempNow
 			if tempN > 0 {
 				tOut = tempSum / float64(tempN)
 			}
-			peak.Coast = buildCoastAdvice(slots, sp.lo, sp.hi, peak, tOut, horizonMedianC, in)
+			peak.Coast = buildCoastAdvice(slots, heat, sp.lo, sp.hi, peak, tOut, horizonMedianC, in)
 		}
 		peaks = append(peaks, peak)
 	}
@@ -403,27 +421,72 @@ func findTimingPeaks(slots []energyPriceSlot, horizonMedianC float64, in timingI
 	return peaks
 }
 
-const maxPreheatDeltaC = 5.0
-
-func slotHeatKWh(sl energyPriceSlot, m thermalModel) float64 {
-	if sl.EstKW == nil {
-		return 0
+// heldIndoorC is the indoor temperature the heating actually holds: below the
+// target by the heat still owed under the cap, when heat storage is known.
+func heldIndoorC(target, owedKWh float64, capKWhPerK *float64) float64 {
+	if capKWhPerK == nil || *capKWhPerK <= 0 {
+		return target
 	}
-	return max(0.0, *sl.EstKW-max(0.0, m.BaseKW)) * 0.25
+	return target - owedKWh / *capKWhPerK
 }
+
+type slotHeat struct {
+	kwh   float64
+	holdC float64
+}
+
+func coastingStatus(in timingInput) string {
+	switch {
+	case in.Model.CapacityKWhPerK == nil || *in.Model.CapacityKWhPerK <= 0:
+		return "needs_calibration"
+	case !in.SensorsReady:
+		return "no_sensors"
+	case in.TauCheck == nil || in.TauCheck.EmpiricalTauHours == nil || in.TauCheck.Warning != "":
+		return "unverified"
+	}
+	return "ready"
+}
+
+func tauWarning(in timingInput) string {
+	if in.TauCheck != nil {
+		return in.TauCheck.Warning
+	}
+	return ""
+}
+
+const maxPreheatDeltaC = 5.0
 
 type preheatPlan struct {
 	start, end int64
 	avgC       float64
 	deltaT     float64
+	kwh        float64
 	endIndoor  float64
 	saving     float64
 }
 
-// bestPreheat picks the pre-peak window whose pre-heat lets the building coast from the
-// window's end through the peak above the comfort floor, maximising the heating cost
-// shifted out of the gap and the peak into the window.
-func bestPreheat(slots []energyPriceSlot, lo, hi int, tIn0, tOut, tau float64, in timingInput) (preheatPlan, bool) {
+// preheatReach heats at the cap, beyond what holding the target needs, until the
+// building is deltaT above it. It returns the rise reached and the extra energy bought.
+func preheatReach(heat []slotHeat, capKW, uaKW, capKWhPerK, deltaT float64) (rise, kwh float64) {
+	for _, h := range heat {
+		loss := uaKW * rise * 0.25
+		add := min(max(0, capKW*0.25-h.kwh), capKWhPerK*(deltaT-rise)+loss)
+		rise += (add - loss) / capKWhPerK
+		kwh += add
+	}
+	return rise, kwh
+}
+
+// bestPreheat picks the cheap pre-peak window whose pre-heat, within the heater cap,
+// lets the building coast from the window's end through the peak above the comfort
+// floor. Heat skipped from the window's end to the peak's end is weighed against the
+// pre-heat and the reheat after the peak.
+func bestPreheat(slots []energyPriceSlot, heat []slotHeat, lo, hi int, tOut, tau, recoveryC float64, in timingInput) (preheatPlan, bool) {
+	if !in.Config.MaxHeatKw.Valid {
+		return preheatPlan{}, false
+	}
+	capKW := in.Config.MaxHeatKw.Float64
+	cCap := *in.Model.CapacityKWhPerK
 	winHours := 3
 	if lo < 12 {
 		winHours = max(1, lo/4)
@@ -432,42 +495,55 @@ func bestPreheat(slots []energyPriceSlot, lo, hi int, tIn0, tOut, tau float64, i
 	var best preheatPlan
 	found := false
 	for i := 0; i+k <= lo; i++ {
-		if slots[i+k-1].End-slots[i].Start != int64(k)*900 {
+		if slots[i+k-1].End-slots[i].Start != int64(k)*900 || !allCheap(slots[i:i+k]) {
 			continue
 		}
+		hold := heat[i+k-1].holdC
 		winEnd := slots[i+k-1].End
 		coastHours := float64(slots[hi].End-winEnd) / 3600
 		target := tOut + (in.Config.ComfortFloor-tOut)*math.Exp(coastHours/tau)
-		deltaT := math.Max(0.5, math.Ceil((target-tIn0)*2)/2)
+		deltaT := math.Max(0.5, math.Ceil((target-hold)*2)/2)
 		if deltaT > maxPreheatDeltaC {
 			continue
 		}
-		endIndoor := coastIndoorTemp(tIn0+deltaT, tOut, coastHours, tau)
+		rise, kwh := preheatReach(heat[i:i+k], capKW, in.Model.UAKWPerK, cCap, deltaT)
+		if rise < deltaT-0.05 {
+			continue
+		}
+		endIndoor := coastIndoorTemp(hold+deltaT, tOut, coastHours, tau)
 		if endIndoor < in.Config.FrostFloor {
 			continue
 		}
-		var avgC float64
-		for j := i; j < i+k; j++ {
-			avgC += slots[j].AllInC
+		var avgC, skippedEur float64
+		for _, sl := range slots[i : i+k] {
+			avgC += sl.AllInC
 		}
 		avgC /= float64(k)
-		var shiftedKWh, avoidedEur float64
 		for j := i + k; j <= hi; j++ {
-			h := slotHeatKWh(slots[j], in.Model)
-			shiftedKWh += h
-			avoidedEur += h * slots[j].AllInC / 100
+			skippedEur += heat[j].kwh * slots[j].AllInC / 100
 		}
-		saving := avoidedEur - shiftedKWh*avgC/100
+		reheat := cCap * max(0, heat[hi].holdC-endIndoor) * recoveryC / 100
+		saving := skippedEur - kwh*avgC/100 - reheat
 		if saving > 0 && (!found || saving > best.saving) {
-			best = preheatPlan{start: slots[i].Start, end: winEnd, avgC: avgC, deltaT: deltaT, endIndoor: endIndoor, saving: saving}
+			best = preheatPlan{start: slots[i].Start, end: winEnd, avgC: avgC, deltaT: deltaT, kwh: kwh, endIndoor: endIndoor, saving: saving}
 			found = true
 		}
 	}
 	return best, found
 }
 
+func allCheap(slots []energyPriceSlot) bool {
+	for _, sl := range slots {
+		if sl.Tier != "cheap" {
+			return false
+		}
+	}
+	return true
+}
+
 func buildCoastAdvice(
 	slots []energyPriceSlot,
+	heat []slotHeat,
 	lo, hi int,
 	peak timingPeak,
 	tOut float64,
@@ -479,8 +555,11 @@ func buildCoastAdvice(
 		return nil
 	}
 	tau := *tauPtr
-	cCap := *in.Model.CapacityKWhPerK
-	tIn0 := in.IndoorTempNow
+	// Until a later peak the heating holds the target, or as close as the cap allows.
+	tIn0 := heat[lo].holdC
+	if lo == 0 {
+		tIn0 = in.IndoorTempNow
+	}
 	comfort := in.Config.ComfortFloor
 	frost := in.Config.FrostFloor
 	peakHours := float64(peak.DurationMin) / 60.0
@@ -488,9 +567,8 @@ func buildCoastAdvice(
 
 	if tIn0 <= comfort {
 		return &coastAdvice{
-			Mode:       "unavailable",
-			Message:    fmt.Sprintf("Indoor %.1f °C is already at or below comfort floor (%.1f °C).", tIn0, comfort),
-			TauWarning: in.TauCheckWarning,
+			Mode:    "unavailable",
+			Message: fmt.Sprintf("Indoor %.1f °C is already at or below comfort floor (%.1f °C).", tIn0, comfort),
 		}
 	}
 
@@ -509,9 +587,8 @@ func buildCoastAdvice(
 	endTemp := coastIndoorTemp(tIn0, tOut, peakHours, tau)
 	if !ok {
 		return &coastAdvice{
-			Mode:       "unavailable",
-			Message:    "Building is already at the floor temperature for coasting.",
-			TauWarning: in.TauCheckWarning,
+			Mode:    "unavailable",
+			Message: "Building is already at the floor temperature for coasting.",
 		}
 	}
 
@@ -520,7 +597,6 @@ func buildCoastAdvice(
 		tCoastPtr = floatPtr(tCoast)
 	}
 
-	// Case 1: Building can coast cleanly through the entire peak above comfort & frost floors.
 	if peakHours <= tCoast && endTemp >= frost {
 		saving := max(0.0, peak.EstKWh*(peak.AvgC-recoveryAvg)/100.0)
 		return &coastAdvice{
@@ -529,30 +605,25 @@ func buildCoastAdvice(
 			TCoastHours: tCoastPtr,
 			EndIndoorC:  floatPtr(endTemp),
 			SavingEur:   floatPtr(saving),
-			TauWarning:  in.TauCheckWarning,
 		}
 	}
 
-	// Case 2: Peak exceeds coasting horizon — pre-heat in a cheaper window and coast from its end through the peak.
-	if plan, ok := bestPreheat(slots, lo, hi, tIn0, tOut, tau, in); ok {
+	if plan, ok := bestPreheat(slots, heat, lo, hi, tOut, tau, recoveryAvg, in); ok {
 		preRange := helsinkiHHMM(plan.start) + "–" + helsinkiHHMM(plan.end)
-		preKWh := cCap * plan.deltaT
 		return &coastAdvice{
 			Mode:          "preheat",
-			Message:       fmt.Sprintf("Pre-heat +%.1f °C during %s (%.1f kWh) to coast %s. Saves ≈ €%.2f.", plan.deltaT, preRange, preKWh, peakRange, plan.saving),
+			Message:       fmt.Sprintf("Pre-heat +%.1f °C during %s (about %.1f kWh extra) to coast %s. Saves ≈ €%.2f after reheating.", plan.deltaT, preRange, plan.kwh, peakRange, plan.saving),
 			TCoastHours:   tCoastPtr,
 			EndIndoorC:    floatPtr(plan.endIndoor),
 			PreheatDeltaC: floatPtr(plan.deltaT),
 			PreheatStart:  int64Ptr(plan.start),
 			PreheatEnd:    int64Ptr(plan.end),
 			PreheatAvgC:   floatPtr(plan.avgC),
-			PreheatKWh:    floatPtr(preKWh),
+			PreheatKWh:    floatPtr(plan.kwh),
 			SavingEur:     floatPtr(plan.saving),
-			TauWarning:    in.TauCheckWarning,
 		}
 	}
 
-	// Case 3: Partial coasting only.
 	partialFrac := min(1.0, max(0.0, tCoast/peakHours))
 	saving := max(0.0, peak.EstKWh*partialFrac*(peak.AvgC-recoveryAvg)/100.0)
 	return &coastAdvice{
@@ -561,6 +632,5 @@ func buildCoastAdvice(
 		TCoastHours: tCoastPtr,
 		EndIndoorC:  floatPtr(comfort),
 		SavingEur:   floatPtr(saving),
-		TauWarning:  in.TauCheckWarning,
 	}
 }

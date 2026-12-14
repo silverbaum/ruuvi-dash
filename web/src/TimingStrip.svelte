@@ -18,6 +18,11 @@
   let { energy }: { energy: EnergySnapshot } = $props()
 
   const durations = [1, 2, 3, 4, 6] as const
+  const wholeEur = (v: number) => `€${Math.round(Math.abs(v)).toLocaleString()}`
+  const timingVerdict = (yearEur: number) =>
+    Math.abs(yearEur) < 10
+      ? 'about even'
+      : `${wholeEur(yearEur)} a year ${yearEur > 0 ? 'extra' : 'saved'}`
   let selectedHours = $state<number>(3)
   let hoverIndex = $state<number | null>(null)
   let pinnedIndex = $state<number | null>(null)
@@ -47,12 +52,14 @@
     }
   })
 
-  const barStep = 10
-  const barWidth = 7.5
+  let plotWidth = $state(0)
+  const minimumStep = window.matchMedia('(pointer: coarse)').matches ? 44 : 10
+  let barStep = $derived(Math.max(minimumStep, (plotWidth - 8) / Math.max(1, slots.length)))
+  let barWidth = $derived(barStep * 0.75)
   const plotHeight = 108
   const topPad = 8
   const bottomPad = 24
-  let svgWidth = $derived(Math.max(320, slots.length * barStep + 8))
+  let svgWidth = $derived(Math.round(slots.length * barStep + 8))
   let svgHeight = plotHeight + topPad + bottomPad
 
   function yFor(v: number): number {
@@ -80,6 +87,7 @@
     }))
   })
 
+  const nowLabelEnd = 32
   let midnightIndices = $derived(
     slots.reduce<number[]>((acc, sl, i) => {
       if (i > 0 && isHelsinkiMidnight(sl.start)) acc.push(i)
@@ -90,8 +98,9 @@
   let labelIndices = $derived(
     slots.reduce<number[]>((acc, sl, i) => {
       const hm = helsinkiTime(sl.start)
-      const isMajor = i === 0 || (hm.endsWith(':00') && Number(hm.slice(0, 2)) % 3 === 0)
-      if (isMajor && (acc.length === 0 || i - acc[acc.length - 1] >= 5)) {
+      const isMajor =
+        i === 0 || (hm.endsWith(':00') && Number(hm.slice(0, 2)) % (barStep >= 30 ? 1 : 3) === 0)
+      if (isMajor && (acc.length === 0 || (i - acc[acc.length - 1]) * barStep >= 50)) {
         acc.push(i)
       }
       return acc
@@ -125,7 +134,10 @@
     <div class="strip-readout" aria-live="polite">
       {#if hoveredSlot}
         <strong>{helsinkiRange(hoveredSlot.start, hoveredSlot.end)}</strong>
-        <span class="readout-price">{formatCents(hoveredSlot.allInC)} all-in</span>
+        <span class="readout-price">
+          {formatCents(hoveredSlot.allInC)}
+          {energy.spotOnly ? 'spot' : 'all-in'}
+        </span>
         <span class="readout-detail">
           spot {hoveredSlot.spotInclC.toFixed(1)} + margin {hoveredSlot.marginC.toFixed(2)} + transfer {hoveredSlot.transferC.toFixed(
             1,
@@ -140,7 +152,8 @@
         {/if}
       {:else}
         <span class="readout-hint">
-          Hover or tap any 15-minute bar for price breakdown and estimated load.
+          {minimumStep === 44 ? 'Swipe for later prices. Tap' : 'Hover or click'} a 15-minute bar for the price
+          and estimated load.
         </span>
       {/if}
     </div>
@@ -151,7 +164,7 @@
           <span style:top={tick.pct + '%'}>{tick.value} c</span>
         {/each}
       </div>
-      <div class="strip-scroll">
+      <div class="strip-scroll" bind:clientWidth={plotWidth}>
         <svg
           class="strip-svg"
           width={svgWidth}
@@ -248,7 +261,12 @@
               stroke-width="1.2"
               stroke-dasharray="3 3"
             />
-            <text x={mx + 4} y={topPad + 10} fill="var(--muted)" font-size="10">
+            <text
+              x={mx + 4}
+              y={topPad + (mx < nowLabelEnd ? 22 : 10)}
+              fill="var(--muted)"
+              font-size="10"
+            >
               {helsinkiDate(slots[idx].start)}
             </text>
           {/each}
@@ -309,13 +327,42 @@
           {:else}
             <p class="advice-sub">Horizon is shorter than the selected window.</p>
           {/if}
+          {#if energy.tips?.days}
+            {@const tips = energy.tips}
+            <details class="history">
+              <summary>Your timing so far · {timingVerdict(tips.timingEuro)}</summary>
+              <p>
+                Over the past {tips.days} days, the hours you used electricity in cost about {wholeEur(
+                  tips.timingEuro,
+                )} a year {tips.timingEuro >= 0 ? 'more' : 'less'} than spreading the same use evenly through
+                each day.
+              </p>
+              <p>Moving a load to the cheapest hours of the day saves on average</p>
+              <ul>
+                <li>Sauna, 3 kWh in 1 hour <b>{formatEur(tips.saunaEuro)} per use</b></li>
+                <li>Pre-heat, 15 kWh over 3 hours <b>{formatEur(tips.preheatEuro)} per use</b></li>
+              </ul>
+            </details>
+          {/if}
         </div>
 
         <div class="advice-block">
           <div class="advice-head">
             <h3><Flame size={15} />Peaks to avoid</h3>
             {#if timing.coastingStatus === 'needs_calibration'}
-              <span class="cal-note">Coasting advice needs calibration</span>
+              <span
+                class="cal-note"
+                title="Coasting needs the building's heat storage, which is fitted from meter data in Settings › Energy"
+              >
+                Coasting advice needs calibration
+              </span>
+            {:else if timing.coastingStatus === 'unverified'}
+              <span
+                class="cal-note"
+                title="Coasting needs the building's heat storage to match metered cool-downs, which are checked when a model is fitted"
+              >
+                Coasting advice hidden
+              </span>
             {/if}
           </div>
           {#if timing.tauWarning}
@@ -358,6 +405,29 @@
 </section>
 
 <style>
+  .history {
+    font-size: 13px;
+  }
+  .history summary {
+    color: var(--accent);
+    min-height: 44px;
+    padding: 12px 0;
+    cursor: pointer;
+  }
+  .history ul {
+    list-style: none;
+    padding: 0;
+    margin: 6px 0;
+  }
+  .history li {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .history p + p {
+    margin-top: 8px;
+  }
   .timing-strip {
     padding: 18px 22px;
     margin-bottom: 18px;
@@ -495,8 +565,8 @@
     gap: 2px;
   }
   .chips button {
-    min-width: 34px;
-    height: 28px;
+    min-width: 44px;
+    height: 44px;
     padding: 0 8px;
     border-radius: 4px;
     font-size: 12px;
@@ -588,7 +658,7 @@
       grid-template-columns: minmax(0, 1fr);
     }
     .chips button {
-      min-height: 34px;
+      min-height: 44px;
     }
   }
 </style>

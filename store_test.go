@@ -237,7 +237,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 11 {
+	if version != 12 {
 		t.Fatal(version)
 	}
 }
@@ -475,5 +475,47 @@ func TestInvalidRecordInterval(t *testing.T) {
 			s.Close()
 			t.Fatalf("accepted interval %q", raw)
 		}
+	}
+}
+
+func TestEnergyMigrationFromV11KeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v11.db")
+	conn, err := sql.Open("sqlite", path)
+	check(t, err)
+	scripts, err := migrations.ReadDir("migrations")
+	check(t, err)
+	for _, entry := range scripts[:11] {
+		script, err := migrations.ReadFile("migrations/" + entry.Name())
+		check(t, err)
+		_, err = conn.Exec(string(script))
+		check(t, err)
+	}
+	_, err = conn.Exec(`UPDATE energy_config SET enabled=TRUE, public_visible=TRUE, max_heat_kw=6 WHERE id=1;
+		INSERT INTO meter_imports(id, sha256, filename, imported, rows, first, last) VALUES (1, x'01', 'm.csv', 1, 1, 0, 3600);
+		INSERT INTO meter_imports(id, sha256, filename, imported, rows, first, last) VALUES (2, x'02', 'q.csv', 2, 3, 900, 9000);
+		INSERT INTO meter_readings(start, "end", kwh, import_id) VALUES (0, 3600, 2.5, 1);
+		INSERT INTO meter_readings(start, "end", kwh, import_id) VALUES (900, 1800, 1, 2);
+		INSERT INTO meter_readings(start, "end", kwh, import_id) VALUES (4200, 5100, 1, 2);
+		INSERT INTO meter_readings(start, "end", kwh, import_id) VALUES (7200, 8100, 1e308, 2);
+		INSERT INTO energy_models(created, kind, base_kw, ua_kw_per_k, active) VALUES (1, 'fit', 0.3, 0.15, TRUE);
+		PRAGMA user_version=11;`)
+	check(t, err)
+	check(t, conn.Close())
+
+	a := boot(t, path, "")
+	cfg, err := a.EnergyConfig(t.Context())
+	check(t, err)
+	if !cfg.Enabled || !cfg.PublicVisible || !cfg.MaxHeatKw.Valid || cfg.OccupiedTempC != 20 || cfg.ForecastOccupancy != "auto" {
+		t.Fatalf("upgrade lost energy settings: %+v", cfg)
+	}
+	model, err := a.ActiveEnergyModel(t.Context())
+	check(t, err)
+	if model.UaKwPerK != 0.15 || model.DailyBandPct.Valid {
+		t.Fatalf("upgrade changed the active model: %+v", model)
+	}
+	stats, err := a.MeterReadingsStats(t.Context())
+	check(t, err)
+	if stats.Count != 1 || stats.TotalKwh != 2.5 {
+		t.Fatalf("upgrade must keep the valid reading and drop overlapping, off-grid and implausible ones: %+v", stats)
 	}
 }

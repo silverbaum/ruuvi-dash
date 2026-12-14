@@ -66,41 +66,59 @@ type Config struct {
 }
 
 type EnergyConfig struct {
-	ID             int64           `json:"id"`
-	Enabled        bool            `json:"enabled"`
-	PublicVisible  bool            `json:"public_visible"`
-	Area           string          `json:"area"`
-	PriceSource    string          `json:"price_source"`
-	ForecastSource string          `json:"forecast_source"`
-	Latitude       sql.NullFloat64 `json:"latitude"`
-	Longitude      sql.NullFloat64 `json:"longitude"`
-	VatPercent     float64         `json:"vat_percent"`
-	MarginC        float64         `json:"margin_c"`
-	TransferDayC   float64         `json:"transfer_day_c"`
-	TransferNightC sql.NullFloat64 `json:"transfer_night_c"`
-	TaxC           float64         `json:"tax_c"`
-	ComfortFloor   float64         `json:"comfort_floor"`
-	FrostFloor     float64         `json:"frost_floor"`
-	MaxHeatKw      sql.NullFloat64 `json:"max_heat_kw"`
+	ID                int64           `json:"id"`
+	Enabled           bool            `json:"enabled"`
+	PublicVisible     bool            `json:"public_visible"`
+	Area              string          `json:"area"`
+	PriceSource       string          `json:"price_source"`
+	ForecastSource    string          `json:"forecast_source"`
+	Latitude          sql.NullFloat64 `json:"latitude"`
+	Longitude         sql.NullFloat64 `json:"longitude"`
+	VatPercent        float64         `json:"vat_percent"`
+	MarginC           float64         `json:"margin_c"`
+	TransferDayC      float64         `json:"transfer_day_c"`
+	TransferNightC    sql.NullFloat64 `json:"transfer_night_c"`
+	TaxC              float64         `json:"tax_c"`
+	ComfortFloor      float64         `json:"comfort_floor"`
+	FrostFloor        float64         `json:"frost_floor"`
+	MaxHeatKw         sql.NullFloat64 `json:"max_heat_kw"`
+	OccupiedTempC     float64         `json:"occupied_temp_c"`
+	UnoccupiedTempC   float64         `json:"unoccupied_temp_c"`
+	ManualTargets     bool            `json:"manual_targets"`
+	PlannedStays      string          `json:"planned_stays"`
+	StationID         sql.NullInt64   `json:"station_id"`
+	ResolvedStation   sql.NullInt64   `json:"resolved_station"`
+	ForecastOccupancy string          `json:"forecast_occupancy"`
 }
 
 type EnergyModel struct {
-	ID               int64           `json:"id"`
-	Created          int64           `json:"created"`
-	Kind             string          `json:"kind"`
-	FittedFrom       sql.NullInt64   `json:"fitted_from"`
-	FittedTo         sql.NullInt64   `json:"fitted_to"`
-	BaseKw           float64         `json:"base_kw"`
-	UaKwPerK         float64         `json:"ua_kw_per_k"`
-	KneeC            sql.NullFloat64 `json:"knee_c"`
-	UaColdKwPerK     sql.NullFloat64 `json:"ua_cold_kw_per_k"`
-	CapacityKwhPerK  sql.NullFloat64 `json:"capacity_kwh_per_k"`
-	LagHours         float64         `json:"lag_hours"`
-	ResidualSdKwhDay sql.NullFloat64 `json:"residual_sd_kwh_day"`
-	R2               sql.NullFloat64 `json:"r2"`
-	CvRmse           sql.NullFloat64 `json:"cv_rmse"`
-	Days             sql.NullInt64   `json:"days"`
-	Active           bool            `json:"active"`
+	ID                 int64           `json:"id"`
+	Created            int64           `json:"created"`
+	Kind               string          `json:"kind"`
+	FittedFrom         sql.NullInt64   `json:"fitted_from"`
+	FittedTo           sql.NullInt64   `json:"fitted_to"`
+	BaseKw             float64         `json:"base_kw"`
+	UaKwPerK           float64         `json:"ua_kw_per_k"`
+	KneeC              sql.NullFloat64 `json:"knee_c"`
+	UaColdKwPerK       sql.NullFloat64 `json:"ua_cold_kw_per_k"`
+	CapacityKwhPerK    sql.NullFloat64 `json:"capacity_kwh_per_k"`
+	LagHours           float64         `json:"lag_hours"`
+	ResidualSdKwhDay   sql.NullFloat64 `json:"residual_sd_kwh_day"`
+	R2                 sql.NullFloat64 `json:"r2"`
+	CvRmse             sql.NullFloat64 `json:"cv_rmse"`
+	Days               sql.NullInt64   `json:"days"`
+	Active             bool            `json:"active"`
+	SolarGainKwPerKwm2 float64         `json:"solar_gain_kw_per_kwm2"`
+	OccKw              float64         `json:"occ_kw"`
+	WeeklyCvRmse       sql.NullFloat64 `json:"weekly_cv_rmse"`
+	ForecastDaily      sql.NullFloat64 `json:"forecast_daily"`
+	ForecastWeekly     sql.NullFloat64 `json:"forecast_weekly"`
+	DailyBandPct       sql.NullFloat64 `json:"daily_band_pct"`
+	WeeklyBandPct      sql.NullFloat64 `json:"weekly_band_pct"`
+	LearnedLow         sql.NullFloat64 `json:"learned_low"`
+	LearnedHigh        sql.NullFloat64 `json:"learned_high"`
+	StationOffsets     string          `json:"station_offsets"`
+	Cooldown           string          `json:"cooldown"`
 }
 
 type Gateway struct {
@@ -182,4 +200,10 @@ type WeatherForecast struct {
 	Wind        sql.NullFloat64 `json:"wind"`
 	Issued      int64           `json:"issued"`
 	Source      string          `json:"source"`
+}
+
+type WeatherObservation struct {
+	Station     int64   `json:"station"`
+	Start       int64   `json:"start"`
+	Temperature float64 `json:"temperature"`
 }

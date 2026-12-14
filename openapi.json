@@ -1537,7 +1537,7 @@
           "temperature_change": {
             "type": "number",
             "minimum": 1e-06,
-            "description": "Temperature difference in \u00b0C"
+            "description": "Temperature difference in °C"
           },
           "humidity_change": {
             "type": "number",
@@ -3012,7 +3012,12 @@
           "transfer_day_c",
           "tax_c",
           "comfort_floor",
-          "frost_floor"
+          "frost_floor",
+          "occupied_temp_c",
+          "unoccupied_temp_c",
+          "forecast_occupancy",
+          "manual_targets",
+          "planned_stays"
         ],
         "properties": {
           "enabled": {
@@ -3074,6 +3079,33 @@
           "max_heat_kw": {
             "type": "number",
             "nullable": true
+          },
+          "occupied_temp_c": {
+            "type": "number"
+          },
+          "unoccupied_temp_c": {
+            "type": "number"
+          },
+          "forecast_occupancy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "occupied",
+              "unoccupied"
+            ]
+          },
+          "station_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "manual_targets": {
+            "type": "boolean"
+          },
+          "planned_stays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedStay"
+            }
           }
         }
       },
@@ -3185,7 +3217,9 @@
           "pricedQuarters",
           "totalQuarters",
           "outdoorName",
-          "indoorCount"
+          "indoorCount",
+          "occupancyMode",
+          "occupancySource"
         ],
         "properties": {
           "status": {
@@ -3237,10 +3271,6 @@
             "type": "number",
             "nullable": true
           },
-          "uncertaintyKWh": {
-            "type": "number",
-            "nullable": true
-          },
           "pricedQuarters": {
             "type": "integer"
           },
@@ -3264,6 +3294,23 @@
           },
           "indoorCount": {
             "type": "integer"
+          },
+          "occupancyMode": {
+            "type": "string",
+            "enum": [
+              "",
+              "occupied",
+              "unoccupied"
+            ]
+          },
+          "occupancySource": {
+            "type": "string",
+            "enum": [
+              "",
+              "sensor",
+              "manual",
+              "default"
+            ]
           },
           "comparison": {
             "nullable": true,
@@ -3310,8 +3357,7 @@
         "type": "object",
         "required": [
           "mode",
-          "message",
-          "tauWarning"
+          "message"
         ],
         "properties": {
           "mode": {
@@ -3357,9 +3403,6 @@
           "savingEur": {
             "type": "number",
             "nullable": true
-          },
-          "tauWarning": {
-            "type": "string"
           }
         }
       },
@@ -3468,7 +3511,8 @@
             "enum": [
               "ready",
               "needs_calibration",
-              "no_sensors"
+              "no_sensors",
+              "unverified"
             ]
           },
           "tauHours": {
@@ -3489,6 +3533,8 @@
           "baseKW",
           "uaKWPerK",
           "lagHours",
+          "solarGainKWPerKWM2",
+          "occKW",
           "active"
         ],
         "properties": {
@@ -3538,6 +3584,12 @@
           "lagHours": {
             "type": "number"
           },
+          "solarGainKWPerKWM2": {
+            "type": "number"
+          },
+          "occKW": {
+            "type": "number"
+          },
           "residualSDKWhDay": {
             "type": "number",
             "nullable": true
@@ -3550,12 +3602,40 @@
             "type": "number",
             "nullable": true
           },
+          "weeklyCVRMSE": {
+            "type": "number",
+            "nullable": true
+          },
           "days": {
             "type": "integer",
             "nullable": true
           },
           "active": {
             "type": "boolean"
+          },
+          "forecastDaily": {
+            "type": "number",
+            "nullable": true
+          },
+          "forecastWeekly": {
+            "type": "number",
+            "nullable": true
+          },
+          "dailyBandPct": {
+            "type": "number",
+            "nullable": true
+          },
+          "weeklyBandPct": {
+            "type": "number",
+            "nullable": true
+          },
+          "learnedLow": {
+            "type": "number",
+            "nullable": true
+          },
+          "learnedHigh": {
+            "type": "number",
+            "nullable": true
           }
         }
       },
@@ -3574,7 +3654,8 @@
           "forecastError",
           "pricesUpdatedAt",
           "forecastIssuedAt",
-          "prices"
+          "prices",
+          "spotOnly"
         ],
         "properties": {
           "enabled": {
@@ -3642,6 +3723,25 @@
                 "$ref": "#/components/schemas/EnergyModelSummary"
               }
             ]
+          },
+          "outlook": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyOutlook"
+              }
+            ],
+            "nullable": true
+          },
+          "tips": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyTips"
+              }
+            ],
+            "nullable": true
+          },
+          "spotOnly": {
+            "type": "boolean"
           }
         }
       },
@@ -3682,7 +3782,8 @@
           "count",
           "first",
           "last",
-          "totalKWh"
+          "totalKWh",
+          "hours"
         ],
         "properties": {
           "count": {
@@ -3716,6 +3817,9 @@
           "captureRatio": {
             "type": "number",
             "nullable": true
+          },
+          "hours": {
+            "type": "number"
           }
         }
       },
@@ -3854,6 +3958,10 @@
             "type": "number",
             "nullable": true
           },
+          "fullWeeklyCVRMSE": {
+            "type": "number",
+            "nullable": true
+          },
           "dailyPoints": {
             "type": "array",
             "items": {
@@ -3975,7 +4083,8 @@
           "priceStats",
           "forecastIssued",
           "priceFeedError",
-          "forecastError"
+          "forecastError",
+          "observationError"
         ],
         "properties": {
           "config": {
@@ -4015,6 +4124,202 @@
                 "$ref": "#/components/schemas/ModelFitResult"
               }
             ]
+          },
+          "resolvedStation": {
+            "type": "integer",
+            "nullable": true
+          },
+          "observationError": {
+            "type": "string"
+          }
+        }
+      },
+      "PlannedStay": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "EnergyDay": {
+        "type": "object",
+        "required": [
+          "start",
+          "kWh",
+          "estimated",
+          "measured"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer"
+          },
+          "kWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "low": {
+            "type": "number",
+            "nullable": true
+          },
+          "high": {
+            "type": "number",
+            "nullable": true
+          },
+          "euro": {
+            "type": "number",
+            "nullable": true
+          },
+          "euroLow": {
+            "type": "number",
+            "nullable": true
+          },
+          "euroHigh": {
+            "type": "number",
+            "nullable": true
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "measured": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EnergyProjection": {
+        "type": "object",
+        "required": [
+          "end",
+          "years",
+          "kWh",
+          "low",
+          "high"
+        ],
+        "properties": {
+          "end": {
+            "type": "integer"
+          },
+          "years": {
+            "type": "integer"
+          },
+          "kWh": {
+            "type": "number"
+          },
+          "low": {
+            "type": "number"
+          },
+          "high": {
+            "type": "number"
+          }
+        }
+      },
+      "EnergyOutlook": {
+        "type": "object",
+        "required": [
+          "days",
+          "priceBasis",
+          "weekDays"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnergyDay"
+            }
+          },
+          "weekKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "weekLow": {
+            "type": "number",
+            "nullable": true
+          },
+          "weekHigh": {
+            "type": "number",
+            "nullable": true
+          },
+          "weekEuro": {
+            "type": "number",
+            "nullable": true
+          },
+          "weekEuroLow": {
+            "type": "number",
+            "nullable": true
+          },
+          "weekEuroHigh": {
+            "type": "number",
+            "nullable": true
+          },
+          "expectedC": {
+            "type": "number",
+            "nullable": true
+          },
+          "priceBasis": {
+            "type": "string"
+          },
+          "month": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyProjection"
+              }
+            ],
+            "nullable": true
+          },
+          "season": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnergyProjection"
+              }
+            ],
+            "nullable": true
+          },
+          "weekDays": {
+            "type": "integer"
+          }
+        }
+      },
+      "EnergyTips": {
+        "type": "object",
+        "required": [
+          "saunaEuro",
+          "preheatEuro",
+          "days",
+          "timingEuro"
+        ],
+        "properties": {
+          "yearPrice": {
+            "type": "number",
+            "nullable": true
+          },
+          "awayKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "homeKWh": {
+            "type": "number",
+            "nullable": true
+          },
+          "saunaEuro": {
+            "type": "number"
+          },
+          "preheatEuro": {
+            "type": "number"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "timingEuro": {
+            "type": "number"
           }
         }
       }

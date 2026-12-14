@@ -47,7 +47,7 @@ func (q *Queries) ActivateEnergyModel(ctx context.Context, id int64) (int64, err
 }
 
 const activeEnergyModel = `-- name: ActiveEnergyModel :one
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active FROM energy_models WHERE active = TRUE
+SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown FROM energy_models WHERE active = TRUE
 `
 
 func (q *Queries) ActiveEnergyModel(ctx context.Context) (EnergyModel, error) {
@@ -70,6 +70,17 @@ func (q *Queries) ActiveEnergyModel(ctx context.Context) (EnergyModel, error) {
 		&i.CvRmse,
 		&i.Days,
 		&i.Active,
+		&i.SolarGainKwPerKwm2,
+		&i.OccKw,
+		&i.WeeklyCvRmse,
+		&i.ForecastDaily,
+		&i.ForecastWeekly,
+		&i.DailyBandPct,
+		&i.WeeklyBandPct,
+		&i.LearnedLow,
+		&i.LearnedHigh,
+		&i.StationOffsets,
+		&i.Cooldown,
 	)
 	return i, err
 }
@@ -331,7 +342,7 @@ func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, 
 }
 
 const energyConfig = `-- name: EnergyConfig :one
-SELECT id, enabled, public_visible, area, price_source, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw FROM energy_config WHERE id = 1
+SELECT id, enabled, public_visible, area, price_source, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy FROM energy_config WHERE id = 1
 `
 
 func (q *Queries) EnergyConfig(ctx context.Context) (EnergyConfig, error) {
@@ -354,12 +365,19 @@ func (q *Queries) EnergyConfig(ctx context.Context) (EnergyConfig, error) {
 		&i.ComfortFloor,
 		&i.FrostFloor,
 		&i.MaxHeatKw,
+		&i.OccupiedTempC,
+		&i.UnoccupiedTempC,
+		&i.ManualTargets,
+		&i.PlannedStays,
+		&i.StationID,
+		&i.ResolvedStation,
+		&i.ForecastOccupancy,
 	)
 	return i, err
 }
 
 const energyModels = `-- name: EnergyModels :many
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active FROM energy_models ORDER BY active DESC, created DESC, id DESC
+SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown FROM energy_models ORDER BY active DESC, created DESC, id DESC
 `
 
 func (q *Queries) EnergyModels(ctx context.Context) ([]EnergyModel, error) {
@@ -388,6 +406,17 @@ func (q *Queries) EnergyModels(ctx context.Context) ([]EnergyModel, error) {
 			&i.CvRmse,
 			&i.Days,
 			&i.Active,
+			&i.SolarGainKwPerKwm2,
+			&i.OccKw,
+			&i.WeeklyCvRmse,
+			&i.ForecastDaily,
+			&i.ForecastWeekly,
+			&i.DailyBandPct,
+			&i.WeeklyBandPct,
+			&i.LearnedLow,
+			&i.LearnedHigh,
+			&i.StationOffsets,
+			&i.Cooldown,
 		); err != nil {
 			return nil, err
 		}
@@ -576,7 +605,7 @@ func (q *Queries) GetAnalysisReportByRequestID(ctx context.Context, requestID st
 }
 
 const getEnergyModel = `-- name: GetEnergyModel :one
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active FROM energy_models WHERE id = ?
+SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown FROM energy_models WHERE id = ?
 `
 
 func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, error) {
@@ -599,6 +628,17 @@ func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, er
 		&i.CvRmse,
 		&i.Days,
 		&i.Active,
+		&i.SolarGainKwPerKwm2,
+		&i.OccKw,
+		&i.WeeklyCvRmse,
+		&i.ForecastDaily,
+		&i.ForecastWeekly,
+		&i.DailyBandPct,
+		&i.WeeklyBandPct,
+		&i.LearnedLow,
+		&i.LearnedHigh,
+		&i.StationOffsets,
+		&i.Cooldown,
 	)
 	return i, err
 }
@@ -711,27 +751,40 @@ const insertEnergyModel = `-- name: InsertEnergyModel :one
 INSERT INTO energy_models(
     created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
-    residual_sd_kwh_day, r2, cv_rmse, days, active
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    solar_gain_kw_per_kwm2, occ_kw,
+    residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
+    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertEnergyModelParams struct {
-	Created          int64           `json:"created"`
-	Kind             string          `json:"kind"`
-	FittedFrom       sql.NullInt64   `json:"fitted_from"`
-	FittedTo         sql.NullInt64   `json:"fitted_to"`
-	BaseKw           float64         `json:"base_kw"`
-	UaKwPerK         float64         `json:"ua_kw_per_k"`
-	KneeC            sql.NullFloat64 `json:"knee_c"`
-	UaColdKwPerK     sql.NullFloat64 `json:"ua_cold_kw_per_k"`
-	CapacityKwhPerK  sql.NullFloat64 `json:"capacity_kwh_per_k"`
-	LagHours         float64         `json:"lag_hours"`
-	ResidualSdKwhDay sql.NullFloat64 `json:"residual_sd_kwh_day"`
-	R2               sql.NullFloat64 `json:"r2"`
-	CvRmse           sql.NullFloat64 `json:"cv_rmse"`
-	Days             sql.NullInt64   `json:"days"`
-	Active           bool            `json:"active"`
+	Created            int64           `json:"created"`
+	Kind               string          `json:"kind"`
+	FittedFrom         sql.NullInt64   `json:"fitted_from"`
+	FittedTo           sql.NullInt64   `json:"fitted_to"`
+	BaseKw             float64         `json:"base_kw"`
+	UaKwPerK           float64         `json:"ua_kw_per_k"`
+	KneeC              sql.NullFloat64 `json:"knee_c"`
+	UaColdKwPerK       sql.NullFloat64 `json:"ua_cold_kw_per_k"`
+	CapacityKwhPerK    sql.NullFloat64 `json:"capacity_kwh_per_k"`
+	LagHours           float64         `json:"lag_hours"`
+	SolarGainKwPerKwm2 float64         `json:"solar_gain_kw_per_kwm2"`
+	OccKw              float64         `json:"occ_kw"`
+	ResidualSdKwhDay   sql.NullFloat64 `json:"residual_sd_kwh_day"`
+	R2                 sql.NullFloat64 `json:"r2"`
+	CvRmse             sql.NullFloat64 `json:"cv_rmse"`
+	WeeklyCvRmse       sql.NullFloat64 `json:"weekly_cv_rmse"`
+	Days               sql.NullInt64   `json:"days"`
+	Active             bool            `json:"active"`
+	ForecastDaily      sql.NullFloat64 `json:"forecast_daily"`
+	ForecastWeekly     sql.NullFloat64 `json:"forecast_weekly"`
+	DailyBandPct       sql.NullFloat64 `json:"daily_band_pct"`
+	WeeklyBandPct      sql.NullFloat64 `json:"weekly_band_pct"`
+	LearnedLow         sql.NullFloat64 `json:"learned_low"`
+	LearnedHigh        sql.NullFloat64 `json:"learned_high"`
+	StationOffsets     string          `json:"station_offsets"`
+	Cooldown           string          `json:"cooldown"`
 }
 
 func (q *Queries) InsertEnergyModel(ctx context.Context, arg InsertEnergyModelParams) (int64, error) {
@@ -746,11 +799,22 @@ func (q *Queries) InsertEnergyModel(ctx context.Context, arg InsertEnergyModelPa
 		arg.UaColdKwPerK,
 		arg.CapacityKwhPerK,
 		arg.LagHours,
+		arg.SolarGainKwPerKwm2,
+		arg.OccKw,
 		arg.ResidualSdKwhDay,
 		arg.R2,
 		arg.CvRmse,
+		arg.WeeklyCvRmse,
 		arg.Days,
 		arg.Active,
+		arg.ForecastDaily,
+		arg.ForecastWeekly,
+		arg.DailyBandPct,
+		arg.WeeklyBandPct,
+		arg.LearnedLow,
+		arg.LearnedHigh,
+		arg.StationOffsets,
+		arg.Cooldown,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -926,38 +990,6 @@ func (q *Queries) MeterImports(ctx context.Context) ([]MeterImportsRow, error) {
 	return items, nil
 }
 
-const meterReadingStartsInRange = `-- name: MeterReadingStartsInRange :many
-SELECT start FROM meter_readings WHERE start >= ? AND start <= ?
-`
-
-type MeterReadingStartsInRangeParams struct {
-	Start   int64 `json:"start"`
-	Start_2 int64 `json:"start_2"`
-}
-
-func (q *Queries) MeterReadingStartsInRange(ctx context.Context, arg MeterReadingStartsInRangeParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, meterReadingStartsInRange, arg.Start, arg.Start_2)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var start int64
-		if err := rows.Scan(&start); err != nil {
-			return nil, err
-		}
-		items = append(items, start)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const meterReadingsRange = `-- name: MeterReadingsRange :many
 SELECT start, "end", kwh, spot_c, import_id
 FROM meter_readings
@@ -1003,7 +1035,8 @@ const meterReadingsStats = `-- name: MeterReadingsStats :one
 SELECT CAST(count(*) AS INTEGER) AS count,
        CAST(COALESCE(MIN(start), 0) AS INTEGER) AS first_ts,
        CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS last_ts,
-       CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh
+       CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh,
+       CAST(COALESCE(SUM("end" - start), 0) / 3600.0 AS REAL) AS hours
 FROM meter_readings
 `
 
@@ -1012,6 +1045,7 @@ type MeterReadingsStatsRow struct {
 	FirstTs  int64   `json:"first_ts"`
 	LastTs   int64   `json:"last_ts"`
 	TotalKwh float64 `json:"total_kwh"`
+	Hours    float64 `json:"hours"`
 }
 
 func (q *Queries) MeterReadingsStats(ctx context.Context) (MeterReadingsStatsRow, error) {
@@ -1022,6 +1056,7 @@ func (q *Queries) MeterReadingsStats(ctx context.Context) (MeterReadingsStatsRow
 		&i.FirstTs,
 		&i.LastTs,
 		&i.TotalKwh,
+		&i.Hours,
 	)
 	return i, err
 }
@@ -1251,25 +1286,34 @@ func (q *Queries) RemoveProvisional(ctx context.Context, id int64) error {
 const saveEnergyConfig = `-- name: SaveEnergyConfig :exec
 UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
-    tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=? WHERE id = 1
+    tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
+    occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
+    manual_targets=?, planned_stays=?, station_id=?, resolved_station=? WHERE id = 1
 `
 
 type SaveEnergyConfigParams struct {
-	Enabled        bool            `json:"enabled"`
-	PublicVisible  bool            `json:"public_visible"`
-	Area           string          `json:"area"`
-	PriceSource    string          `json:"price_source"`
-	ForecastSource string          `json:"forecast_source"`
-	Latitude       sql.NullFloat64 `json:"latitude"`
-	Longitude      sql.NullFloat64 `json:"longitude"`
-	VatPercent     float64         `json:"vat_percent"`
-	MarginC        float64         `json:"margin_c"`
-	TransferDayC   float64         `json:"transfer_day_c"`
-	TransferNightC sql.NullFloat64 `json:"transfer_night_c"`
-	TaxC           float64         `json:"tax_c"`
-	ComfortFloor   float64         `json:"comfort_floor"`
-	FrostFloor     float64         `json:"frost_floor"`
-	MaxHeatKw      sql.NullFloat64 `json:"max_heat_kw"`
+	Enabled           bool            `json:"enabled"`
+	PublicVisible     bool            `json:"public_visible"`
+	Area              string          `json:"area"`
+	PriceSource       string          `json:"price_source"`
+	ForecastSource    string          `json:"forecast_source"`
+	Latitude          sql.NullFloat64 `json:"latitude"`
+	Longitude         sql.NullFloat64 `json:"longitude"`
+	VatPercent        float64         `json:"vat_percent"`
+	MarginC           float64         `json:"margin_c"`
+	TransferDayC      float64         `json:"transfer_day_c"`
+	TransferNightC    sql.NullFloat64 `json:"transfer_night_c"`
+	TaxC              float64         `json:"tax_c"`
+	ComfortFloor      float64         `json:"comfort_floor"`
+	FrostFloor        float64         `json:"frost_floor"`
+	MaxHeatKw         sql.NullFloat64 `json:"max_heat_kw"`
+	OccupiedTempC     float64         `json:"occupied_temp_c"`
+	UnoccupiedTempC   float64         `json:"unoccupied_temp_c"`
+	ForecastOccupancy string          `json:"forecast_occupancy"`
+	ManualTargets     bool            `json:"manual_targets"`
+	PlannedStays      string          `json:"planned_stays"`
+	StationID         sql.NullInt64   `json:"station_id"`
+	ResolvedStation   sql.NullInt64   `json:"resolved_station"`
 }
 
 func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigParams) error {
@@ -1289,8 +1333,35 @@ func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigPara
 		arg.ComfortFloor,
 		arg.FrostFloor,
 		arg.MaxHeatKw,
+		arg.OccupiedTempC,
+		arg.UnoccupiedTempC,
+		arg.ForecastOccupancy,
+		arg.ManualTargets,
+		arg.PlannedStays,
+		arg.StationID,
+		arg.ResolvedStation,
 	)
 	return err
+}
+
+const saveObservation = `-- name: SaveObservation :execrows
+INSERT INTO weather_observations(station, start, temperature) VALUES(?, ?, ?)
+ON CONFLICT(station, start) DO UPDATE SET temperature=excluded.temperature
+WHERE temperature IS NOT excluded.temperature
+`
+
+type SaveObservationParams struct {
+	Station     int64   `json:"station"`
+	Start       int64   `json:"start"`
+	Temperature float64 `json:"temperature"`
+}
+
+func (q *Queries) SaveObservation(ctx context.Context, arg SaveObservationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveObservation, arg.Station, arg.Start, arg.Temperature)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const sensors = `-- name: Sensors :many
@@ -1332,6 +1403,25 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const setResolvedStation = `-- name: SetResolvedStation :execrows
+UPDATE energy_config SET resolved_station=?
+WHERE id=1 AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL
+`
+
+type SetResolvedStationParams struct {
+	ResolvedStation sql.NullInt64   `json:"resolved_station"`
+	Latitude        sql.NullFloat64 `json:"latitude"`
+	Longitude       sql.NullFloat64 `json:"longitude"`
+}
+
+func (q *Queries) SetResolvedStation(ctx context.Context, arg SetResolvedStationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setResolvedStation, arg.ResolvedStation, arg.Latitude, arg.Longitude)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const settings = `-- name: Settings :one
@@ -1424,6 +1514,39 @@ func (q *Queries) SpotPricesRange(ctx context.Context, arg SpotPricesRangeParams
 			&i.Source,
 			&i.Fetched,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const stationHours = `-- name: StationHours :many
+SELECT station, start, temperature FROM weather_observations WHERE station=? AND start>=? AND start<? ORDER BY start
+`
+
+type StationHoursParams struct {
+	Station int64 `json:"station"`
+	Start   int64 `json:"start"`
+	Start_2 int64 `json:"start_2"`
+}
+
+func (q *Queries) StationHours(ctx context.Context, arg StationHoursParams) ([]WeatherObservation, error) {
+	rows, err := q.db.QueryContext(ctx, stationHours, arg.Station, arg.Start, arg.Start_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WeatherObservation{}
+	for rows.Next() {
+		var i WeatherObservation
+		if err := rows.Scan(&i.Station, &i.Start, &i.Temperature); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

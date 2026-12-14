@@ -42,6 +42,7 @@ To authenticate uploads, use HTTPS. Set `RUUVIDASH_GATEWAY_AUTHORIZATION` in `.e
 - Ruuvi Dash saves every reading by default. To reduce storage, open **Settings → Recording** and choose **On change** or increase the fixed interval.
 - **Settings → Download backup** saves a SQLite snapshot with readings, settings, and the session signing secret. Keep it private.
 - **AI analysis** requires `OPENAI_API_KEY` and the dashboard password. Selecting **Analyze** sends OpenAI the site description, visible sensor names and IDs, fresh readings, and summaries. Raw history stays local.
+- **Settings → Energy** is private by default. Assign sensor roles and import meter history. Optional FMI weather sends your coordinates to FMI and fills gaps in outdoor readings. After the history loads, fit and activate a model, then add planned stays for the weekly forecast.
 
 ## Build from source
 

@@ -1805,6 +1805,13 @@ export interface components {
             comfort_floor: number;
             frost_floor: number;
             max_heat_kw?: number | null;
+            occupied_temp_c: number;
+            unoccupied_temp_c: number;
+            /** @enum {string} */
+            forecast_occupancy: "auto" | "occupied" | "unoccupied";
+            station_id?: number | null;
+            manual_targets: boolean;
+            planned_stays: components["schemas"]["PlannedStay"][];
         };
         EnergyPriceSlot: {
             start: number;
@@ -1844,7 +1851,6 @@ export interface components {
             priceNowC?: number | null;
             todayKWh?: number | null;
             todayEur?: number | null;
-            uncertaintyKWh?: number | null;
             pricedQuarters: number;
             totalQuarters: number;
             outdoorTemp?: number | null;
@@ -1852,6 +1858,10 @@ export interface components {
             outdoorAge?: number | null;
             indoorTemp?: number | null;
             indoorCount: number;
+            /** @enum {string} */
+            occupancyMode: "" | "occupied" | "unoccupied";
+            /** @enum {string} */
+            occupancySource: "" | "sensor" | "manual" | "default";
             comparison?: components["schemas"]["BurnComparison"] | null;
         };
         CheapestWindow: {
@@ -1874,7 +1884,6 @@ export interface components {
             preheatAvgC?: number | null;
             preheatKWh?: number | null;
             savingEur?: number | null;
-            tauWarning: string;
         };
         TimingPeak: {
             start: number;
@@ -1899,7 +1908,7 @@ export interface components {
             windows: components["schemas"]["CheapestWindow"][];
             peaks: components["schemas"]["TimingPeak"][];
             /** @enum {string} */
-            coastingStatus: "ready" | "needs_calibration" | "no_sensors";
+            coastingStatus: "ready" | "needs_calibration" | "no_sensors" | "unverified";
             tauHours?: number | null;
             tauWarning: string;
         };
@@ -1917,11 +1926,20 @@ export interface components {
             capacityKWhPerK?: number | null;
             tauHours?: number | null;
             lagHours: number;
+            solarGainKWPerKWM2: number;
+            occKW: number;
             residualSDKWhDay?: number | null;
             r2?: number | null;
             cvRMSE?: number | null;
+            weeklyCVRMSE?: number | null;
             days?: number | null;
             active: boolean;
+            forecastDaily?: number | null;
+            forecastWeekly?: number | null;
+            dailyBandPct?: number | null;
+            weeklyBandPct?: number | null;
+            learnedLow?: number | null;
+            learnedHigh?: number | null;
         };
         EnergySnapshot: {
             enabled: boolean;
@@ -1940,6 +1958,9 @@ export interface components {
             burn?: components["schemas"]["BurnRate"] | null;
             timing?: components["schemas"]["TimingAdvice"] | null;
             model?: components["schemas"]["EnergyModelSummary"] | null;
+            outlook?: components["schemas"]["EnergyOutlook"] | null;
+            tips?: components["schemas"]["EnergyTips"] | null;
+            spotOnly: boolean;
         };
         MeterImportRecord: {
             id: number;
@@ -1959,6 +1980,7 @@ export interface components {
             weightedSpotC?: number | null;
             marketAvgSpotC?: number | null;
             captureRatio?: number | null;
+            hours: number;
         };
         PriceFeedStats: {
             count: number;
@@ -1993,6 +2015,7 @@ export interface components {
             holdoutR2?: number | null;
             holdoutRMSE?: number | null;
             fullCVRMSE?: number | null;
+            fullWeeklyCVRMSE?: number | null;
             dailyPoints: components["schemas"]["ModelDailyPoint"][];
             tauCheck?: components["schemas"]["TauCheck"] | null;
             periodStats?: components["schemas"]["EnergyPeriodStats"] | null;
@@ -2029,6 +2052,55 @@ export interface components {
             priceFeedError: string;
             forecastError: string;
             activeReport?: components["schemas"]["ModelFitResult"] | null;
+            resolvedStation?: number | null;
+            observationError: string;
+        };
+        PlannedStay: {
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: string;
+        };
+        EnergyDay: {
+            start: number;
+            kWh: number | null;
+            low?: number | null;
+            high?: number | null;
+            euro?: number | null;
+            euroLow?: number | null;
+            euroHigh?: number | null;
+            estimated: boolean;
+            measured: boolean;
+        };
+        EnergyProjection: {
+            end: number;
+            years: number;
+            kWh: number;
+            low: number;
+            high: number;
+        };
+        EnergyOutlook: {
+            days: components["schemas"]["EnergyDay"][];
+            weekKWh?: number | null;
+            weekLow?: number | null;
+            weekHigh?: number | null;
+            weekEuro?: number | null;
+            weekEuroLow?: number | null;
+            weekEuroHigh?: number | null;
+            expectedC?: number | null;
+            priceBasis: string;
+            month?: components["schemas"]["EnergyProjection"] | null;
+            season?: components["schemas"]["EnergyProjection"] | null;
+            weekDays: number;
+        };
+        EnergyTips: {
+            yearPrice?: number | null;
+            awayKWh?: number | null;
+            homeKWh?: number | null;
+            saunaEuro: number;
+            preheatEuro: number;
+            days: number;
+            timingEuro: number;
         };
     };
     responses: never;

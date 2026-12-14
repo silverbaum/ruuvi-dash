@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,9 +13,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,12 +28,14 @@ import (
 )
 
 const (
-	defaultEleringURL     = "https://dashboard.elering.ee"
-	defaultPorssisahkoURL = "https://api.porssisahko.net"
-	defaultFMIURL         = "https://opendata.fmi.fi"
-	energyMaxBodyBytes    = 1 << 20 // 1 MiB
-	seedBaseKW            = 0.35
-	seedUAKWPerK          = 0.198
+	defaultEleringURL      = "https://dashboard.elering.ee"
+	defaultPorssisahkoURL  = "https://api.porssisahko.net"
+	defaultFMIURL          = "https://opendata.fmi.fi"
+	energyMaxBodyBytes     = 1 << 20 // 1 MiB
+	seedBaseKW             = 0.35
+	seedUAKWPerK           = 0.198
+	defaultOccupiedTempC   = 20.0
+	defaultUnoccupiedTempC = 14.0
 )
 
 var helsinkiLoc = func() *time.Location {
@@ -46,49 +51,73 @@ var helsinkiLoc = func() *time.Location {
 var finlandVAT255Start = time.Date(2024, time.September, 1, 0, 0, 0, 0, helsinkiLoc).Unix()
 
 type energyRuntime struct {
-	priceFailures   int
-	lastPriceErr    string
-	lastForecastErr string
-	lastForecastLat float64
-	lastForecastLon float64
-	hasForecastPos  bool
+	observationError string
+	priceFailures    int
+	lastPriceErr     string
+	lastForecastErr  string
+	lastForecastLat  float64
+	lastForecastLon  float64
+	hasForecastPos   bool
+}
+
+type plannedStay struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+func staysFromConfig(c db.EnergyConfig) []plannedStay {
+	stays := []plannedStay{}
+	_ = json.Unmarshal([]byte(c.PlannedStays), &stays)
+	return stays
 }
 
 type energyConfigJSON struct {
-	Enabled        bool     `json:"enabled"`
-	PublicVisible  bool     `json:"public_visible"`
-	Area           string   `json:"area"`
-	PriceSource    string   `json:"price_source"`
-	ForecastSource string   `json:"forecast_source"`
-	Latitude       *float64 `json:"latitude"`
-	Longitude      *float64 `json:"longitude"`
-	VatPercent     float64  `json:"vat_percent"`
-	MarginC        float64  `json:"margin_c"`
-	TransferDayC   float64  `json:"transfer_day_c"`
-	TransferNightC *float64 `json:"transfer_night_c"`
-	TaxC           float64  `json:"tax_c"`
-	ComfortFloor   float64  `json:"comfort_floor"`
-	FrostFloor     float64  `json:"frost_floor"`
-	MaxHeatKW      *float64 `json:"max_heat_kw"`
+	StationID         *int64        `json:"station_id"`
+	ManualTargets     bool          `json:"manual_targets"`
+	PlannedStays      []plannedStay `json:"planned_stays"`
+	Enabled           bool          `json:"enabled"`
+	PublicVisible     bool          `json:"public_visible"`
+	Area              string        `json:"area"`
+	PriceSource       string        `json:"price_source"`
+	ForecastSource    string        `json:"forecast_source"`
+	Latitude          *float64      `json:"latitude"`
+	Longitude         *float64      `json:"longitude"`
+	VatPercent        float64       `json:"vat_percent"`
+	MarginC           float64       `json:"margin_c"`
+	TransferDayC      float64       `json:"transfer_day_c"`
+	TransferNightC    *float64      `json:"transfer_night_c"`
+	TaxC              float64       `json:"tax_c"`
+	ComfortFloor      float64       `json:"comfort_floor"`
+	FrostFloor        float64       `json:"frost_floor"`
+	MaxHeatKW         *float64      `json:"max_heat_kw"`
+	OccupiedTempC     float64       `json:"occupied_temp_c"`
+	UnoccupiedTempC   float64       `json:"unoccupied_temp_c"`
+	ForecastOccupancy string        `json:"forecast_occupancy"`
 }
 
 func toEnergyConfigJSON(c db.EnergyConfig) energyConfigJSON {
 	return energyConfigJSON{
-		Enabled:        c.Enabled,
-		PublicVisible:  c.PublicVisible,
-		Area:           c.Area,
-		PriceSource:    c.PriceSource,
-		ForecastSource: c.ForecastSource,
-		Latitude:       nullFloatPtr(c.Latitude),
-		Longitude:      nullFloatPtr(c.Longitude),
-		VatPercent:     c.VatPercent,
-		MarginC:        c.MarginC,
-		TransferDayC:   c.TransferDayC,
-		TransferNightC: nullFloatPtr(c.TransferNightC),
-		TaxC:           c.TaxC,
-		ComfortFloor:   c.ComfortFloor,
-		FrostFloor:     c.FrostFloor,
-		MaxHeatKW:      nullFloatPtr(c.MaxHeatKw),
+		StationID:         nullIntPtr(c.StationID),
+		ManualTargets:     c.ManualTargets,
+		PlannedStays:      staysFromConfig(c),
+		Enabled:           c.Enabled,
+		PublicVisible:     c.PublicVisible,
+		Area:              c.Area,
+		PriceSource:       c.PriceSource,
+		ForecastSource:    c.ForecastSource,
+		Latitude:          nullFloatPtr(c.Latitude),
+		Longitude:         nullFloatPtr(c.Longitude),
+		VatPercent:        c.VatPercent,
+		MarginC:           c.MarginC,
+		TransferDayC:      c.TransferDayC,
+		TransferNightC:    nullFloatPtr(c.TransferNightC),
+		TaxC:              c.TaxC,
+		ComfortFloor:      c.ComfortFloor,
+		FrostFloor:        c.FrostFloor,
+		MaxHeatKW:         nullFloatPtr(c.MaxHeatKw),
+		OccupiedTempC:     c.OccupiedTempC,
+		UnoccupiedTempC:   c.UnoccupiedTempC,
+		ForecastOccupancy: c.ForecastOccupancy,
 	}
 }
 
@@ -485,19 +514,41 @@ func (a *app) fetchPorssisahko(ctx context.Context, area string) ([]db.SpotPrice
 }
 
 func (a *app) fetchFMIForecast(ctx context.Context, lat, lon float64) ([]db.WeatherForecast, error) {
-	base := strings.TrimRight(a.fmiURL, "/")
-	q := url.Values{}
-	q.Set("service", "WFS")
-	q.Set("version", "2.0.0")
-	q.Set("request", "getFeature")
-	q.Set("storedquery_id", "fmi::forecast::harmonie::surface::point::simple")
-	q.Set("latlon", fmt.Sprintf("%.5f,%.5f", lat, lon))
-	q.Set("parameters", "Temperature,WindSpeedMS")
-	body, err := a.fetchLimited(ctx, base+"/wfs?"+q.Encode(), "application/xml")
-	if err != nil {
-		return nil, err
+	start := a.now().UTC().Truncate(time.Hour)
+	// Harmonie comes first and wins where both cover an hour; the edited
+	// forecast fills its gaps and the days beyond it.
+	byStart := map[int64]db.WeatherForecast{}
+	var errs []error
+	for _, src := range []struct {
+		name, id string
+		hours    int
+	}{
+		{"Harmonie", "fmi::forecast::harmonie::surface::point::simple", 60},
+		{"edited forecast", "fmi::forecast::edited::weather::scandinavia::point::simple", 240},
+	} {
+		q := url.Values{"latlon": {fmt.Sprintf("%.5f,%.5f", lat, lon)}, "parameters": {"Temperature,WindSpeedMS"}, "timestep": {"60"}, "starttime": {start.Format(time.RFC3339)}, "endtime": {start.Add(time.Duration(src.hours) * time.Hour).Format(time.RFC3339)}}
+		body, err := a.fmiRequest(ctx, src.id, q)
+		var rows []db.WeatherForecast
+		if err == nil {
+			rows, err = parseFMIForecast(body, start.Unix())
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", src.name, err))
+			continue
+		}
+		for _, r := range rows {
+			if _, ok := byStart[r.Start]; !ok {
+				byStart[r.Start] = r
+			}
+		}
 	}
-	return parseFMIForecast(body, a.now().Unix())
+	if len(byStart) == 0 {
+		return nil, errors.Join(errs...)
+	}
+	if len(errs) > 0 {
+		log.Printf("energy FMI forecast partial: %v", errors.Join(errs...))
+	}
+	return slices.SortedFunc(maps.Values(byStart), func(x, y db.WeatherForecast) int { return cmp.Compare(x.Start, y.Start) }), nil
 }
 
 func (a *app) now() time.Time {
@@ -560,13 +611,26 @@ func (s *store) saveSpotPricesTx(ctx context.Context, rows []db.SpotPrice) error
 	return tx.Commit()
 }
 
-func (s *store) saveForecastTx(ctx context.Context, rows []db.WeatherForecast, cutoff int64) error {
+var errForecastMoved = errors.New("forecast location changed during fetch")
+
+const maxForecastAge = 12 * 3600
+
+// saveForecastTx stores a forecast only if the configuration still asks for it at the
+// coordinates it was fetched for, so a slow fetch cannot overwrite a newer location.
+func (s *store) saveForecastTx(ctx context.Context, fetchedFor db.EnergyConfig, rows []db.WeatherForecast, cutoff int64) error {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	q := s.WithTx(tx)
+	cfg, err := q.EnergyConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if cfg.ForecastSource != "fmi" || cfg.Latitude != fetchedFor.Latitude || cfg.Longitude != fetchedFor.Longitude {
+		return errForecastMoved
+	}
 	if err := q.ClearForecast(ctx); err != nil {
 		return err
 	}
@@ -655,7 +719,6 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 	failures := a.energy.priceFailures
 	a.energyMu.Unlock()
 
-	notified := false
 	if needPrices {
 		source := cfg.PriceSource
 		if failures >= 3 {
@@ -690,7 +753,6 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 				}
 				coversTomorrow = latestEnd >= tomorrowEnd
 				a.notify()
-				notified = true
 			}
 		}
 	}
@@ -713,8 +775,10 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 					a.energy.lastForecastErr = fmt.Sprintf("Weather forecast unavailable: %v", err)
 					a.energyMu.Unlock()
 					log.Printf("energy FMI forecast: %v", err)
-				} else if err := a.saveForecastTx(ctx, rows, now.Unix()-2*86400); err != nil {
-					log.Printf("energy forecast save: %v", err)
+				} else if err := a.saveForecastTx(ctx, cfg, rows, now.Unix()-2*86400); err != nil {
+					if !errors.Is(err, errForecastMoved) {
+						log.Printf("energy forecast save: %v", err)
+					}
 				} else {
 					a.energyMu.Lock()
 					a.energy.lastForecastErr = ""
@@ -722,12 +786,29 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 					a.energy.lastForecastLon = cfg.Longitude.Float64
 					a.energy.hasForecastPos = true
 					a.energyMu.Unlock()
-					if !notified {
-						a.notify()
-					}
+					a.notify()
 				}
 			}
 		}
+		obsCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		obsErr := a.refreshObservations(obsCtx, cfg)
+		cancel()
+		a.energyMu.Lock()
+		old := a.energy.observationError
+		a.energy.observationError = ""
+		if obsErr != nil {
+			log.Printf("energy FMI observations: %v", obsErr)
+			a.energy.observationError = "FMI observations are incomplete. Check the station ID or retry by saving settings."
+			if errors.Is(obsErr, errNoNearbyStation) {
+				a.energy.observationError = "No nearby FMI station reported temperatures. Enter an FMI station ID."
+			}
+		}
+		changed := old != a.energy.observationError
+		a.energyMu.Unlock()
+		if changed {
+			a.notify()
+		}
+
 	}
 
 	return nextEnergyPollDelay(now, coversTomorrow, failures)
@@ -812,6 +893,9 @@ type energyPriceSlot struct {
 }
 
 type energySnapshot struct {
+	Outlook          *energyOutlook      `json:"outlook"`
+	Tips             *energyTips         `json:"tips"`
+	SpotOnly         bool                `json:"spotOnly"`
 	Enabled          bool                `json:"enabled"`
 	PublicVisible    bool                `json:"publicVisible"`
 	Demo             bool                `json:"demo"`
@@ -847,15 +931,17 @@ type meterImportRecord struct {
 }
 
 type adminEnergyResponse struct {
-	Config         energyConfigJSON     `json:"config"`
-	Models         []energyModelSummary `json:"models"`
-	Imports        []meterImportRecord  `json:"imports"`
-	MeterStats     energyPeriodStats    `json:"meterStats"`
-	PriceStats     priceFeedStats       `json:"priceStats"`
-	ForecastIssued int64                `json:"forecastIssued"`
-	PriceFeedError string               `json:"priceFeedError"`
-	ForecastError  string               `json:"forecastError"`
-	ActiveReport   *modelFitResult      `json:"activeReport"`
+	ResolvedStation  *int64               `json:"resolvedStation"`
+	ObservationError string               `json:"observationError"`
+	Config           energyConfigJSON     `json:"config"`
+	Models           []energyModelSummary `json:"models"`
+	Imports          []meterImportRecord  `json:"imports"`
+	MeterStats       energyPeriodStats    `json:"meterStats"`
+	PriceStats       priceFeedStats       `json:"priceStats"`
+	ForecastIssued   int64                `json:"forecastIssued"`
+	PriceFeedError   string               `json:"priceFeedError"`
+	ForecastError    string               `json:"forecastError"`
+	ActiveReport     *modelFitResult      `json:"activeReport"`
 }
 
 // energyHandler serves GET /api/energy from SQLite on every request (no durable in-memory state).
@@ -947,24 +1033,32 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 	a.energyMu.Lock()
 	priceErr := a.energy.lastPriceErr
 	forecastErr := a.energy.lastForecastErr
+	obsErr := a.energy.observationError
 	a.energyMu.Unlock()
 
 	return respond(w, adminEnergyResponse{
-		Config:         toEnergyConfigJSON(cfg),
-		Models:         models,
-		Imports:        imports,
-		MeterStats:     meterStats,
-		PriceStats:     priceFeedStats{Count: pStats.Count, First: pStats.FirstTs, Last: pStats.LastTs, Fetched: pStats.Fetched},
-		ForecastIssued: fIssued,
-		PriceFeedError: priceErr,
-		ForecastError:  forecastErr,
-		ActiveReport:   activeReport,
+		ResolvedStation:  nullIntPtr(cfg.ResolvedStation),
+		ObservationError: obsErr,
+		Config:           toEnergyConfigJSON(cfg),
+		Models:           models,
+		Imports:          imports,
+		MeterStats:       meterStats,
+		PriceStats:       priceFeedStats{Count: pStats.Count, First: pStats.FirstTs, Last: pStats.LastTs, Fetched: pStats.Fetched},
+		ForecastIssued:   fIssued,
+		PriceFeedError:   priceErr,
+		ForecastError:    forecastErr,
+		ActiveReport:     activeReport,
 	})
 }
 
 func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var body energyConfigJSON
+	body := energyConfigJSON{
+		Area:              "FI",
+		OccupiedTempC:     defaultOccupiedTempC,
+		UnoccupiedTempC:   defaultUnoccupiedTempC,
+		ForecastOccupancy: "auto",
+	}
 	if err := decode(r, &body); err != nil {
 		return err
 	}
@@ -1019,29 +1113,84 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	if body.MaxHeatKW != nil && (!isFinite(*body.MaxHeatKW) || *body.MaxHeatKW <= 0 || *body.MaxHeatKW > 1000) {
 		return problem{400, "Maximum heating power must be positive"}
 	}
+	if !body.ManualTargets {
+		body.OccupiedTempC, body.UnoccupiedTempC = defaultOccupiedTempC, defaultUnoccupiedTempC
+	}
+	if !isFinite(body.OccupiedTempC) || !isFinite(body.UnoccupiedTempC) ||
+		body.OccupiedTempC < -10 || body.OccupiedTempC > 40 ||
+		body.UnoccupiedTempC < -10 || body.UnoccupiedTempC > 40 {
+		return problem{400, "Occupancy target temperatures must be between -10 and 40 °C"}
+	}
+	if body.UnoccupiedTempC >= body.OccupiedTempC {
+		return problem{400, "Unoccupied target temperature must be below occupied target temperature"}
+	}
+	if body.ForecastOccupancy == "" {
+		body.ForecastOccupancy = "auto"
+	}
+	switch body.ForecastOccupancy {
+	case "auto", "occupied", "unoccupied":
+	default:
+		return problem{400, "Invalid forecast occupancy mode"}
+	}
 
+	if body.StationID != nil && (*body.StationID <= 0 || *body.StationID > 2147483647) {
+		return problem{400, "Invalid FMI station ID"}
+	}
+	if len(body.PlannedStays) > 365 {
+		return problem{400, "Too many stays"}
+	}
+	if body.PlannedStays == nil {
+		body.PlannedStays = []plannedStay{}
+	}
+	for _, stay := range body.PlannedStays {
+		_, e1 := time.Parse(time.DateOnly, stay.Start)
+		_, e2 := time.Parse(time.DateOnly, stay.End)
+		if e1 != nil || e2 != nil || stay.End < stay.Start {
+			return problem{400, "Check the start and end dates of each stay"}
+		}
+	}
+	encoded, _ := json.Marshal(body.PlannedStays)
 	tx, err := a.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
+	old, err := q.EnergyConfig(ctx)
+	if err != nil {
+		return err
+	}
+	resolved := ptrNullInt(body.StationID)
+	if old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude) {
+		if err := q.ClearForecast(ctx); err != nil {
+			return err
+		}
+	} else if body.StationID == nil && !old.StationID.Valid {
+		resolved = old.ResolvedStation
+	}
 	if err := q.SaveEnergyConfig(ctx, db.SaveEnergyConfigParams{
-		Enabled:        body.Enabled,
-		PublicVisible:  body.PublicVisible,
-		Area:           body.Area,
-		PriceSource:    body.PriceSource,
-		ForecastSource: body.ForecastSource,
-		Latitude:       ptrNullFloat(body.Latitude),
-		Longitude:      ptrNullFloat(body.Longitude),
-		VatPercent:     body.VatPercent,
-		MarginC:        body.MarginC,
-		TransferDayC:   body.TransferDayC,
-		TransferNightC: ptrNullFloat(body.TransferNightC),
-		TaxC:           body.TaxC,
-		ComfortFloor:   body.ComfortFloor,
-		FrostFloor:     body.FrostFloor,
-		MaxHeatKw:      ptrNullFloat(body.MaxHeatKW),
+		StationID:         ptrNullInt(body.StationID),
+		ResolvedStation:   resolved,
+		ManualTargets:     body.ManualTargets,
+		PlannedStays:      string(encoded),
+		Enabled:           body.Enabled,
+		PublicVisible:     body.PublicVisible,
+		Area:              body.Area,
+		PriceSource:       body.PriceSource,
+		ForecastSource:    body.ForecastSource,
+		Latitude:          ptrNullFloat(body.Latitude),
+		Longitude:         ptrNullFloat(body.Longitude),
+		VatPercent:        body.VatPercent,
+		MarginC:           body.MarginC,
+		TransferDayC:      body.TransferDayC,
+		TransferNightC:    ptrNullFloat(body.TransferNightC),
+		TaxC:              body.TaxC,
+		ComfortFloor:      body.ComfortFloor,
+		FrostFloor:        body.FrostFloor,
+		MaxHeatKw:         ptrNullFloat(body.MaxHeatKW),
+		OccupiedTempC:     body.OccupiedTempC,
+		UnoccupiedTempC:   body.UnoccupiedTempC,
+		ForecastOccupancy: body.ForecastOccupancy,
 	}); err != nil {
 		return err
 	}
@@ -1067,6 +1216,11 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	if body.Enabled {
+		if old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude) {
+			a.energyMu.Lock()
+			a.energy.hasForecastPos = false
+			a.energyMu.Unlock()
+		}
 		a.wakeEnergyPoller()
 	}
 	a.notify()

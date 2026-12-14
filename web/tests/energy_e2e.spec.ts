@@ -132,18 +132,47 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await expect(page.getByText('Settings saved')).toBeVisible()
 
     await page.getByLabel('Enable energy burn rate and timing strip').check()
+    const openGroup = (name: string) =>
+      page
+        .locator('details.group > summary')
+        .filter({ has: page.locator('.g-title', { hasText: name }) })
+        .click()
+    await openGroup('Electricity price')
     await page.getByLabel('Retailer margin (c/kWh)').fill('0.45')
     await page.getByLabel('Transfer day 07–22 (c/kWh)').fill('4.2')
     await page.getByLabel('Transfer night 22–07 (optional)').fill('2.1')
     await page.getByLabel('Electricity tax (c/kWh)').fill('2.83')
+    await openGroup('Temperatures')
+    await page.getByLabel('While there (°C)', { exact: true }).fill('20.5')
+    await page.getByLabel('While away (°C)', { exact: true }).fill('14')
+    await expect(page.getByText('Unsaved changes')).toBeVisible()
+    await openGroup('Stays')
+    await page.getByRole('button', { name: 'Add stay' }).click()
+    await page.getByLabel('First day').fill('2030-01-03')
+    await page.getByLabel('Last day').fill('2030-01-05')
     await page.getByRole('button', { name: 'Save energy settings' }).click()
     await expect(page.getByText('Energy settings saved')).toBeVisible()
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0)
 
     // 4. Overview renders Burn Rate card and Timing Strip populated from stubbed Elering server!
     await page.getByRole('link', { name: 'Overview' }).click()
     await expect(burn).toBeVisible()
     await expect(burn).toContainText('kW')
     await expect(burn).toContainText('€/h')
+    await expect(burn).toContainText('Unoccupied (indoor sensor)')
+    // The seed model has no fitted error bands, so there is no 7-day outlook to show.
+    await expect(page.getByRole('region', { name: 'Electricity forecast' })).toHaveCount(0)
+    expect(
+      await burn.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top >
+          document.querySelector('.cards')!.getBoundingClientRect().bottom,
+      ),
+    ).toBe(true)
+    const visitor = await (await fetch(appURL + '/api/energy')).json()
+    expect(visitor.enabled).toBe(false)
+    expect(visitor.outlook).toBeNull()
+    expect(visitor.tips).toBeNull()
     await expect(burn).toContainText('Flat-temperature assumption')
     await expect(burn).toContainText('uncalibrated')
 
@@ -152,6 +181,14 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await expect(strip).toContainText('Coasting advice needs calibration')
     const initialBars = await strip.locator('.bar-hit').count()
     expect(initialBars).toBeGreaterThan(25)
+    const unused = await strip
+      .locator('.strip-scroll')
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().right -
+          el.querySelector('.bar-hit:last-of-type')!.getBoundingClientRect().right,
+      )
+    expect(Math.abs(unused)).toBeLessThan(12)
 
     // Click a bar and verify detailed breakdown readout.
     await strip.locator('.bar-hit').nth(5).click()
@@ -193,6 +230,11 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     // 7. Import preview & confirm in Settings.
     await page.setViewportSize({ width: 1360, height: 900 })
     await page.getByRole('link', { name: 'Settings' }).click()
+    await expect(page.getByLabel('Last day')).toHaveValue('2030-01-05')
+    await expect(page.getByText(/^Next .+, otherwise read from the indoor sensor$/)).toBeVisible()
+    await openGroup('Stays')
+    await page.getByRole('button', { name: 'Remove stay 1' }).click()
+    await expect(page.getByLabel('Last day')).toHaveCount(0)
     const uploadPath = join(dbDir, 'sample-meter.csv')
     writeFileSync(
       uploadPath,
@@ -210,6 +252,7 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
 
     // 8. Feed-down error banner appears when upstream feed fails.
     feedDown = true
+    await openGroup('Electricity price')
     await page.getByLabel('Price feed').selectOption('porssisahko')
     // Clear stored prices? Instead trigger error via a separate fresh range or simulate poll error:
     // Actually our poller checks coversHorizon; let's verify feed-down UI via mocked error response on Overview too.
