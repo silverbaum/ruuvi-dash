@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -73,16 +74,39 @@ func TestLiveAnalysis(t *testing.T) {
 	a.apiKey = key
 	server := httptest.NewServer(a.routes())
 	defer server.Close()
-	res, err := server.Client().PostForm(server.URL+"/analyze?window=hour&timezone=Europe%2FHelsinki", url.Values{"password": {a.password}})
-	check(t, err)
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		t.Fatalf("analysis failed with HTTP %d", res.StatusCode)
+	for _, scope := range []map[string]any{
+		{"window": "day", "objective": "overview"},
+		{"start": now - 10*86400, "end": now - 3*86400, "objective": "custom",
+			"question": "Was a window left open, and how much electricity did heating use?"},
+	} {
+		scope["timezone"] = zone.String()
+		scope["password"] = a.password
+		body, err := json.Marshal(scope)
+		check(t, err)
+		res, err := server.Client().Post(server.URL+"/analyze", "application/json", bytes.NewReader(body))
+		check(t, err)
+		var result insight
+		err = json.NewDecoder(res.Body).Decode(&result)
+		res.Body.Close()
+		check(t, err)
+		if res.StatusCode != 200 || !result.valid() || len(result.Coverage) == 0 || result.Timezone != zone.String() || result.AsOf < now {
+			t.Fatalf("invalid live report (HTTP %d) for %v", res.StatusCode, scope["objective"])
+		}
+		computed := map[string]bool{}
+		for _, ev := range result.Evidence {
+			computed[ev.ID] = true
+		}
+		for _, f := range result.Findings {
+			if len(f.EvidenceIDs) == 0 {
+				t.Fatalf("finding %q has no evidence", f.Title)
+			}
+			for _, id := range f.EvidenceIDs {
+				if !computed[id] {
+					t.Fatalf("finding %q cites unknown evidence %s", f.Title, id)
+				}
+			}
+		}
+		t.Logf("%v: %d grounded findings for %d sensors", scope["objective"], len(result.Findings), len(result.Coverage))
+		t.Logf("analysis: %s", result.Analysis)
 	}
-	var result insight
-	check(t, json.NewDecoder(res.Body).Decode(&result))
-	if !result.valid() || len(result.Coverage) == 0 || result.Timezone != zone.String() || result.AsOf < now {
-		t.Fatal("invalid live report")
-	}
-	t.Logf("Live report validated: %d findings for %d sensors", len(result.Findings), len(result.Coverage))
 }

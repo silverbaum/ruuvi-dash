@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestComparisonAndStaleCutoff(t *testing.T) {
 	data, err := a.report(t.Context(), windows["hour"], now, cfg, time.UTC)
 	report := data.input
 	check(t, err)
-	for _, want := range []string{"temperature_C,focus,3,23.333,20.000,30.000", "temperature_C,baseline,3,16.000,15.000,17.000", "7.333,8.981", "bucket,[AA],temperature_C,focus", "dew_point_C", "humidity_pct", "pressure_kPa", "-10.000"} {
+	for _, want := range []string{"temperature_C,focus,3,23.333,20.000,30.000", "temperature_C,baseline,3,16.000,15.000,17.000", "7.333,8.981", "bucket,s1,focus,", "dew_point_C", "humidity_pct", "pressure_kPa", "-10.000"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("missing %s in %s", want, report)
 		}
@@ -177,14 +178,14 @@ func TestCoverageAtBoundariesAndGaps(t *testing.T) {
 	}
 	for _, want := range []string{
 		"temperature_C,focus,3,22.500,10.000,50.000",
-		"temperature_C,focus,2024-01-01 00:00:00,10.000,10.000,10.000,300",
-		"temperature_C,focus,2024-01-01 01:00:00,,50.000,50.000,0",
+		"bucket,s1,focus,2024-01-01 00:00+00,5,10.00,10.00,10.00,",
+		"bucket,s1,focus,2024-01-01 01:00+00,0,,50.00,50.00,",
 	} {
 		if !strings.Contains(report.input, want) {
 			t.Fatalf("missing %s in %s", want, report.input)
 		}
 	}
-	if strings.Contains(report.input, "temperature_C,baseline,") || strings.Contains(report.input, "2024-01-01 00:05:00") {
+	if strings.Contains(report.input, "temperature_C,baseline,") || strings.Contains(report.input, "2024-01-01 00:05+00") {
 		t.Fatal("invented coverage")
 	}
 }
@@ -206,7 +207,7 @@ func TestHourlyBaselineCoverageAndDST(t *testing.T) {
 	if report.coverage[0].Baseline != 100 || report.coverage[0].Focus != 100 || report.coverage[0].LongestGap != 0 {
 		t.Fatal(report.coverage)
 	}
-	for _, want := range []string{"2026-10-25T03:30:00+03:00", "2026-10-25T03:00:00+02:00", "2026-10-25 01:00:00"} {
+	for _, want := range []string{"2026-10-25T03:30:00+03:00", "bucket,s1,focus,2026-10-25 03:55+03,", "bucket,s1,focus,2026-10-25 03:00+02,"} {
 		if !strings.Contains(report.input, want) {
 			t.Fatal(want)
 		}
@@ -235,7 +236,7 @@ func TestAnalysisScopeAndFindings(t *testing.T) {
 			!strings.Contains(body.Input, "Europe/Helsinki") {
 			t.Fatal("wrong scope or instructions")
 		}
-		return analysisResponse(t, "completed", `{"analysis":"A rise","findings":[{"title":"Rapid rise","importance":"unusual","confidence":"high","evidence":"20 °C","explanation":null,"recommendation":"Check the sensor."}],"quality":"Baseline unavailable."}`), nil
+		return analysisResponse(t, "completed", `{"analysis":"A rise","findings":[{"title":"Rapid rise","importance":"unusual","confidence":"high","evidence":"20 °C","explanation":null,"recommendation":"Check the sensor.","evidence_ids":["e1"]}],"quality":"Baseline unavailable."}`), nil
 	})
 	call(t, a, "POST", "/analyze?timezone=not-a-zone", "", 400, c, csrf)
 	call(t, a, "POST", "/analyze?window=invalid", "", 400, c, csrf)
@@ -277,5 +278,76 @@ func TestAnalysisRejectsMalformedAnswers(t *testing.T) {
 		if strings.Contains(res.Body.String(), "private") {
 			t.Fatal(res.Body)
 		}
+	}
+}
+
+func TestBucketsStayBoundedForLongRanges(t *testing.T) {
+	for _, c := range []struct{ seconds, target, want int64 }{
+		{3600, 64, 300}, {86400, 64, 1800}, {7 * 86400, 64, 3 * 3600}, {90 * 86400, 64, 2 * 86400},
+		{366 * 86400, 64, 7 * 86400}, {300 * 86400, 32, 14 * 86400}, {5000 * 86400, 32, 30 * 86400},
+	} {
+		if got := bucketFor(c.seconds, c.target); got != c.want {
+			t.Errorf("bucketFor(%d, %d) = %d, want %d", c.seconds, c.target, got, c.want)
+		}
+	}
+	a := isolated(t)
+	now := time.Now().Unix()
+	for at := now - 300*86400; at <= now; at += 3 * 3600 {
+		post(t, a, sample(at, 20), 200)
+	}
+	cfg, err := a.Settings(t.Context())
+	check(t, err)
+	scope, err := buildCustomScope(now-86400, now, nil, []string{"temperature"}, "custom", now-300*86400, now-86400, "Europe/Helsinki", "overview", "", now)
+	check(t, err)
+	report, err := a.buildAnalysisReport(t.Context(), scope, cfg)
+	check(t, err)
+	var focus, baseline int
+	for line := range strings.Lines(report.input) {
+		switch {
+		case strings.HasPrefix(line, "bucket,s1,focus,"):
+			focus++
+		case strings.HasPrefix(line, "bucket,s1,baseline,"):
+			baseline++
+		}
+	}
+	if focus == 0 || focus > focusBucketTarget+1 || baseline == 0 || baseline > baselineBucketTarget+1 {
+		t.Fatalf("buckets not decimated: focus %d, baseline %d", focus, baseline)
+	}
+	if !strings.Contains(report.input, "bucket,sensor_id,period,start_local,covered_min,temperature_C_mean,temperature_C_min,temperature_C_max\n") {
+		t.Fatal("bucket columns should follow the selected metrics")
+	}
+	if len(report.input) > 20000 {
+		t.Fatalf("300-day comparison produced %d bytes", len(report.input))
+	}
+}
+
+func TestAnalysisIsUncappedAndOutlastsWriteTimeout(t *testing.T) {
+	a := isolated(t)
+	a.apiKey = "test"
+	now := time.Now().Unix()
+	post(t, a, sample(now-10, 20), 200)
+	_, err := a.Exec("UPDATE config SET effort='xhigh'")
+	check(t, err)
+	a.client.Transport = stub(func(req *http.Request) (*http.Response, error) {
+		var body map[string]any
+		check(t, json.NewDecoder(req.Body).Decode(&body))
+		if _, capped := body["max_output_tokens"]; capped || body["reasoning"].(map[string]any)["effort"] != "xhigh" {
+			t.Errorf("analysis request should use xhigh without an output cap: %v", body["reasoning"])
+		}
+		time.Sleep(1500 * time.Millisecond)
+		return analysisResponse(t, "completed", `{"analysis":"Stable","findings":[],"quality":"Fine."}`), nil
+	})
+	server := httptest.NewUnstartedServer(a.routes())
+	server.Config.WriteTimeout = time.Second
+	server.Start()
+	defer server.Close()
+	body, err := json.Marshal(map[string]string{"window": "hour", "password": a.password})
+	check(t, err)
+	res, err := server.Client().Post(server.URL+"/analyze", "application/json", strings.NewReader(string(body)))
+	check(t, err)
+	defer res.Body.Close()
+	var answer insight
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&answer) != nil || answer.Analysis != "Stable" {
+		t.Fatalf("slow analysis was cut off by the server write timeout: HTTP %d", res.StatusCode)
 	}
 }

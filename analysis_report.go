@@ -8,6 +8,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ func (c change) fields(zone *time.Location) []string {
 	return []string{number(c.amount), localClock(c.start, zone), localClock(c.end, zone)}
 }
 
-func (s *stats) write(writer *csv.Writer, label, metric, period string, baseline *stats, zone *time.Location) {
+func (s *stats) write(writer *csv.Writer, label, metric, period string, baseline *stats, zone *time.Location, ids changeIDs) {
 	if !s.seen {
 		return
 	}
@@ -174,9 +175,72 @@ func (s *stats) write(writer *csv.Writer, label, metric, period string, baseline
 	row := []string{"comparison", label, metric, period, strconv.Itoa(s.n), s.average(), number(s.lo), number(s.hi), sd, trend, delta, z}
 	row = append(row, s.rise.fields(zone)...)
 	row = append(row, s.drop.fields(zone)...)
-	writer.Write(append(row, strconv.FormatInt(s.seconds, 10)))
-	for _, b := range s.buckets {
-		writer.Write([]string{"bucket", label, metric, period, clock(b.at), b.average(), number(b.lo), number(b.hi), strconv.FormatInt(b.seconds, 10), localClock(b.at, zone)})
+	writer.Write(append(row, strconv.FormatInt(s.seconds, 10), ids.shift, ids.rise, ids.drop))
+}
+
+// changeIDs are the evidence ids printed on a focus comparison row.
+type changeIDs struct{ shift, rise, drop string }
+
+var bucketDigits = [4]int{2, 1, 2, 1}
+
+// bucketColumns lists the selected metrics that have bucket columns, in report metric order.
+func bucketColumns(selected []string) []int {
+	var cols []int
+	for i, name := range metricNameByIdx {
+		if slices.Contains(selected, name) {
+			cols = append(cols, i)
+		}
+	}
+	return cols
+}
+
+func bucketHeader(cols []int) []string {
+	header := []string{"bucket", "sensor_id", "period", "start_local", "covered_min"}
+	for _, i := range cols {
+		header = append(header, metrics[i]+"_mean", metrics[i]+"_min", metrics[i]+"_max")
+	}
+	return header
+}
+
+// writeBuckets emits one row per bucket with every selected metric side by side,
+// so time, sensor and period are written once instead of once per metric.
+func writeBuckets(writer *csv.Writer, sensorID, period string, group *[4]stats, cols []int, zone *time.Location) {
+	cells := map[int64]*[4]*interval{}
+	var starts []int64
+	for _, i := range cols {
+		for j := range group[i].buckets {
+			b := &group[i].buckets[j]
+			row, ok := cells[b.at]
+			if !ok {
+				row = &[4]*interval{}
+				cells[b.at] = row
+				starts = append(starts, b.at)
+			}
+			row[i] = b
+		}
+	}
+	slices.Sort(starts)
+	for _, at := range starts {
+		var covered int64
+		for _, b := range cells[at] {
+			if b != nil {
+				covered = max(covered, b.seconds)
+			}
+		}
+		row := []string{"bucket", sensorID, period, time.Unix(at, 0).In(zone).Format("2006-01-02 15:04-07"), strconv.FormatInt((covered+30)/60, 10)}
+		for _, i := range cols {
+			b := cells[at][i]
+			if b == nil || !b.seen {
+				row = append(row, "", "", "")
+				continue
+			}
+			mean := ""
+			if b.seconds > 0 {
+				mean = strconv.FormatFloat(b.mean, 'f', bucketDigits[i], 64)
+			}
+			row = append(row, mean, strconv.FormatFloat(b.lo, 'f', bucketDigits[i], 64), strconv.FormatFloat(b.hi, 'f', bucketDigits[i], 64))
+		}
+		writer.Write(row)
 	}
 }
 
@@ -355,8 +419,12 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	default:
 		fmt.Fprintf(&out, "Baseline spans %d matching periods totaling %.1fh.\n", len(scope.Baseline), float64(baselineSeconds)/3600)
 	}
-	fmt.Fprintf(&out, "UTC buckets: focus %dm, baseline %dm. Time-weighted means, SD and slopes. Hold up to %ds per reading. Sharp rises/drops span at most 30 minutes. Blank = unavailable.\n",
-		scope.focusBucketSeconds()/60, scope.baselineBucketSeconds()/60, limit)
+	baselineBuckets := "none"
+	if len(scope.Baseline) > 0 {
+		baselineBuckets = fmt.Sprintf("%dm", scope.baselineBucketSeconds()/60)
+	}
+	fmt.Fprintf(&out, "Buckets are UTC-aligned, start_local is local time with UTC offset: focus %dm, baseline %s. Bucket rows hold time-weighted mean, min and max per metric; a wide min-max spread means something happened inside the bucket. Time-weighted means, SD and slopes. Hold up to %ds per reading. Sharp rises/drops span at most 30 minutes. Blank = unavailable.\n",
+		scope.focusBucketSeconds()/60, baselineBuckets, limit)
 	if cfg.RecordOnChange {
 		fmt.Fprintf(&out, "Current recording: on change, maximum interval %ds.\n", cfg.MaxIntervalSeconds)
 	} else {
@@ -372,8 +440,9 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	writer.Write([]string{"sensor_context", "id", "sensor", "location_type", "description", "temp_min_C", "temp_max_C", "humidity_min_pct", "humidity_max_pct", "movement_expected"})
 	writer.Write(append([]string{"latest", "sensor", "at_local"}, metrics...))
 	writer.Write([]string{"coverage", "sensor", "focus_pct", "baseline_pct", "longest_uncovered_focus_seconds", "fresh"})
-	writer.Write([]string{"comparison", "sensor", "metric", "period", "n", "mean", "min", "max", "sd", "trend_per_hour", "delta_mean", "delta_in_baseline_sd", "rise", "from_local", "to_local", "drop", "from_local", "to_local", "covered_seconds"})
-	writer.Write([]string{"bucket", "sensor", "metric", "period", "start_utc", "mean", "min", "max", "covered_seconds", "start_local"})
+	writer.Write([]string{"comparison", "sensor", "metric", "period", "n", "mean", "min", "max", "sd", "trend_per_hour", "delta_mean", "delta_in_baseline_sd", "rise", "from_local", "to_local", "drop", "from_local", "to_local", "covered_seconds", "shift_id", "rise_id", "drop_id"})
+	bucketCols := bucketColumns(scope.Metrics)
+	writer.Write(bucketHeader(bucketCols))
 
 	// Per-sensor computed artifacts for cross-sensor and evidence synthesis.
 	gridStep := crossSensorGridStep(focusSeconds)
@@ -463,10 +532,60 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 			CoveredSeconds: f.seconds,
 		}
 
+		var focusIDs [4]changeIDs
+		for i := range 4 {
+			fs, bs := data.group[0][i], data.group[1][i]
+			if fs.seconds > 0 && bs.seconds > 0 {
+				diff := round2(fs.mean - bs.mean)
+				var cmpS, cmpE *int64
+				if len(scope.Baseline) == 1 {
+					cs, ce := scope.Baseline[0].Start, scope.Baseline[0].End
+					cmpS, cmpE = &cs, &ce
+				}
+				focusIDs[i].shift = report.evidence.addInline(evidenceItem{
+					Kind:         "metric_shift",
+					Sensors:      []string{ref.ID},
+					SensorMACs:   []string{ref.Mac},
+					Metric:       metricNameByIdx[i],
+					Start:        scope.Start,
+					End:          scope.End,
+					CompareStart: cmpS,
+					CompareEnd:   cmpE,
+					Value:        diff,
+					Unit:         metricUnitByIdx[i],
+					Summary:      fmt.Sprintf("%s %s focus %.2f vs baseline %.2f (delta %+.2f %s)", ref.ID, metricNameByIdx[i], fs.mean, bs.mean, diff, metricUnitByIdx[i]),
+				})
+			}
+			sharp := func(c change, verb string) string {
+				if c.amount == 0 {
+					return ""
+				}
+				m := c.end
+				return report.evidence.addInline(evidenceItem{
+					Kind:       "sharp_change",
+					Sensors:    []string{ref.ID},
+					SensorMACs: []string{ref.Mac},
+					Metric:     metricNameByIdx[i],
+					Start:      c.start,
+					End:        c.end,
+					Marker:     &m,
+					Value:      round2(c.amount),
+					Unit:       metricUnitByIdx[i],
+					Summary:    fmt.Sprintf("%s %s %s %+.2f %s from %s to %s", ref.ID, metricNameByIdx[i], verb, c.amount, metricUnitByIdx[i], localClock(c.start, zone), localClock(c.end, zone)),
+				})
+			}
+			focusIDs[i].rise = sharp(fs.rise, "rose")
+			focusIDs[i].drop = sharp(fs.drop, "dropped")
+		}
+
 		for period, pName := range []string{"focus", "baseline"} {
 			for i, metric := range metrics {
 				st := &data.group[period][i]
-				st.write(writer, ref.Label, metric, pName, &data.group[1][i], zone)
+				var ids changeIDs
+				if period == 0 {
+					ids = focusIDs[i]
+				}
+				st.write(writer, ref.Label, metric, pName, &data.group[1][i], zone, ids)
 				if st.seen {
 					ms := metricSnapshot{Covered: st.seconds}
 					if st.seconds > 0 {
@@ -487,63 +606,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 					}
 				}
 			}
-		}
-
-		// Register primary metric shift & sharp change evidence items for focus.
-		for i := range 4 {
-			fs, bs := data.group[0][i], data.group[1][i]
-			if fs.seconds > 0 && bs.seconds > 0 {
-				diff := round2(fs.mean - bs.mean)
-				var cmpS, cmpE *int64
-				if len(scope.Baseline) == 1 {
-					cs, ce := scope.Baseline[0].Start, scope.Baseline[0].End
-					cmpS, cmpE = &cs, &ce
-				}
-				report.evidence.add(evidenceItem{
-					Kind:         "metric_shift",
-					Sensors:      []string{ref.ID},
-					SensorMACs:   []string{ref.Mac},
-					Metric:       metricNameByIdx[i],
-					Start:        scope.Start,
-					End:          scope.End,
-					CompareStart: cmpS,
-					CompareEnd:   cmpE,
-					Value:        diff,
-					Unit:         metricUnitByIdx[i],
-					Summary:      fmt.Sprintf("%s %s focus %.2f vs baseline %.2f (delta %+.2f %s)", ref.ID, metricNameByIdx[i], fs.mean, bs.mean, diff, metricUnitByIdx[i]),
-				})
-			}
-			// Register notable 30-min sharp rise or drop.
-			if fs.rise.amount > 0 && ((i == 0 && fs.rise.amount >= 1.5) || (i == 1 && fs.rise.amount >= 8) || (i == 2 && fs.rise.amount >= 0.4)) {
-				m := fs.rise.end
-				report.evidence.add(evidenceItem{
-					Kind:       "sharp_change",
-					Sensors:    []string{ref.ID},
-					SensorMACs: []string{ref.Mac},
-					Metric:     metricNameByIdx[i],
-					Start:      fs.rise.start,
-					End:        fs.rise.end,
-					Marker:     &m,
-					Value:      round2(fs.rise.amount),
-					Unit:       metricUnitByIdx[i],
-					Summary:    fmt.Sprintf("%s %s rose +%.2f %s from %s to %s", ref.ID, metricNameByIdx[i], fs.rise.amount, metricUnitByIdx[i], localClock(fs.rise.start, zone), localClock(fs.rise.end, zone)),
-				})
-			}
-			if fs.drop.amount < 0 && ((i == 0 && fs.drop.amount <= -1.5) || (i == 1 && fs.drop.amount <= -8) || (i == 2 && fs.drop.amount <= -0.4)) {
-				m := fs.drop.end
-				report.evidence.add(evidenceItem{
-					Kind:       "sharp_change",
-					Sensors:    []string{ref.ID},
-					SensorMACs: []string{ref.Mac},
-					Metric:     metricNameByIdx[i],
-					Start:      fs.drop.start,
-					End:        fs.drop.end,
-					Marker:     &m,
-					Value:      round2(fs.drop.amount),
-					Unit:       metricUnitByIdx[i],
-					Summary:    fmt.Sprintf("%s %s dropped %.2f %s from %s to %s", ref.ID, metricNameByIdx[i], fs.drop.amount, metricUnitByIdx[i], localClock(fs.drop.start, zone), localClock(fs.drop.end, zone)),
-				})
-			}
+			writeBuckets(writer, ref.ID, pName, &data.group[period], bucketCols, zone)
 		}
 
 		// Build supported segments for focus and baseline.
@@ -574,8 +637,22 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 				displayDays = displayDays[len(displayDays)-14:]
 			}
 			for _, d := range displayDays {
+				var eid string
+				if d.TempMean != nil {
+					eid = report.evidence.addInline(evidenceItem{
+						Kind:       "daily",
+						Sensors:    []string{ref.ID},
+						SensorMACs: []string{ref.Mac},
+						Metric:     "temperature",
+						Start:      d.DayStart,
+						End:        d.DayEnd,
+						Value:      *d.TempMean,
+						Unit:       "C",
+						Summary:    fmt.Sprintf("%s daily summary %s (temperature mean %.2f C, %.1f%% coverage)", ref.ID, d.Date, *d.TempMean, d.CoveragePct),
+					})
+				}
 				dailyRows = append(dailyRows, []string{
-					"daily", ref.ID, d.Date,
+					"daily", ref.ID, eid, d.Date,
 					fmtOptPtr(d.TempMean), fmtOptPtr(d.TempMin), fmtOptPtr(d.TempMax),
 					fmtOptPtr(d.DaytimeTempMean), fmtOptPtr(d.NighttimeTempMean),
 					fmtOptPtr(d.HumidityMean), fmtOptPtr(d.DewPointMean),
@@ -600,7 +677,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 					if m > 0 {
 						mp = &m
 					}
-					eid = report.evidence.add(evidenceItem{
+					eid = report.evidence.addInline(evidenceItem{
 						Kind:        "overnight_cooling",
 						Sensors:     []string{ref.ID},
 						SensorMACs:  []string{ref.Mac},
@@ -624,8 +701,28 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 					displayNights = displayNights[len(displayNights)-10:]
 				}
 				for _, n := range displayNights {
+					var eid string
+					if n.TempChange != nil {
+						var mp *int64
+						if n.LowestTempAt > 0 {
+							m := n.LowestTempAt
+							mp = &m
+						}
+						eid = report.evidence.addInline(evidenceItem{
+							Kind:       "overnight",
+							Sensors:    []string{ref.ID},
+							SensorMACs: []string{ref.Mac},
+							Metric:     "temperature",
+							Start:      n.NightStart,
+							End:        n.NightEnd,
+							Marker:     mp,
+							Value:      *n.TempChange,
+							Unit:       "C",
+							Summary:    fmt.Sprintf("%s night of %s temperature change %+.2f C", ref.ID, n.Date, *n.TempChange),
+						})
+					}
 					overnightRows = append(overnightRows, []string{
-						"overnight", ref.ID, n.Date,
+						"overnight", ref.ID, eid, n.Date,
 						fmtOptPtr(n.EveningTemp), fmtOptPtr(n.MorningTemp), fmtOptPtr(n.TempChange),
 						fmtOptPtr(n.RatePerHour), fmtOptPtr(n.HumidityChange), fmtOptPtr(n.DewPointChange),
 						fmtOptPtr(n.LowestTemp), strconv.FormatFloat(n.CoveragePct, 'f', 1, 64),
@@ -664,7 +761,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 				if spec.metric == "humidity" {
 					unit = "%"
 				}
-				eid = report.evidence.add(evidenceItem{
+				eid = report.evidence.addInline(evidenceItem{
 					Kind:        "threshold_excursion",
 					Sensors:     []string{ref.ID},
 					SensorMACs:  []string{ref.Mac},
@@ -675,14 +772,14 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 					Value:       fEval.PctOutsideCovered,
 					Unit:        "%_time",
 					Occurrences: fEval.ExcursionCount,
-					Summary:     fmt.Sprintf("%s %s outside owner range %.1f%% of covered time (%d excursions, peak %.1f %s beyond limit)", ref.ID, spec.metric, fEval.PctOutsideCovered, fEval.ExcursionCount, fEval.LargestExcursionAmount, unit),
+					Summary:     fmt.Sprintf("%s %s outside owner range %.1f%% of covered time (%.1f%% below, %.1f%% above; %d excursions, peak %.1f %s beyond limit)", ref.ID, spec.metric, fEval.PctOutsideCovered, fEval.belowPct(), fEval.abovePct(), fEval.ExcursionCount, fEval.LargestExcursionAmount, unit),
 				})
 			}
-			baseOutsidePct := ""
-			baseOutsideMins := ""
-			if bEval != nil && (bEval.BelowSeconds+bEval.WithinSeconds+bEval.AboveSeconds) > 0 {
+			var baseOutsidePct, baseBelowPct, baseAbovePct string
+			if bEval != nil && bEval.coveredSeconds() > 0 {
 				baseOutsidePct = strconv.FormatFloat(bEval.PctOutsideCovered, 'f', 1, 64)
-				baseOutsideMins = strconv.FormatFloat(float64(bEval.BelowSeconds+bEval.AboveSeconds)/60, 'f', 1, 64)
+				baseBelowPct = strconv.FormatFloat(bEval.belowPct(), 'f', 1, 64)
+				baseAbovePct = strconv.FormatFloat(bEval.abovePct(), 'f', 1, 64)
 			}
 			typHour := ""
 			if fEval.TypicalHour != nil {
@@ -696,11 +793,13 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 				strconv.FormatFloat(float64(fEval.AboveSeconds)/60, 'f', 1, 64),
 				strconv.FormatFloat(float64(fEval.UncoveredSeconds)/60, 'f', 1, 64),
 				strconv.FormatFloat(fEval.PctOutsideCovered, 'f', 1, 64),
+				strconv.FormatFloat(fEval.belowPct(), 'f', 1, 64),
+				strconv.FormatFloat(fEval.abovePct(), 'f', 1, 64),
 				strconv.Itoa(fEval.ExcursionCount),
 				strconv.FormatFloat(float64(fEval.LongestExcursionSeconds)/60, 'f', 1, 64),
 				strconv.FormatFloat(fEval.LargestExcursionAmount, 'f', 2, 64),
 				typHour, fmtOptPtr(fEval.AvgRecoveryMinutes),
-				baseOutsidePct, baseOutsideMins,
+				baseOutsidePct, baseBelowPct, baseAbovePct,
 			})
 		}
 
@@ -728,7 +827,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 				case "gap":
 					metric, unit = "temperature", "s"
 				}
-				eid = report.evidence.add(evidenceItem{
+				eid = report.evidence.addInline(evidenceItem{
 					Kind:        "event",
 					Sensors:     []string{ref.ID},
 					SensorMACs:  []string{ref.Mac},
@@ -790,20 +889,20 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 
 	// Write Phase 2 sections cleanly into the report payload.
 	if len(dailyRows) > 0 {
-		writer.Write([]string{"daily", "sensor_id", "date", "temp_mean_C", "temp_min_C", "temp_max_C", "daytime_temp_C", "nighttime_temp_C", "humidity_mean_pct", "dew_point_mean_C", "pressure_change_kPa", "coverage_pct", "temp_outside_min", "humidity_outside_min"})
+		writer.Write([]string{"daily", "sensor_id", "evidence_id", "date", "temp_mean_C", "temp_min_C", "temp_max_C", "daytime_temp_C", "nighttime_temp_C", "humidity_mean_pct", "dew_point_mean_C", "pressure_change_kPa", "coverage_pct", "temp_outside_min", "humidity_outside_min"})
 		for _, r := range dailyRows {
 			writer.Write(r)
 		}
 	}
 	if len(overnightRows) > 0 {
 		writer.Write([]string{"overnight_summary", "sensor_id", "evidence_id", "qualifying_nights", "evaluated_nights", "mean_change_C", "median_change_C", "mean_rate_C_per_h"})
-		writer.Write([]string{"overnight", "sensor_id", "night_date", "evening_C", "morning_C", "change_C", "rate_C_per_h", "humidity_change_pp", "dew_point_change_C", "lowest_C", "coverage_pct", "qualifying", "note"})
+		writer.Write([]string{"overnight", "sensor_id", "evidence_id", "night_date", "evening_C", "morning_C", "change_C", "rate_C_per_h", "humidity_change_pp", "dew_point_change_C", "lowest_C", "coverage_pct", "qualifying", "note"})
 		for _, r := range overnightRows {
 			writer.Write(r)
 		}
 	}
 	if len(rangeRows) > 0 {
-		writer.Write([]string{"expected_range", "sensor_id", "evidence_id", "metric", "min", "max", "below_min", "within_min", "above_min", "uncovered_min", "pct_outside_covered", "excursions", "longest_excursion_min", "largest_excursion", "typical_hour", "avg_recovery_min", "baseline_pct_outside", "baseline_outside_min"})
+		writer.Write([]string{"expected_range", "sensor_id", "evidence_id", "metric", "min", "max", "below_min", "within_min", "above_min", "uncovered_min", "pct_outside_covered", "pct_below_covered", "pct_above_covered", "excursions", "longest_excursion_min", "largest_excursion", "typical_hour", "avg_recovery_min", "baseline_pct_outside", "baseline_pct_below", "baseline_pct_above"})
 		for _, r := range rangeRows {
 			writer.Write(r)
 		}
@@ -825,7 +924,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 			if p.Metric == "humidity" {
 				unit = "pp"
 			}
-			eid := report.evidence.add(evidenceItem{
+			eid := report.evidence.addInline(evidenceItem{
 				Kind:       "cross_sensor",
 				Sensors:    []string{p.SensorA, p.SensorB},
 				SensorMACs: []string{p.MacA, p.MacB},
@@ -857,10 +956,12 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	}
 
 	// Write compact evidence index so the AI can accurately cite evidence_ids.
-	if len(report.evidence.items) > 0 {
+	if slices.ContainsFunc(report.evidence.items, func(ev evidenceItem) bool { return !ev.inline }) {
 		writer.Write([]string{"evidence_index", "id", "kind", "sensors", "metric", "summary"})
 		for _, ev := range report.evidence.items {
-			writer.Write([]string{"evidence_index", ev.ID, ev.Kind, strings.Join(ev.Sensors, "+"), ev.Metric, ev.Summary})
+			if !ev.inline {
+				writer.Write([]string{"evidence_index", ev.ID, ev.Kind, strings.Join(ev.Sensors, "+"), ev.Metric, ev.Summary})
+			}
 		}
 	}
 

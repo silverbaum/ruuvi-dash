@@ -83,6 +83,20 @@ type rangeEvaluation struct {
 	AvgRecoveryMinutes      *float64 `json:"avgRecoveryMinutes,omitempty"`
 }
 
+func (ev rangeEvaluation) coveredSeconds() int64 {
+	return ev.BelowSeconds + ev.WithinSeconds + ev.AboveSeconds
+}
+
+func (ev rangeEvaluation) pctOfCovered(seconds int64) float64 {
+	if ev.coveredSeconds() == 0 {
+		return 0
+	}
+	return round1(100 * float64(seconds) / float64(ev.coveredSeconds()))
+}
+
+func (ev rangeEvaluation) belowPct() float64 { return ev.pctOfCovered(ev.BelowSeconds) }
+func (ev rangeEvaluation) abovePct() float64 { return ev.pctOfCovered(ev.AboveSeconds) }
+
 // crossSensorPair summarizes overlapping statistical relationships between two sensors.
 type crossSensorPair struct {
 	SensorA               string   `json:"sensorA"` // report-local ID
@@ -609,11 +623,8 @@ func evaluateExpectedRange(segs []supportedSegment, totalSpanSeconds int64, metr
 	}
 	closeExcursion(false)
 
-	covered := ev.BelowSeconds + ev.WithinSeconds + ev.AboveSeconds
-	ev.UncoveredSeconds = max(int64(0), ev.TotalSeconds-covered)
-	if covered > 0 {
-		ev.PctOutsideCovered = round1(100 * float64(ev.BelowSeconds+ev.AboveSeconds) / float64(covered))
-	}
+	ev.UncoveredSeconds = max(int64(0), ev.TotalSeconds-ev.coveredSeconds())
+	ev.PctOutsideCovered = ev.pctOfCovered(ev.BelowSeconds + ev.AboveSeconds)
 	bestH, bestSec := 0, int64(0)
 	for h, sec := range hours {
 		if sec > bestSec {

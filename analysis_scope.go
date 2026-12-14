@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,7 +16,7 @@ import (
 )
 
 const (
-	promptVersion = "2026-12-v3"
+	promptVersion = "2026-12-v7"
 	schemaVersion = 3
 	statsVersion  = 2
 )
@@ -121,30 +120,37 @@ type analysisScope struct {
 	AsOf         int64          `json:"asOf"`
 }
 
+// Buckets come from a fixed ladder so that long ranges are decimated to roughly
+// bucketTarget rows per sensor instead of growing with their duration.
+var bucketLadder = []int64{300, 600, 900, 1800, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
+	86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 30 * 86400}
+
+const (
+	focusBucketTarget    = 64
+	baselineBucketTarget = 32
+)
+
+func bucketFor(seconds, target int64) int64 {
+	for _, b := range bucketLadder {
+		if seconds <= b*target {
+			return b
+		}
+	}
+	return bucketLadder[len(bucketLadder)-1]
+}
+
 func (sc analysisScope) focusBucketSeconds() int64 {
 	if w, ok := windows[sc.WindowKey]; ok {
 		return w.focusMinutes * 60
 	}
-	dur := sc.End - sc.Start
-	switch {
-	case dur <= 2*3600:
-		return 300
-	case dur <= 48*3600:
-		return 1800
-	case dur <= 10*86400:
-		return 3 * 3600
-	case dur <= 45*86400:
-		return 12 * 3600
-	default:
-		return 86400
-	}
+	return bucketFor(sc.End-sc.Start, focusBucketTarget)
 }
 
 func (sc analysisScope) baselineBucketSeconds() int64 {
-	if w, ok := windows[sc.WindowKey]; ok {
+	if w, ok := windows[sc.WindowKey]; ok && sc.BaselineMode == "preset" {
 		return w.baselineMinutes * 60
 	}
-	return max(sc.focusBucketSeconds(), 900)
+	return bucketFor(sc.baselineTotalSeconds(), baselineBucketTarget)
 }
 
 func (sc analysisScope) allSpans() []analysisSpan {
@@ -380,8 +386,16 @@ func buildCustomScope(start, end int64, sensors, metricList []string, compareMod
 }
 
 func buildBaselineSpans(sc analysisScope, mode string, customStart, customEnd int64) ([]analysisSpan, error) {
+	spans, err := baselineSpans(sc, mode, customStart, customEnd)
+	sc.Baseline = spans
+	for i := range spans {
+		spans[i].Bucket = sc.baselineBucketSeconds()
+	}
+	return spans, err
+}
+
+func baselineSpans(sc analysisScope, mode string, customStart, customEnd int64) ([]analysisSpan, error) {
 	dur := sc.End - sc.Start
-	bBucket := sc.baselineBucketSeconds()
 	switch mode {
 	case "none":
 		return nil, nil
@@ -390,7 +404,7 @@ func buildBaselineSpans(sc analysisScope, mode string, customStart, customEnd in
 		if bStart < 0 {
 			return nil, nil
 		}
-		return []analysisSpan{{Start: bStart, End: sc.Start, Bucket: bBucket, Period: 1}}, nil
+		return []analysisSpan{{Start: bStart, End: sc.Start, Period: 1}}, nil
 	case "same_days":
 		if dur > 86400 {
 			return nil, problem{400, "Same period on previous days requires a selection of 24 hours or less"}
@@ -399,7 +413,7 @@ func buildBaselineSpans(sc analysisScope, mode string, customStart, customEnd in
 		for day := int64(3); day > 0; day-- {
 			s, e := sc.Start-day*86400, sc.End-day*86400
 			if s >= 0 {
-				spans = append(spans, analysisSpan{Start: s, End: e, Bucket: bBucket, Period: 1})
+				spans = append(spans, analysisSpan{Start: s, End: e, Period: 1})
 			}
 		}
 		return spans, nil
@@ -408,7 +422,7 @@ func buildBaselineSpans(sc analysisScope, mode string, customStart, customEnd in
 		if s < 0 {
 			return nil, nil
 		}
-		return []analysisSpan{{Start: s, End: e, Bucket: bBucket, Period: 1}}, nil
+		return []analysisSpan{{Start: s, End: e, Period: 1}}, nil
 	case "custom":
 		if customStart < 0 || customEnd <= customStart || customEnd-customStart > 366*86400 {
 			return nil, problem{400, "Choose a valid comparison range up to 366 days"}
@@ -416,7 +430,7 @@ func buildBaselineSpans(sc analysisScope, mode string, customStart, customEnd in
 		if customEnd > sc.AsOf+300 {
 			return nil, problem{400, "Comparison range cannot extend into the future"}
 		}
-		return []analysisSpan{{Start: customStart, End: customEnd, Bucket: bBucket, Period: 1}}, nil
+		return []analysisSpan{{Start: customStart, End: customEnd, Period: 1}}, nil
 	default:
 		return nil, problem{400, "Invalid comparison mode"}
 	}
@@ -510,6 +524,7 @@ type evidenceItem struct {
 	Unit         string   `json:"unit"`
 	Summary      string   `json:"summary"`
 	Occurrences  int      `json:"occurrences,omitempty"`
+	inline       bool
 }
 
 // exploreTarget is a validated navigation target delivered to the frontend.
@@ -553,6 +568,35 @@ type evidenceRegistry struct {
 
 func newEvidenceRegistry() *evidenceRegistry {
 	return &evidenceRegistry{byID: map[string]evidenceItem{}}
+}
+
+// addInline registers evidence whose id is printed on the row it summarizes,
+// so the evidence_index does not need to repeat it.
+func (reg *evidenceRegistry) addInline(item evidenceItem) string {
+	item.inline = true
+	return reg.add(item)
+}
+
+// cited keeps only the evidence referenced by findings, in registration order.
+func (reg *evidenceRegistry) cited(findings []finding) []evidenceItem {
+	used := map[string]bool{}
+	for _, f := range findings {
+		for _, id := range f.EvidenceIDs {
+			used[id] = true
+		}
+		if f.Visualization != nil {
+			for _, id := range f.Visualization.EvidenceIDs {
+				used[id] = true
+			}
+		}
+	}
+	out := []evidenceItem{}
+	for _, item := range reg.items {
+		if used[item.ID] {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func (reg *evidenceRegistry) add(item evidenceItem) string {
@@ -748,7 +792,8 @@ func resolveVisualizationSpec(raw *rawVisualizationSpec, sensorByID map[string]s
 }
 
 // loadScopeSensors resolves visible sensors within a read snapshot transaction.
-// If scope.Sensors is non-empty, every requested sensor must exist and be visible (not hidden).
+// If scope.Sensors is non-empty, every requested sensor must exist and be visible (not hidden),
+// and the request order is kept because directional charts (difference, time lag, scatter) depend on it.
 func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope analysisScope) ([]db.Sensor, error) {
 	all, err := q.Sensors(ctx)
 	if err != nil {
@@ -773,16 +818,6 @@ func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope anal
 		}
 		selected = append(selected, s)
 	}
-	// Preserve sensor position order for deterministic reporting.
-	slices.SortFunc(selected, func(a, b db.Sensor) int {
-		if a.Position != b.Position {
-			if a.Position < b.Position {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Mac, b.Mac)
-	})
 	return selected, nil
 }
 

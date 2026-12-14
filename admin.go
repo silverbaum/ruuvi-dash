@@ -50,7 +50,7 @@ func newApp(s *store, password string) (*app, error) {
 		store:                s, password: password, key: mac(secret, password),
 		apiKey:   strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		endpoint: "https://api.openai.com/v1/responses",
-		client:   &http.Client{Timeout: 50 * time.Second},
+		client:   &http.Client{Timeout: 11 * time.Minute},
 		changed:  make(chan struct{}), done: make(chan struct{}), analysisLock: make(chan struct{}, 1),
 	}, nil
 }

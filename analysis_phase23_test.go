@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -229,10 +230,23 @@ func TestDailyOvernightRangesCrossSensorAndEvents(t *testing.T) {
 		"overnight_summary,s1,",
 		"expected_range,s1,",
 		"cross_sensor,",
-		"evidence_index,",
+		"daily,s1,e",
+		"overnight,s1,e",
 	} {
 		if !strings.Contains(rep.input, want) {
 			t.Fatalf("missing %q in report:\n%s", want, rep.input)
+		}
+	}
+	printed := map[string]bool{}
+	for _, id := range regexp.MustCompile(`\be\d+\b`).FindAllString(rep.input, -1) {
+		printed[id] = true
+		if _, ok := rep.evidence.byID[id]; !ok {
+			t.Fatalf("report prints unregistered evidence %s", id)
+		}
+	}
+	for _, ev := range rep.evidence.items {
+		if !printed[ev.ID] {
+			t.Fatalf("evidence %s (%s) is registered but never shown to the model", ev.ID, ev.Kind)
 		}
 	}
 	// Verify DST day 2026-10-25 had 25h covered (90000s, not 86400s).
@@ -368,6 +382,30 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 					"recommendation": null,
 					"evidence_ids": ["e9999"],
 					"visualization": null
+				},
+				{
+					"title": "Uncited finding",
+					"category": "temperature_anomaly",
+					"direction": "shift",
+					"importance": "noteworthy",
+					"confidence": "medium",
+					"evidence": "Claim without calculated evidence.",
+					"explanation": null,
+					"recommendation": null,
+					"evidence_ids": [],
+					"visualization": null
+				},
+				{
+					"title": "Partly invented citations",
+					"category": "temperature_anomaly",
+					"direction": "shift",
+					"importance": "noteworthy",
+					"confidence": "medium",
+					"evidence": "Mixes a real and an invented evidence row.",
+					"explanation": null,
+					"recommendation": null,
+					"evidence_ids": ["e1", "e9999"],
+					"visualization": null
 				}
 			]
 		}`
@@ -392,7 +430,7 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 		t.Fatalf("preview error: reqs=%d body=%s", requests, prevRes.Body.String())
 	}
 
-	// 3. Submit with requestId -> saved automatically, hallucinated finding stripped, valid visualization resolved to real MACs!
+	// 3. Submit with requestId -> saved automatically, uncited or partly invented findings stripped, valid visualization resolved to real MACs!
 	reqBody := fmt.Sprintf(`{"start":%d,"end":%d,"sensors":["S1","S2"],"objective":"heating","compareMode":"previous","timezone":"Europe/Helsinki","requestId":"req-dedup-1"}`, now-86400-3600, now-3600)
 	res1 := call(t, a, "POST", "/analyze", reqBody, 200, c, csrf)
 	var ins1 insight
@@ -402,6 +440,9 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 	}
 	if ins1.Findings[0].Explore == nil || len(ins1.Findings[0].Explore.Sensors) == 0 || ins1.Findings[0].Visualization == nil || ins1.Findings[0].Visualization.Sensors[0] != "S1" {
 		t.Fatalf("explore/viz not resolved: %+v", ins1.Findings[0])
+	}
+	if len(ins1.Evidence) != 1 || ins1.Evidence[0].ID != "e1" {
+		t.Fatalf("response should carry only cited evidence, got %+v", ins1.Evidence)
 	}
 	if requests != 1 {
 		t.Fatalf("expected 1 OpenAI call, got %d", requests)
@@ -437,6 +478,21 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 		if !strings.Contains(vRes.Body.String(), `"type":"`+vt+`"`) {
 			t.Fatalf("viz %s failed: %s", vt, vRes.Body.String())
 		}
+	}
+	vizBody := func(body string) string {
+		return call(t, a, "POST", "/api/analyze/visualization", body, 200, c, csrf).Body.String()
+	}
+	diff := vizBody(fmt.Sprintf(`{"type":"difference","metric":"temperature","sensors":["S2","S1"],"start":%d,"end":%d,"timezone":"Europe/Helsinki"}`, now-86400-3600, now-3600))
+	if !strings.Contains(diff, `"labelA":"Living"`) || !strings.Contains(diff, `"labelB":"Bedroom"`) {
+		t.Fatalf("difference ignored requested sensor order: %s", diff)
+	}
+	heat := vizBody(fmt.Sprintf(`{"type":"daily_heatmap","metric":"temperature","mode":"excursion","sensors":["S1"],"start":%d,"end":%d,"timezone":"Europe/Helsinki"}`, now-86400-3600, now-3600))
+	if !strings.Contains(heat, `"mode":"value"`) {
+		t.Fatalf("unknown heatmap mode was not normalized: %s", heat)
+	}
+	empty := vizBody(fmt.Sprintf(`{"type":"timeseries","metric":"temperature","sensors":["S1"],"start":%d,"end":%d,"timezone":"Europe/Helsinki"}`, now-5*86400, now-4*86400))
+	if strings.Contains(empty, "null") || !strings.Contains(empty, `"points":[]`) {
+		t.Fatalf("empty timeseries should serialize empty arrays: %s", empty)
 	}
 	// Unauthenticated request for range_distribution must be rejected (401).
 	call(t, a, "POST", "/api/analyze/visualization", fmt.Sprintf(`{"type":"range_distribution","metric":"temperature","start":%d,"end":%d}`, now-86400, now), 401, nil, "")

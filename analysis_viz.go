@@ -357,7 +357,7 @@ func vizTimeseries(refs []sensorRef, readingsByMAC map[string][]observation, sc 
 	step := max(int64(1), dur/480+1)
 
 	bucketize := func(obs []observation, start, end int64) []tsPoint {
-		var pts []tsPoint
+		pts := []tsPoint{}
 		var curSlot int64 = -1
 		var acc summary
 		var firstT, lastT int64
@@ -404,7 +404,7 @@ func vizTimeseries(refs []sensorRef, readingsByMAC map[string][]observation, sc 
 	}
 
 	series := make([]tsSeries, 0, len(refs))
-	var events []tsEvent
+	events := []tsEvent{}
 	for _, ref := range refs {
 		obs := readingsByMAC[ref.Mac]
 		s := tsSeries{
@@ -489,7 +489,7 @@ func vizBaselineBand(refs []sensorRef, readingsByMAC map[string][]observation, s
 		Label  string     `json:"label"`
 		Points []*float64 `json:"points"`
 	}
-	var lines []indLine
+	lines := []indLine{}
 	qualifyingPeriods := 0
 
 	for p := 1; p <= maxHist; p++ {
@@ -635,12 +635,11 @@ func percentileSorted(sorted []float64, p float64) float64 {
 	return sorted[lo] + frac*(sorted[hi]-sorted[lo])
 }
 
+var heatmapModes = map[string]bool{"value": true, "mean_diff": true, "median_diff": true, "range_outside": true, "events": true}
+
 // 3. Daily pattern heatmap (local dates x 24 local hours, DST-aware)
 func vizDailyHeatmap(refs []sensorRef, readingsByMAC map[string][]observation, sc analysisScope, metric, mode string, limit int64, zone *time.Location, isAdmin bool) (map[string]any, string) {
-	if mode == "" {
-		mode = "value"
-	}
-	if mode == "range_outside" && !isAdmin {
+	if !heatmapModes[mode] || (mode == "range_outside" && !isAdmin) {
 		mode = "value"
 	}
 	if len(refs) == 0 {
@@ -657,7 +656,7 @@ func vizDailyHeatmap(refs []sensorRef, readingsByMAC map[string][]observation, s
 		events      int
 	}
 	grid := map[string]*[24]hourBucket{}
-	var allDates []string
+	allDates := []string{}
 	seenDate := map[string]bool{}
 
 	// Enumerate all local dates covered by [Start, End] (capped at 90 most recent days for responsive heatmaps).
@@ -940,7 +939,7 @@ func vizScatter(refs []sensorRef, readingsByMAC map[string][]observation, sc ana
 		Y    float64 `json:"y"`
 		Hour int     `json:"hour"`
 	}
-	var pts []scatterPt
+	pts := []scatterPt{}
 	var xs, ys []float64
 	var sharedSecs int64
 	for i := range ga.slots {
@@ -1102,7 +1101,7 @@ func vizTimeLag(refs []sensorRef, readingsByMAC map[string][]observation, sc ana
 		R       *float64 `json:"r"`
 		Samples int      `json:"samples"`
 	}
-	var lags []lagPoint
+	lags := []lagPoint{}
 	for lag := -maxLagSlots; lag <= maxLagSlots; lag++ {
 		var xs, ys []float64
 		for i := 1; i < n; i++ {
@@ -1179,7 +1178,7 @@ func vizEventTimeline(refs []sensorRef, readingsByMAC map[string][]observation, 
 		IsSpan          bool     `json:"isSpan"`
 		Description     string   `json:"description"`
 	}
-	var all []timelineItem
+	all := []timelineItem{}
 	for _, ref := range refs {
 		obs := readingsByMAC[ref.Mac]
 		evs := detectSensorEvents(obs, sc.Start, sc.End, sc.End, limit, 0)
@@ -1609,7 +1608,7 @@ func vizCoverage(refs []sensorRef, readingsByMAC map[string][]observation, sc an
 		obs := readingsByMAC[ref.Mac]
 		focusSegs := buildSegments(obs, sc.Start, sc.End, sc.End, limit)
 		var coveredSecs, longestGap int64
-		var timeline []covSeg
+		timeline := []covSeg{}
 		cursor := sc.Start
 
 		appendSeg := func(s, e int64, kind string) {
