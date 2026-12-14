@@ -150,9 +150,18 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/admin/prune", a.protect(a.prune))
 	mux.Handle("GET /api/admin/backup", a.protect(a.backup))
 	mux.Handle("POST /analyze", handler(a.analyze))
+	mux.Handle("POST /api/analyze/preview", handler(a.analyzePreview))
+	mux.Handle("POST /api/analyze/visualization", handler(a.visualizationHandler))
+	mux.Handle("GET /api/analysis/reports", a.protect(a.listReportsHandler))
+	mux.Handle("POST /api/analysis/reports", a.protect(a.saveReportHandler))
+	mux.Handle("GET /api/analysis/reports/{id}", a.protect(a.getReportHandler))
+	mux.Handle("DELETE /api/analysis/reports/{id}", a.protect(a.deleteReportHandler))
+	mux.Handle("POST /api/analysis/reports/prune", a.protect(a.pruneReportsHandler))
+	mux.Handle("GET /api/analysis/compare", a.protect(a.compareReportsHandler))
+	mux.Handle("POST /api/analysis/compare/analyze", a.protect(a.compareAnalyzeHandler))
 	root, _ := fs.Sub(assets, "web/dist")
 	files := http.FileServer(http.FS(root))
-	for _, path := range []string{"/{$}", "/dashboard", "/explore", "/settings", "/supersecretadmin"} {
+	for _, path := range []string{"/{$}", "/dashboard", "/explore", "/analysis", "/settings", "/supersecretadmin"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { r.URL.Path = "/"; files.ServeHTTP(w, r) })
 	}
 	mux.Handle("GET /assets/", files)

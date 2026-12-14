@@ -974,14 +974,30 @@ textarea {
     padding: 24px;
   }
 }
+@media (max-width: 430px) {
+  nav {
+    gap: 2px;
+  }
+  nav a {
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 2px;
+    font-size: 11px;
+    min-width: 0;
+  }
+  nav a svg {
+    width: 16px;
+    height: 16px;
+  }
+}
 @media (max-width: 374px) {
   main,
   .rail {
     padding-inline: 10px;
   }
   nav a {
-    gap: 4px;
-    font-size: 12px;
+    gap: 2px;
+    font-size: 10.5px;
   }
   .brand {
     font-size: 16px;

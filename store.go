@@ -332,7 +332,10 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 }
 
 func (s *store) retain(ctx context.Context, now time.Time) error {
-	_, err := s.ExecContext(ctx, "DELETE FROM readings WHERE measured < ? - 86400*(SELECT retention FROM config)", now.Unix())
+	if _, err := s.ExecContext(ctx, "DELETE FROM readings WHERE measured < ? - 86400*(SELECT retention FROM config)", now.Unix()); err != nil {
+		return err
+	}
+	_, err := s.ExecContext(ctx, "DELETE FROM analysis_reports WHERE created_at < ? - 86400*(SELECT analysis_retention FROM config)", now.Unix())
 	return err
 }
 
@@ -378,8 +381,12 @@ type latestReading struct {
 }
 
 type sensor struct {
-	db.Sensor
-	Latest *latestReading `json:"latest"`
+	Mac      string         `json:"mac"`
+	Name     string         `json:"name"`
+	Position int64          `json:"position"`
+	Hidden   bool           `json:"hidden"`
+	Pinned   bool           `json:"pinned"`
+	Latest   *latestReading `json:"latest"`
 }
 
 func (s *store) list(ctx context.Context, all bool) ([]sensor, error) {

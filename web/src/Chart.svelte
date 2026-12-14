@@ -2,6 +2,7 @@
   import Summary from './Summary.svelte'
   import Explore from './Explore.svelte'
   import { calendarStart, dateInput, domain } from './explore'
+  import type { AnalyzeDraft, ExploreDeepLink } from './analysis'
 
   import {
     Thermometer,
@@ -41,6 +42,9 @@
     end,
     focus,
     expand,
+    deepLink = null,
+    canAnalyze = false,
+    onAnalyzeRange,
   }: {
     sensors: Sensor[]
     available: Set<string>
@@ -52,6 +56,9 @@
     end: number
     focus: string
     expand: () => void
+    deepLink?: ExploreDeepLink | null
+    canAnalyze?: boolean
+    onAnalyzeRange?: (draft: AnalyzeDraft) => void
   } = $props()
   let hours = $state(24)
   let metric = $state<Metric>('temperature')
@@ -122,6 +129,28 @@
     return hours <= 24 ? 'Last ' + hours + ' hours' : 'Last ' + hours / 24 + ' days'
   })
   const rangeName = (h: number) => (h <= 24 ? h + 'h' : h / 24 + 'd')
+  let lastDeepLink: ExploreDeepLink | null = null
+  $effect(() => {
+    if (explore && deepLink && deepLink !== lastDeepLink) {
+      lastDeepLink = deepLink
+      metric = deepLink.metric || 'temperature'
+      muted = deepLink.sensors.length
+        ? sensors.filter((s) => !deepLink.sensors.includes(s.mac)).map((s) => s.mac)
+        : []
+      custom = true
+      from = dateInput(deepLink.start)
+      to = dateInput(deepLink.end)
+      if (deepLink.compareStart != null && deepLink.compareEnd != null) {
+        comparison = 'custom'
+        compareFrom = dateInput(deepLink.compareStart)
+        compareTo = dateInput(deepLink.compareEnd)
+      } else {
+        comparison = 'off'
+      }
+    } else if (!deepLink) {
+      lastDeepLink = null
+    }
+  })
   $effect(() => {
     if (focus !== lastFocus) {
       muted = focus ? sensors.filter((s) => s.mac !== focus).map((s) => s.mac) : []
@@ -416,6 +445,9 @@
     period={{ start, end: finish }}
     reference={baseline}
     rangeKey={[hours, from, to, custom, comparison, compareFrom, compareTo, demo].join(':')}
+    initialMarker={deepLink?.marker ?? null}
+    {canAnalyze}
+    {onAnalyzeRange}
   />
 {:else if all.length && !error}
   <Summary {active} {metric} {bounds} {rangeDescription} summary={(s) => stats(points(s))} />

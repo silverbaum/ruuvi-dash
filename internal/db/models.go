@@ -8,6 +8,39 @@ import (
 	"database/sql"
 )
 
+type AnalysisReport struct {
+	ID                 string `json:"id"`
+	CreatedAt          int64  `json:"created_at"`
+	FocusStart         int64  `json:"focus_start"`
+	FocusEnd           int64  `json:"focus_end"`
+	BaselineJson       string `json:"baseline_json"`
+	Timezone           string `json:"timezone"`
+	Objective          string `json:"objective"`
+	Question           string `json:"question"`
+	WindowKey          string `json:"window_key"`
+	Model              string `json:"model"`
+	ReasoningEffort    string `json:"reasoning_effort"`
+	PromptVersion      string `json:"prompt_version"`
+	SchemaVersion      int64  `json:"schema_version"`
+	StatsVersion       int64  `json:"stats_version"`
+	ReportJson         string `json:"report_json"`
+	CoverageJson       string `json:"coverage_json"`
+	VisualizationsJson string `json:"visualizations_json"`
+	EvidenceJson       string `json:"evidence_json"`
+	RequestID          string `json:"request_id"`
+	NoteworthyCount    int64  `json:"noteworthy_count"`
+	UnusualCount       int64  `json:"unusual_count"`
+	PositiveCount      int64  `json:"positive_count"`
+	SensorCount        int64  `json:"sensor_count"`
+	Invalidated        bool   `json:"invalidated"`
+}
+
+type AnalysisReportSensor struct {
+	ReportID    string `json:"report_id"`
+	Mac         string `json:"mac"`
+	SensorLabel string `json:"sensor_label"`
+}
+
 type Config struct {
 	ID                    int64        `json:"id"`
 	Gateway               string       `json:"gateway"`
@@ -28,6 +61,8 @@ type Config struct {
 	HumidityChange        float64      `json:"humidity_change"`
 	PressureChange        float64      `json:"pressure_change"`
 	AccelerationChange    float64      `json:"acceleration_change"`
+	AutoSaveAnalyses      bool         `json:"auto_save_analyses"`
+	AnalysisRetention     int64        `json:"analysis_retention"`
 }
 
 type Gateway struct {
@@ -54,11 +89,18 @@ type Reading struct {
 }
 
 type Sensor struct {
-	Mac      string `json:"mac"`
-	Name     string `json:"name"`
-	Position int64  `json:"position"`
-	Hidden   bool   `json:"hidden"`
-	Pinned   bool   `json:"pinned"`
+	Mac              string          `json:"mac"`
+	Name             string          `json:"name"`
+	Position         int64           `json:"position"`
+	Hidden           bool            `json:"hidden"`
+	Pinned           bool            `json:"pinned"`
+	LocationType     string          `json:"location_type"`
+	Description      string          `json:"description"`
+	TempMin          sql.NullFloat64 `json:"temp_min"`
+	TempMax          sql.NullFloat64 `json:"temp_max"`
+	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
+	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
+	MovementExpected sql.NullBool    `json:"movement_expected"`
 }
 
 type SensorActivity struct {

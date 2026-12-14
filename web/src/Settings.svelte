@@ -8,11 +8,14 @@
     LogOut,
     Download,
     LockKeyhole,
+    Pencil,
     Plus,
     Save,
     Trash2,
+    X,
   } from '@lucide/svelte'
-  import { api, age, sensorStatus, nowSeconds, type Schema } from './data'
+  import { api, age, palette, sensorStatus, nowSeconds, type Schema } from './data'
+  import { locationPresets, locationLabel } from './analysis'
   let {
     overview,
     refresh,
@@ -50,6 +53,59 @@
   }
   let days = $state(90)
   let planned = $state<{ count: number; before: number }>()
+  let reportDays = $state(90)
+  let plannedReports = $state<{ count: number; before: number }>()
+  let editingMac = $state<string | null>(null)
+  let editingSensor = $derived(
+    editingMac ? (admin?.settings.sensors.find((s) => s.mac === editingMac) ?? null) : null,
+  )
+
+  function parseOptionalBound(v: unknown): number | null {
+    if (v === '' || v === null || v === undefined) return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  function hasSensorContext(s: Schema['SensorConfig']): boolean {
+    return Boolean(
+      s.location_type ||
+      s.description?.trim() ||
+      s.temp_min != null ||
+      s.temp_max != null ||
+      s.humidity_min != null ||
+      s.humidity_max != null ||
+      s.movement_expected != null,
+    )
+  }
+  function formatBoundRange(
+    lo: number | null | undefined,
+    hi: number | null | undefined,
+    unit: string,
+  ): string {
+    if (lo != null && hi != null) return `${lo} to ${hi} ${unit}`
+    if (lo != null) return `at least ${lo} ${unit}`
+    if (hi != null) return `at most ${hi} ${unit}`
+    return ''
+  }
+  function sensorContextSummary(s: Schema['SensorConfig']): string {
+    const parts: string[] = []
+    if (s.location_type) parts.push(locationLabel(s.location_type))
+    const temp = formatBoundRange(s.temp_min, s.temp_max, '°C')
+    if (temp) parts.push(temp)
+    const hum = formatBoundRange(s.humidity_min, s.humidity_max, '% RH')
+    if (hum) parts.push(hum)
+    if (s.movement_expected === true) parts.push('moved regularly')
+    else if (s.movement_expected === false) parts.push('stationary')
+    return parts.join(', ')
+  }
+  function closeEditor() {
+    editingMac = null
+  }
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && editingMac) {
+      e.preventDefault()
+      closeEditor()
+    }
+  }
   $effect(() => {
     if (!notice) return
     const timer = setTimeout(() => (notice = ''), 4000)
@@ -178,7 +234,20 @@
       )
     )
       return
-    const settings = { ...admin!.settings }
+    const settings = {
+      ...admin!.settings,
+      sensors: admin!.settings.sensors.map((s) => ({
+        ...s,
+        location_type: s.location_type ?? '',
+        description: s.description ?? '',
+        temp_min: parseOptionalBound(s.temp_min),
+        temp_max: parseOptionalBound(s.temp_max),
+        humidity_min: parseOptionalBound(s.humidity_min),
+        humidity_max: parseOptionalBound(s.humidity_max),
+        movement_expected:
+          s.movement_expected === true || s.movement_expected === false ? s.movement_expected : null,
+      })),
+    }
     if (settings.record_on_change) {
       settings.record_interval_seconds = savedSettings.record_interval_seconds
     } else {
@@ -205,7 +274,24 @@
       planned = { count, before }
     }
   }
+  async function pruneReports(confirm: boolean) {
+    const before = plannedReports?.before ?? nowSeconds() - reportDays * 86400
+    const { count } = await api<Schema['Count']>(
+      '/api/analysis/reports/prune',
+      { before, confirm },
+      overview.csrf,
+    )
+    if (confirm) {
+      notice = count + ' saved reports deleted'
+      plannedReports = undefined
+      await load()
+    } else {
+      plannedReports = { count, before }
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="heading">
   <div>
@@ -263,15 +349,16 @@
         </strong> to keep a visible tag on Overview when it stops reporting.
       </p>
       {#each rows.filter( (row) => matches(row, filter) ) as { sensor: s, index: i, record, status } (s.mac)}
+        {@const configured = hasSensorContext(s)}
+        {@const contextSummary = sensorContextSummary(s)}
         <div class="sensor-item">
           <div class="sensor-edit row">
             <label>
-              <span>{s.mac}</span><input
-                type="text"
-                placeholder="Display name"
-                maxlength="80"
-                bind:value={s.name}
-              />
+              <span class="mac-label">
+                <i class="sensor-dot" style:background={palette[s.position % palette.length]}></i>
+                {s.mac}
+              </span>
+              <input type="text" placeholder="Display name" maxlength="80" bind:value={s.name} />
             </label>
             {#if filter === 'All'}
               <button
@@ -301,6 +388,16 @@
             >
               {#if s.hidden}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
             </button>
+            <button
+              type="button"
+              class="icon edit-context-btn"
+              class:configured
+              aria-label={'Edit analysis context for ' + s.mac}
+              title={configured ? 'Edit analysis context' : 'Add analysis context'}
+              onclick={() => (editingMac = s.mac)}
+            >
+              <Pencil size={16} />
+            </button>
           </div>
           <div class="reading">
             <div class="statusline">
@@ -324,6 +421,12 @@
               {(record?.samples ?? 0).toLocaleString()}
               {record?.samples === 1 ? 'reading' : 'readings'} retained
             </div>
+            {#if contextSummary || s.description?.trim()}
+              <div class="context-line">
+                {#if contextSummary}<span>{contextSummary}</span>{/if}
+                {#if !contextSummary && s.description?.trim()}<span>{s.description.trim()}</span>{/if}
+              </div>
+            {/if}
           </div>
           <div class="sensor-options">
             <label>
@@ -481,6 +584,20 @@
           Site description<textarea rows="3" maxlength="2000" bind:value={admin.settings.site}
           ></textarea>
         </label>
+        <label class="inline-check">
+          <input type="checkbox" bind:checked={admin.settings.auto_save_analyses} />
+          Automatically save completed reports for signed-in admins
+        </label>
+        <label>
+          Keep saved reports for (days)
+          <input
+            type="number"
+            min="1"
+            max="3650"
+            required
+            bind:value={admin.settings.analysis_retention}
+          />
+        </label>
       </section>
     </div>
   </form>
@@ -495,6 +612,7 @@
     <div class="diagnostics">
       <span>Last packet<b>{lastPost ? age(lastPost, now) : 'Never'}</b></span>
       <span>Readings<b>{admin.samples.toLocaleString()}</b></span>
+      <span>Saved reports<b>{(admin.reportCount ?? 0).toLocaleString()}</b></span>
       <span>Oldest<b>{admin.oldest ? new Date(admin.oldest * 1000).toLocaleDateString() : '—'}</b></span>
       <span>Database<b>{(admin.bytes / 1048576).toFixed(2)} MB</b></span>
     </div>
@@ -532,6 +650,42 @@
         >
           <Trash2 size={16} />Confirm deletion
         </button><button class="secondary" onclick={() => (planned = undefined)}>Cancel</button>
+      </div>
+    {/if}
+    <h3>Delete old saved reports</h3>
+    <form
+      class="row prune"
+      onsubmit={(e) => {
+        e.preventDefault()
+        action(() => pruneReports(false))
+      }}
+    >
+      <label>
+        Delete reports past age (days)<input
+          type="number"
+          min="0"
+          max="36500"
+          required
+          bind:value={reportDays}
+          oninput={() => (plannedReports = undefined)}
+        />
+      </label>
+      <button class="secondary" disabled={busy}>Preview report deletion</button>
+    </form>
+    {#if plannedReports}
+      <p>
+        {plannedReports.count} saved reports before {new Date(
+          plannedReports.before * 1000,
+        ).toLocaleString()} will be permanently deleted.
+      </p>
+      <div class="row">
+        <button
+          class="danger"
+          disabled={busy || !plannedReports.count}
+          onclick={() => action(() => pruneReports(true))}
+        >
+          <Trash2 size={16} />Confirm report deletion
+        </button><button class="secondary" onclick={() => (plannedReports = undefined)}>Cancel</button>
       </div>
     {/if}
   </section>
@@ -618,6 +772,169 @@
     <button form="admin-settings" disabled={busy} class="primary"><Save size={16} />Save changes</button>
   </div>
 {/if}
+{#if editingSensor}
+  {@const s = editingSensor}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeEditor()
+    }}
+  >
+    <div
+      class="context-dialog panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="context-dialog-title"
+    >
+      <header class="dialog-head">
+        <div class="dialog-title">
+          <i class="sensor-dot" style:background={palette[s.position % palette.length]}></i>
+          <div>
+            <h2 id="context-dialog-title">{s.name.trim() || s.mac}</h2>
+            {#if s.name.trim()}<small>{s.mac}</small>{/if}
+          </div>
+        </div>
+        <button type="button" class="icon" aria-label="Close analysis context" onclick={closeEditor}>
+          <X size={18} />
+        </button>
+      </header>
+
+      <div class="dialog-body">
+        <div class="dialog-section">
+          <div class="dialog-pair">
+            <label>
+              Location type
+              <select aria-label={'Location type ' + s.mac} bind:value={s.location_type}>
+                {#each locationPresets as preset}
+                  <option value={preset.value}>{preset.label}</option>
+                {/each}
+              </select>
+            </label>
+            <label>
+              Movement expected
+              <select
+                aria-label={'Movement expected ' + s.mac}
+                value={s.movement_expected === true
+                  ? 'true'
+                  : s.movement_expected === false
+                    ? 'false'
+                    : ''}
+                onchange={(e) => {
+                  const v = e.currentTarget.value
+                  s.movement_expected = v === 'true' ? true : v === 'false' ? false : null
+                }}
+              >
+                <option value="">Unknown</option>
+                <option value="false">No, stationary sensor</option>
+                <option value="true">Yes, moved regularly</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            <span class="label-row">
+              Description
+              <small>{(s.description ?? '').length}/500</small>
+            </span>
+            <textarea
+              rows="3"
+              maxlength="500"
+              placeholder="Room placement, ventilation, heating schedule, or window habits"
+              aria-label={'Description ' + s.mac}
+              bind:value={s.description}></textarea>
+          </label>
+        </div>
+
+        <div class="dialog-section">
+          <div class="range-group">
+            <span class="range-label">Expected temperature (°C)</span>
+            <div class="range-pair">
+              <input
+                type="number"
+                step="0.1"
+                placeholder="Min"
+                aria-label={'Minimum expected temperature ' + s.mac}
+                value={s.temp_min ?? ''}
+                oninput={(e) => {
+                  const raw = e.currentTarget.value.trim()
+                  s.temp_min = raw === '' ? null : Number(raw)
+                }}
+              />
+              <span class="range-sep">to</span>
+              <input
+                type="number"
+                step="0.1"
+                placeholder="Max"
+                aria-label={'Maximum expected temperature ' + s.mac}
+                value={s.temp_max ?? ''}
+                oninput={(e) => {
+                  const raw = e.currentTarget.value.trim()
+                  s.temp_max = raw === '' ? null : Number(raw)
+                }}
+              />
+            </div>
+          </div>
+
+          <div class="range-group">
+            <span class="range-label">Expected humidity (%)</span>
+            <div class="range-pair">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                placeholder="Min"
+                aria-label={'Minimum expected humidity ' + s.mac}
+                value={s.humidity_min ?? ''}
+                oninput={(e) => {
+                  const raw = e.currentTarget.value.trim()
+                  s.humidity_min = raw === '' ? null : Number(raw)
+                }}
+              />
+              <span class="range-sep">to</span>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                placeholder="Max"
+                aria-label={'Maximum expected humidity ' + s.mac}
+                value={s.humidity_max ?? ''}
+                oninput={(e) => {
+                  const raw = e.currentTarget.value.trim()
+                  s.humidity_max = raw === '' ? null : Number(raw)
+                }}
+              />
+            </div>
+          </div>
+
+          <p class="dialog-note">
+            Expected ranges guide AI analysis only. Recording thresholds stay separate.
+          </p>
+        </div>
+      </div>
+
+      <footer class="dialog-foot">
+        <button
+          type="button"
+          class="link"
+          onclick={() => {
+            s.location_type = ''
+            s.description = ''
+            s.temp_min = null
+            s.temp_max = null
+            s.humidity_min = null
+            s.humidity_max = null
+            s.movement_expected = null
+          }}
+        >
+          Clear context
+        </button>
+        <button type="button" class="primary" onclick={closeEditor}>Done</button>
+      </footer>
+    </div>
+  </div>
+{/if}
 {#if error || notice}<button
     class="toast"
     class:error={!!error}
@@ -698,6 +1015,159 @@
     height: 17px;
     margin: 0;
     min-height: 0;
+  }
+  .mac-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .sensor-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .edit-context-btn.configured {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--tint);
+  }
+  .context-line {
+    color: var(--accent);
+    font-size: 12px;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 44ch;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgba(8, 12, 10, 0.62);
+    backdrop-filter: blur(3px);
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+  .context-dialog {
+    width: min(100%, 520px);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+    display: grid;
+  }
+  .dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--grid);
+  }
+  .dialog-title {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+  .dialog-title h2 {
+    font-size: 17px;
+    overflow-wrap: anywhere;
+  }
+  .dialog-title small {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .dialog-body {
+    padding: 18px 22px;
+    display: grid;
+    gap: 18px;
+  }
+  .dialog-section {
+    display: grid;
+    gap: 14px;
+  }
+  .dialog-section + .dialog-section {
+    padding-top: 16px;
+    border-top: 1px solid var(--grid);
+  }
+  .dialog-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .label-row small {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .range-group {
+    display: grid;
+    gap: 6px;
+  }
+  .range-label {
+    font-size: 13px;
+    font-weight: 550;
+  }
+  .range-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  .range-sep {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dialog-note {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dialog-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--grid);
+  }
+  .inline-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .inline-check input {
+    width: 17px;
+    height: 17px;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  @media (max-width: 640px) {
+    .modal-backdrop {
+      align-items: end;
+      padding: 0;
+    }
+    .context-dialog {
+      width: 100%;
+      max-height: 90dvh;
+      border-radius: 14px 14px 0 0;
+      border-bottom: 0;
+    }
+    .dialog-pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .gateways {
     list-style: none;

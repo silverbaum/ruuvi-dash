@@ -517,6 +517,7 @@ export interface paths {
                     window?: string;
                     /** @description Browser IANA time zone for local report times. Defaults to UTC. */
                     timezone?: string;
+                    objective?: string;
                 };
                 header?: {
                     "X-CSRF-Token"?: string;
@@ -537,6 +538,392 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Insight"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyze/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Local scope preview without contacting OpenAI */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AnalysisPreview"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyze/visualization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["VisualizationRequest"];
+                };
+            };
+            responses: {
+                /** @description Locally calculated visualization payload */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["VisualizationResponse"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Paginated saved reports */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SavedReportList"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Saved report confirmation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            saved: boolean;
+                        };
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Saved analysis report detail */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SavedReportDetail"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OK"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/reports/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Prune"];
+                };
+            };
+            responses: {
+                /** @description Prune count */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Count"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    a: string;
+                    b: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Local statistical comparison of two saved reports */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportComparison"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analysis/compare/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Explicit AI difference summary for two saved reports */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            analysis: string;
+                            quality: string;
+                            findings: components["schemas"]["Finding"][];
+                        };
                     };
                 };
                 /** @description Error */
@@ -722,6 +1109,13 @@ export interface components {
             position: number;
             hidden: boolean;
             pinned: boolean;
+            location_type?: string;
+            description?: string;
+            temp_min?: number | null;
+            temp_max?: number | null;
+            humidity_min?: number | null;
+            humidity_max?: number | null;
+            movement_expected?: boolean | null;
         };
         Sensor: {
             mac: string;
@@ -768,6 +1162,8 @@ export interface components {
             sensors: components["schemas"]["SensorConfig"][];
             inactive_hours: number;
             archive_days: number;
+            auto_save_analyses?: boolean;
+            analysis_retention?: number;
         };
         Admin: {
             settings: components["schemas"]["Settings"];
@@ -777,6 +1173,7 @@ export interface components {
             bytes: number;
             activity: components["schemas"]["Activity"][];
             gatewayAuthRequired: boolean;
+            reportCount: number;
         };
         Prune: {
             before: number;
@@ -792,6 +1189,10 @@ export interface components {
             ok: boolean;
         };
         Insight: {
+            id?: string;
+            requestId?: string;
+            saved?: boolean;
+            saveError?: string;
             analysis: string;
             findings: components["schemas"]["Finding"][];
             quality: string;
@@ -800,9 +1201,20 @@ export interface components {
             timezone: string;
             /** Format: int64 */
             asOf: number;
+            scope?: components["schemas"]["AnalysisScope"];
+            sensors?: components["schemas"]["SensorRef"][];
+            evidence?: components["schemas"]["EvidenceItem"][];
+            resolvedFindings?: components["schemas"]["ResolvedFinding"][];
+            model?: string;
+            reasoningEffort?: string;
+            promptVersion?: string;
+            schemaVersion?: number;
+            statsVersion?: number;
         };
         Finding: {
             title: string;
+            category?: string;
+            direction?: string;
             /** @enum {string} */
             importance: "unusual" | "noteworthy" | "positive";
             /** @enum {string} */
@@ -810,6 +1222,230 @@ export interface components {
             evidence: string;
             explanation: string | null;
             recommendation: string | null;
+            evidenceIds?: string[];
+            explore?: components["schemas"]["ExploreTarget"] | null;
+            visualization?: components["schemas"]["VisualizationSpec"] | null;
+            recurrence?: components["schemas"]["FindingRecurrence"] | null;
+        };
+        AnalysisSpan: {
+            start: number;
+            end: number;
+            bucket: number;
+            period: number;
+        };
+        AnalysisScope: {
+            start: number;
+            end: number;
+            windowKey: string;
+            sensors?: string[];
+            metrics?: string[];
+            baselineMode: string;
+            baseline?: components["schemas"]["AnalysisSpan"][];
+            timezone: string;
+            objective: string;
+            question?: string;
+            asOf: number;
+        };
+        SensorRef: {
+            id: string;
+            mac: string;
+            name: string;
+            label: string;
+            position: number;
+            locationType?: string;
+            description?: string;
+            tempMin?: number | null;
+            tempMax?: number | null;
+            humidityMin?: number | null;
+            humidityMax?: number | null;
+            movementExpected?: boolean | null;
+        };
+        EvidenceItem: {
+            id: string;
+            kind: string;
+            sensors: string[];
+            sensorMacs: string[];
+            metric: string;
+            start: number;
+            end: number;
+            marker?: number | null;
+            compareStart?: number | null;
+            compareEnd?: number | null;
+            value: number;
+            unit: string;
+            summary: string;
+            occurrences?: number;
+        };
+        ExploreTarget: {
+            sensors: string[];
+            metric: string;
+            start: number;
+            end: number;
+            compareStart?: number | null;
+            compareEnd?: number | null;
+            marker?: number | null;
+            occurrences?: number;
+        };
+        VisualizationSpec: {
+            /** @enum {string} */
+            type: "timeseries" | "baseline_band" | "daily_heatmap" | "difference" | "scatter" | "correlation_matrix" | "time_lag" | "event_timeline" | "range_distribution" | "overnight_cooling" | "coverage" | "period_comparison";
+            metric: string;
+            secondaryMetric?: string | null;
+            sensors: string[];
+            evidenceIds?: string[];
+            title: string;
+            highlight?: string;
+        };
+        FindingRecurrence: {
+            /** @enum {string} */
+            status: "new" | "recurring" | "improving" | "no_longer_observed" | "insufficient_evidence";
+            streak?: number;
+            priorReportId?: string;
+            priorDate?: number;
+            note?: string;
+            history?: string[];
+        };
+        ResolvedFinding: {
+            title: string;
+            category: string;
+            sensors: string[];
+            metric: string;
+            status: string;
+            priorReportId: string;
+            priorDate: number;
+            note: string;
+        };
+        AnalysisPreview: {
+            scope: components["schemas"]["AnalysisScope"];
+            sensors: components["schemas"]["SensorRef"][];
+            coverage: components["schemas"]["Coverage"][];
+            missingSensors?: string[];
+            evidenceCount: number;
+            payloadBytes: number;
+            durationSecs: number;
+            model: string;
+            effort: string;
+            willSave: boolean;
+            isAdmin: boolean;
+            recordOnChange: boolean;
+            aiAvailable: boolean;
+        };
+        VisualizationRequest: {
+            type: string;
+            metric: string;
+            secondaryMetric?: string;
+            mode?: string;
+            sensors?: string[];
+            start: number;
+            end: number;
+            compareMode?: string;
+            compareStart?: number | null;
+            compareEnd?: number | null;
+            timezone?: string;
+            highlight?: string;
+            highlightStart?: number | null;
+            highlightEnd?: number | null;
+            reportId?: string;
+        };
+        VisualizationResponse: {
+            type: string;
+            metric: string;
+            secondaryMetric?: string;
+            mode?: string;
+            unit: string;
+            secondaryUnit?: string;
+            timezone: string;
+            start: number;
+            end: number;
+            highlight?: string;
+            highlightStart?: number | null;
+            highlightEnd?: number | null;
+            sensors: {
+                mac: string;
+                name: string;
+                label: string;
+                position: number;
+                locationType?: string;
+                tempMin?: number | null;
+                tempMax?: number | null;
+                humidityMin?: number | null;
+                humidityMax?: number | null;
+            }[];
+            expired: boolean;
+            note?: string;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        SavedReportSummary: {
+            id: string;
+            createdAt: number;
+            focusStart: number;
+            focusEnd: number;
+            timezone: string;
+            objective: string;
+            question?: string;
+            windowKey: string;
+            model: string;
+            reasoningEffort: string;
+            analysis: string;
+            sensorCount: number;
+            sensors?: string[];
+            noteworthyCount: number;
+            unusualCount: number;
+            positiveCount: number;
+            deviation: boolean;
+        };
+        SavedReportList: {
+            items: components["schemas"]["SavedReportSummary"][];
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        SavedReportDetail: components["schemas"]["Insight"] & {
+            createdAt: number;
+            dataExpired: boolean;
+        };
+        ReportComparison: {
+            reportA: components["schemas"]["SavedReportDetail"];
+            reportB: components["schemas"]["SavedReportDetail"];
+            compatible: boolean;
+            warnings: string[];
+            sharedSensors: {
+                mac: string;
+                label: string;
+                tempMeanA?: number | null;
+                tempMeanB?: number | null;
+                tempMeanDelta?: number | null;
+                tempSdA?: number | null;
+                tempSdB?: number | null;
+                tempSdDelta?: number | null;
+                humMeanA?: number | null;
+                humMeanB?: number | null;
+                humMeanDelta?: number | null;
+                overnightA?: number | null;
+                overnightB?: number | null;
+                overnightDelta?: number | null;
+                tempOutsidePctA?: number | null;
+                tempOutsidePctB?: number | null;
+                humOutsidePctA?: number | null;
+                humOutsidePctB?: number | null;
+                eventsPerDayA: number;
+                eventsPerDayB: number;
+                eventsPerDayDelta: number;
+                coverageA: number;
+                coverageB: number;
+                coverageDelta: number;
+            }[];
+            onlyInA?: string[];
+            onlyInB?: string[];
+            findingDiffs: {
+                category: string;
+                sensor: string;
+                status: string;
+                titleA?: string;
+                titleB?: string;
+            }[];
         };
         Coverage: {
             sensor: string;

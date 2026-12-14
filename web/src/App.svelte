@@ -3,6 +3,7 @@
   import {
     LayoutGrid,
     ChartSpline,
+    Sparkles,
     Settings2,
     Sun,
     Moon,
@@ -11,6 +12,7 @@
     Radio,
     RefreshCw,
     FlaskConical,
+    ArrowLeft,
   } from '@lucide/svelte'
   import Waiting from './Waiting.svelte'
   import {
@@ -24,32 +26,47 @@
     type Schema,
     type Series,
   } from './data'
+  import type { AnalyzeDraft, ExploreDeepLink } from './analysis'
   import Acceleration from './Acceleration.svelte'
   import Card from './Card.svelte'
   import Chart from './Chart.svelte'
   import Settings from './Settings.svelte'
   import Analysis from './Analysis.svelte'
-  const pages = [
+  import AnalysisPage from './AnalysisPage.svelte'
+  const allPages = [
     { url: '/', name: 'Overview', icon: LayoutGrid },
     { url: '/explore', name: 'Explore', icon: ChartSpline },
+    { url: '/analysis', name: 'Analysis', icon: Sparkles },
     { url: '/settings', name: 'Settings', icon: Settings2 },
   ]
   const current = () =>
     location.pathname === '/explore'
       ? 1
-      : ['/settings', '/supersecretadmin'].includes(location.pathname)
+      : location.pathname === '/analysis'
         ? 2
-        : 0
+        : ['/settings', '/supersecretadmin'].includes(location.pathname)
+          ? 3
+          : 0
   let page = $state(current())
   let focus = $state('')
+  let deepLink = $state<ExploreDeepLink | null>(null)
+  let analyzeDraft = $state<AnalyzeDraft | null>(null)
+  let overviewInsight = $state<Schema['Insight'] | undefined>(undefined)
+  let overviewAnalysisOpen = $state(false)
+  let studioReport = $state<Schema['Insight'] | undefined>(undefined)
+  let studioReportExpired = $state(false)
   let dark = $state(true)
   let collapsed = $state(false)
   let connected = $state(false)
   let error = $state('')
   let overview = $state<Schema['Overview']>()
+  let signedIn = $derived(Boolean(overview?.csrf))
+  let visibleNav = $derived(
+    allPages.map((item, index) => ({ ...item, index })).filter((item) => item.index !== 2 || signedIn),
+  )
   let now = $state(nowSeconds())
   let demo = $state(false)
-  let demoVisible = $derived(demo && page !== 2)
+  let demoVisible = $derived(demo && page !== 3)
   let sparks = $state<Series>({})
   let data = $derived(demo ? preview(now - 86400, now, 'temperature') : null)
   let allSensors = $derived(data?.sensors ?? overview?.sensors ?? [])
@@ -64,6 +81,13 @@
   $effect(() => {
     if (!groups.inactive.length) inactive = false
   })
+  $effect(() => {
+    if (!signedIn) {
+      studioReport = undefined
+      studioReportExpired = false
+      analyzeDraft = null
+    }
+  })
   function switchTab(event: KeyboardEvent) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
@@ -77,11 +101,35 @@
   )
   let latest = $derived(Math.max(0, ...sensors.map((s) => s.latest?.time ?? 0)))
   function go(index: number, mac = '') {
+    if (index === 2 && !signedIn) {
+      index = 3
+    }
     if (index === 0) inactive = false
+    if (index !== 1) deepLink = null
     focus = mac
     page = index
-    history.pushState({}, '', pages[index].url)
+    history.pushState({}, '', allPages[index].url)
     window.scrollTo(0, 0)
+  }
+  function openFindingInExplore(target: ExploreDeepLink) {
+    focus = ''
+    deepLink = target
+    page = 1
+    history.pushState({ fromAnalysis: target.returnTo }, '', '/explore')
+    window.scrollTo(0, 0)
+  }
+  function returnFromExplore() {
+    const dest = deepLink?.returnTo === 'overview' || !signedIn ? 0 : 2
+    deepLink = null
+    page = dest
+    if (dest === 0) overviewAnalysisOpen = true
+    history.pushState({}, '', allPages[dest].url)
+    window.scrollTo(0, 0)
+  }
+  function startAnalyzeFromExplore(d: AnalyzeDraft) {
+    if (!signedIn) return
+    analyzeDraft = d
+    go(2)
   }
   let queue = Promise.resolve()
   let queued = false
@@ -152,6 +200,8 @@
     }, 15000)
     const back = () => {
       page = current()
+      if (page === 0 && overviewInsight) overviewAnalysisOpen = true
+      if (page !== 1) deepLink = null
       focus = ''
     }
     window.addEventListener('popstate', back)
@@ -175,7 +225,7 @@
   })
 </script>
 
-<svelte:head><title>{pages[page].name} · Ruuvi Dash</title></svelte:head>
+<svelte:head><title>{allPages[page].name} · Ruuvi Dash</title></svelte:head>
 <div class="shell" class:collapsed>
   <header class="rail">
     <a
@@ -191,23 +241,23 @@
       <span>Ruuvi Dash</span>
     </a>
     <nav aria-label="Main">
-      {#each pages as p, i}
+      {#each visibleNav as p}
         <a
           href={p.url}
-          class:active={page === i}
+          class:active={page === p.index}
           aria-label={p.name}
           title={p.name}
-          aria-current={page === i ? 'page' : undefined}
+          aria-current={page === p.index ? 'page' : undefined}
           onclick={(e) => {
             e.preventDefault()
-            go(i)
+            go(p.index)
           }}
         >
           <p.icon size={18} /><span>{p.name}</span>
         </a>
       {/each}
     </nav>
-    {#if directory.length && (page !== 2 || !demo)}
+    {#if directory.length && (page !== 3 || !demo)}
       <div class="directory">
         <h2>{demo ? 'Demo sensors' : 'Sensors'}</h2>
         {#each directory as sensor (sensor.mac)}
@@ -256,7 +306,7 @@
     {#if error}<div class="notice error" role="alert">
         {error}<button class="link" onclick={refresh}><RefreshCw size={15} />Retry</button>
       </div>{/if}
-    {#if page === 2}
+    {#if page === 3}
       {#if overview}
         <Settings
           {overview}
@@ -267,6 +317,44 @@
             go(1, mac)
           }}
         />
+      {/if}
+    {:else if page === 2}
+      {#if overview}
+        {#if signedIn}
+          <AnalysisPage
+            {overview}
+            sensors={allSensors}
+            {now}
+            {demo}
+            bind:draft={analyzeDraft}
+            bind:activeReport={studioReport}
+            bind:activeReportExpired={studioReportExpired}
+            onViewExplore={openFindingInExplore}
+            onGoSettings={() => go(3)}
+          />
+        {:else}
+          <div class="heading">
+            <div>
+              <h1>Analysis</h1>
+              <p>Sign in as an administrator to open the analysis workspace.</p>
+            </div>
+          </div>
+          <div class="empty panel">
+            <Sparkles size={28} />
+            <h2>Sign in required</h2>
+            {#if overview.enabled}
+              <p>
+                Analysis, saved reports, and sensor context are only available to signed-in
+                administrators.
+              </p>
+              <button class="primary" onclick={() => go(3)}>Sign in under Settings</button>
+            {:else}
+              <p>Set <code>RUUVIDASH_PASSWORD</code> on the server to enable administrator sign-in.</p>
+            {/if}
+          </div>
+        {/if}
+      {:else if !error}
+        <p>Fetching readings…</p>
       {/if}
     {:else}
       <div class="heading">
@@ -323,8 +411,25 @@
         {#if !page && !showingInactive && overview?.enabled && !demo}<Analysis
             csrf={overview.csrf}
             available={overview.ai}
+            bind:insight={overviewInsight}
+            bind:open={overviewAnalysisOpen}
+            onViewExplore={openFindingInExplore}
+            onOpenStudio={signedIn ? () => go(2) : undefined}
           />{/if}
       </div>
+      {#if page === 1 && deepLink}
+        <div class="notice finding-banner">
+          <span>
+            Investigating finding: <strong>{deepLink.title}</strong>
+            {#if deepLink.occurrences && deepLink.occurrences > 1}
+              <small> · Representative example ({deepLink.occurrences} occurrences)</small>
+            {/if}
+          </span>
+          <button type="button" class="link" onclick={returnFromExplore}>
+            <ArrowLeft size={15} />Back to analysis
+          </button>
+        </div>
+      {/if}
       {#if !overview}
         {#if !error}<p>Fetching readings…</p>{/if}
       {:else if !allSensors.length}
@@ -372,6 +477,9 @@
               {end}
               explore={page === 1}
               expand={() => go(1)}
+              deepLink={page === 1 ? deepLink : null}
+              canAnalyze={signedIn}
+              onAnalyzeRange={startAnalyzeFromExplore}
             />
             {#if !page}<Acceleration {sensors} {now} stale={overview.stale} />{/if}
           {/if}

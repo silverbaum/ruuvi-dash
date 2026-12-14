@@ -26,6 +26,9 @@
     inspect,
     pin,
     primary = false,
+    selecting = false,
+    selection = null,
+    onSelectDrag,
   }: {
     metric: Metric
     active: Sensor[]
@@ -38,7 +41,11 @@
     inspect: (time: number | null) => void
     pin: (time: number) => void
     primary?: boolean
+    selecting?: boolean
+    selection?: Period | null
+    onSelectDrag?: (start: number, end: number) => void
   } = $props()
+  let dragAnchor = $state<number | null>(null)
   let width = $state(700)
   let ticks = $derived(width < 500 ? 3 : 6)
   const duration = (p: Period) => p.end - p.start
@@ -97,6 +104,34 @@
   let refTime = $derived(
     reference && fraction != null ? reference.start + (fraction * duration(reference)) / 100 : null,
   )
+  function handleDown(e: PointerEvent) {
+    const t = pointer(e)
+    if (selecting && onSelectDrag) {
+      e.preventDefault()
+      ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+      dragAnchor = t
+      onSelectDrag(t, t)
+      return
+    }
+    pin(t)
+  }
+  function handleMove(e: PointerEvent) {
+    const t = pointer(e)
+    if (selecting && dragAnchor != null && onSelectDrag) {
+      onSelectDrag(Math.min(dragAnchor, t), Math.max(dragAnchor, t))
+      return
+    }
+    inspect(t)
+  }
+  function handleUp() {
+    dragAnchor = null
+  }
+  let selLeft = $derived(
+    selection ? Math.max(0, Math.min(100, x(Math.min(selection.start, selection.end), period))) : null,
+  )
+  let selRight = $derived(
+    selection ? Math.max(0, Math.min(100, x(Math.max(selection.start, selection.end), period))) : null,
+  )
 </script>
 
 <div class="lane" class:lead={primary}>
@@ -115,13 +150,18 @@
   </div>
   <div
     class:plot={primary}
+    class:selecting
     class="surface"
     bind:clientWidth={width}
     role="group"
     aria-label={metricLabels[metric] + ' timeline'}
-    onpointermove={(e) => inspect(pointer(e))}
-    onpointerleave={() => inspect(null)}
-    onpointerdown={(e) => pin(pointer(e))}
+    onpointermove={handleMove}
+    onpointerleave={() => {
+      dragAnchor = null
+      inspect(null)
+    }}
+    onpointerdown={handleDown}
+    onpointerup={handleUp}
   >
     {#each Array(primary ? 5 : 3) as _, i}
       {@const part = i / (primary ? 4 : 2)}
@@ -158,6 +198,14 @@
           vector-effect="non-scaling-stroke"
         />{/each}
     </svg>
+    {#if selLeft != null && selRight != null && selRight > selLeft}
+      <div
+        class="range-shade"
+        style:left={selLeft + '%'}
+        style:width={selRight - selLeft + '%'}
+        aria-hidden="true"
+      ></div>
+    {/if}
     {#if !lines.some((r) => r.path) && !dashed.some((r) => r.path)}<span class="none">
         No readings in this range
       </span>{/if}
@@ -215,6 +263,18 @@
   }
   .surface.plot {
     height: 150px;
+  }
+  .surface.selecting {
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .range-shade {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-inline: 1.5px solid var(--accent);
+    pointer-events: none;
   }
   .time-tick {
     top: calc(100% + 7px);

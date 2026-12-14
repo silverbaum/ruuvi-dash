@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -16,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/silverbaum/ruuvi-dash/internal/db"
 )
@@ -135,10 +139,71 @@ func (a *app) logout(w http.ResponseWriter, _ *http.Request) error {
 	return respond(w, map[string]bool{"ok": true})
 }
 
+type optField[T any] struct {
+	Set   bool
+	Valid bool
+	Value T
+}
+
+func (o *optField[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		o.Valid = false
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return err
+	}
+	o.Valid = true
+	o.Value = v
+	return nil
+}
+
+func (o optField[T]) MarshalJSON() ([]byte, error) {
+	if !o.Valid {
+		return []byte("null"), nil
+	}
+	return json.Marshal(o.Value)
+}
+
+type sensorConfig struct {
+	Mac              string            `json:"mac"`
+	Name             string            `json:"name"`
+	Position         int64             `json:"position"`
+	Hidden           bool              `json:"hidden"`
+	Pinned           bool              `json:"pinned"`
+	LocationType     optField[string]  `json:"location_type"`
+	Description      optField[string]  `json:"description"`
+	TempMin          optField[float64] `json:"temp_min"`
+	TempMax          optField[float64] `json:"temp_max"`
+	HumidityMin      optField[float64] `json:"humidity_min"`
+	HumidityMax      optField[float64] `json:"humidity_max"`
+	MovementExpected optField[bool]    `json:"movement_expected"`
+}
+
+func toSensorConfig(s db.Sensor) sensorConfig {
+	return sensorConfig{
+		Mac:              s.Mac,
+		Name:             s.Name,
+		Position:         s.Position,
+		Hidden:           s.Hidden,
+		Pinned:           s.Pinned,
+		LocationType:     optField[string]{Set: true, Valid: true, Value: s.LocationType},
+		Description:      optField[string]{Set: true, Valid: true, Value: s.Description},
+		TempMin:          optField[float64]{Set: true, Valid: s.TempMin.Valid, Value: s.TempMin.Float64},
+		TempMax:          optField[float64]{Set: true, Valid: s.TempMax.Valid, Value: s.TempMax.Float64},
+		HumidityMin:      optField[float64]{Set: true, Valid: s.HumidityMin.Valid, Value: s.HumidityMin.Float64},
+		HumidityMax:      optField[float64]{Set: true, Valid: s.HumidityMax.Valid, Value: s.HumidityMax.Float64},
+		MovementExpected: optField[bool]{Set: true, Valid: s.MovementExpected.Valid, Value: s.MovementExpected.Bool},
+	}
+}
+
 type settings struct {
 	db.ConfigureParams
-	Gateways []string    `json:"gateways"`
-	Sensors  []db.Sensor `json:"sensors"`
+	Gateways []string       `json:"gateways"`
+	Sensors  []sensorConfig `json:"sensors"`
 }
 
 type gatewayStatus struct {
@@ -155,6 +220,7 @@ func editableConfig(c db.Config) db.ConfigureParams {
 		RecordIntervalSeconds: c.RecordIntervalSeconds, RecordOnChange: c.RecordOnChange,
 		MaxIntervalSeconds: c.MaxIntervalSeconds, TemperatureChange: c.TemperatureChange,
 		HumidityChange: c.HumidityChange, PressureChange: c.PressureChange, AccelerationChange: c.AccelerationChange,
+		AutoSaveAnalyses: c.AutoSaveAnalyses, AnalysisRetention: c.AnalysisRetention,
 	}
 }
 
@@ -180,6 +246,10 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	reportCount, err := a.VisibleAnalysisReportCount(ctx)
+	if err != nil {
+		return err
+	}
 	var size int64
 	for _, suffix := range []string{"", "-wal"} {
 		if st, e := os.Stat(a.path + suffix); e == nil {
@@ -198,16 +268,40 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 		}
 		status[i] = gatewayStatus{Mac: g.Mac, LastPost: g.LastPost, LastAuthorization: lastAuth}
 	}
-	cfg := settings{editableConfig(c), allowed, sensors}
+	sensorConfigs := make([]sensorConfig, len(sensors))
+	for i, s := range sensors {
+		sensorConfigs[i] = toSensorConfig(s)
+	}
+	cfg := settings{editableConfig(c), allowed, sensorConfigs}
 	return respond(w, map[string]any{
 		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
-		"gatewayAuthRequired": a.gatewayAuthorization != "",
+		"gatewayAuthRequired": a.gatewayAuthorization != "", "reportCount": reportCount,
 	})
 }
 
+func resolveNullFloat(opt optField[float64], existing sql.NullFloat64) (sql.NullFloat64, error) {
+	if !opt.Set {
+		return existing, nil
+	}
+	if !opt.Valid {
+		return sql.NullFloat64{}, nil
+	}
+	if math.IsNaN(opt.Value) || math.IsInf(opt.Value, 0) {
+		return sql.NullFloat64{}, problem{400, "Expected range bounds must be finite numbers"}
+	}
+	return sql.NullFloat64{Float64: opt.Value, Valid: true}, nil
+}
+
 func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	currentCfg, err := a.Settings(ctx)
+	if err != nil {
+		return err
+	}
 	var x settings
 	x.RecordIntervalSeconds = -1
+	x.AutoSaveAnalyses = currentCfg.AutoSaveAnalyses
+	x.AnalysisRetention = currentCfg.AnalysisRetention
 	if err := decode(r, &x); err != nil {
 		return err
 	}
@@ -225,6 +319,7 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		return problem{400, "Change thresholds must be at least 0.000001"}
 	}
 	if x.Stale < 0 || x.Stale > 31536000 || x.Retention < 1 || x.Retention > 3650 ||
+		x.AnalysisRetention < 1 || x.AnalysisRetention > 3650 ||
 		len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {
 		return problem{400, "Check the settings and try again"}
 	}
@@ -237,7 +332,6 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return problem{400, "Invalid reasoning effort"}
 	}
-	ctx := r.Context()
 	tx, err := a.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -276,7 +370,71 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if len(s.Name) > 160 {
 			return problem{400, "Sensor name too long"}
 		}
-		n, err := q.EditSensor(ctx, db.EditSensorParams{Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned})
+		cur, err := q.GetSensor(ctx, s.Mac)
+		if errors.Is(err, sql.ErrNoRows) {
+			return problem{400, "Unknown sensor"}
+		}
+		if err != nil {
+			return err
+		}
+		locType := cur.LocationType
+		if s.LocationType.Set {
+			if s.LocationType.Valid {
+				locType = strings.TrimSpace(s.LocationType.Value)
+			} else {
+				locType = ""
+			}
+		}
+		if utf8.RuneCountInString(locType) > 64 {
+			return problem{400, "Location type must be at most 64 characters"}
+		}
+		desc := cur.Description
+		if s.Description.Set {
+			if s.Description.Valid {
+				desc = strings.TrimSpace(s.Description.Value)
+			} else {
+				desc = ""
+			}
+		}
+		if utf8.RuneCountInString(desc) > 500 {
+			return problem{400, "Sensor description must be at most 500 characters"}
+		}
+		tempMin, err := resolveNullFloat(s.TempMin, cur.TempMin)
+		if err != nil {
+			return err
+		}
+		tempMax, err := resolveNullFloat(s.TempMax, cur.TempMax)
+		if err != nil {
+			return err
+		}
+		if tempMin.Valid && tempMax.Valid && tempMin.Float64 > tempMax.Float64 {
+			return problem{400, "Minimum expected temperature cannot exceed maximum"}
+		}
+		humMin, err := resolveNullFloat(s.HumidityMin, cur.HumidityMin)
+		if err != nil {
+			return err
+		}
+		humMax, err := resolveNullFloat(s.HumidityMax, cur.HumidityMax)
+		if err != nil {
+			return err
+		}
+		if (humMin.Valid && (humMin.Float64 < 0 || humMin.Float64 > 100)) ||
+			(humMax.Valid && (humMax.Float64 < 0 || humMax.Float64 > 100)) {
+			return problem{400, "Expected humidity must be between 0 and 100%"}
+		}
+		if humMin.Valid && humMax.Valid && humMin.Float64 > humMax.Float64 {
+			return problem{400, "Minimum expected humidity cannot exceed maximum"}
+		}
+		moveExp := cur.MovementExpected
+		if s.MovementExpected.Set {
+			moveExp = sql.NullBool{Bool: s.MovementExpected.Value, Valid: s.MovementExpected.Valid}
+		}
+		n, err := q.EditSensor(ctx, db.EditSensorParams{
+			Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned,
+			LocationType: locType, Description: desc,
+			TempMin: tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
+			MovementExpected: moveExp,
+		})
 		if err != nil {
 			return err
 		}
@@ -296,12 +454,25 @@ func (a *app) forget(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &x); err != nil {
 		return err
 	}
-	n, err := a.ForgetSensor(r.Context(), x.Mac)
+	ctx := r.Context()
+	tx, err := a.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := a.WithTx(tx)
+	n, err := q.ForgetSensor(ctx, x.Mac)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
 		return problem{409, "Only known sensors with no retained readings can be forgotten"}
+	}
+	if err := q.InvalidateReportsForSensor(ctx, x.Mac); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})

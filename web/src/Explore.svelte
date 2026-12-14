@@ -2,8 +2,10 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { Sparkles } from '@lucide/svelte'
   import { label, metricLabels, format, units, type Metric, type Sensor } from './data'
   import {
+    dateInput,
     describe,
     domain,
     eventLabels,
@@ -16,6 +18,7 @@
     type Period,
     type Tracks,
   } from './explore'
+  import type { AnalyzeDraft } from './analysis'
   import EventLog from './EventLog.svelte'
   import TimelinePlot from './TimelinePlot.svelte'
   import Summary from './Summary.svelte'
@@ -31,6 +34,9 @@
     demo,
     stale,
     rangeKey,
+    initialMarker = null,
+    canAnalyze = false,
+    onAnalyzeRange,
   }: {
     active: Sensor[]
     available: Set<string>
@@ -41,6 +47,9 @@
     demo: boolean
     stale: number
     rangeKey: string
+    initialMarker?: number | null
+    canAnalyze?: boolean
+    onAnalyzeRange?: (draft: AnalyzeDraft) => void
   } = $props()
   let tracks = $state.raw<Tracks>({})
   let prior = $state.raw<Tracks>({})
@@ -90,9 +99,69 @@
   let bounds = $derived(domain(stats, metric))
   let hasBaseline = $derived(active.some((s) => getTrack(prior, s)?.stats[metric]))
   let folded = $state(false)
+  let selecting = $state(false)
+  let rangeSelection = $state<Period | null>(null)
+  let selFromInput = $state('')
+  let selToInput = $state('')
   let previousKey = ''
+  let lastAppliedMarker = $state<number | null>(null)
   let playbackPanel = $state<HTMLDivElement>()
   let timelinePanel = $state<HTMLDivElement>()
+
+  $effect(() => {
+    if (
+      initialMarker != null &&
+      initialMarker !== lastAppliedMarker &&
+      initialMarker >= period.start &&
+      initialMarker <= period.end
+    ) {
+      lastAppliedMarker = initialMarker
+      markerVisible = true
+      playbackTime = initialMarker
+    }
+  })
+
+  function syncSelectionInputs(sel: Period | null) {
+    rangeSelection = sel
+    if (sel) {
+      selFromInput = dateInput(sel.start)
+      selToInput = dateInput(sel.end)
+    } else {
+      selFromInput = ''
+      selToInput = ''
+    }
+  }
+
+  function handleSelectDrag(a: number, b: number) {
+    if (a === b) {
+      // Touch / click two-endpoint fallback: if an existing single anchor exists, form range.
+      if (rangeSelection && rangeSelection.start === rangeSelection.end) {
+        syncSelectionInputs({
+          start: Math.min(rangeSelection.start, a),
+          end: Math.max(rangeSelection.start, a),
+        })
+      } else {
+        syncSelectionInputs({ start: a, end: a })
+      }
+      return
+    }
+    syncSelectionInputs({ start: Math.min(a, b), end: Math.max(a, b) })
+  }
+
+  function submitRangeToAnalysis() {
+    if (!onAnalyzeRange || demo) return
+    const target = rangeSelection && rangeSelection.end > rangeSelection.start ? rangeSelection : period
+    onAnalyzeRange({
+      windowKey: 'custom',
+      start: Math.floor(target.start),
+      end: Math.floor(target.end),
+      sensors: active.map((s) => s.mac),
+      metrics: [...new Set(['temperature', 'humidity', 'pressure', 'dewPoint', metric])],
+      compareMode: reference ? 'custom' : 'previous',
+      compareStart: reference ? Math.floor(reference.start) : undefined,
+      compareEnd: reference ? Math.floor(reference.end) : undefined,
+    })
+  }
   function clearMarker() {
     hover = null
     markerVisible = false
@@ -198,10 +267,99 @@
     <div class="panel timeline" bind:this={timelinePanel}>
       <div class="heading-row">
         <h2>Timeline</h2>
-        <button class="link" aria-expanded={!folded} onclick={() => (folded = !folded)}>
-          {folded ? 'Show linked charts' : 'Single chart'}
-        </button>
+        <div class="timeline-actions">
+          {#if onAnalyzeRange && canAnalyze}
+            <button
+              type="button"
+              class="secondary range-btn"
+              class:active={selecting}
+              disabled={demo}
+              title={demo ? 'Analysis is unavailable for demo data' : 'Select a time range to analyze'}
+              aria-pressed={selecting}
+              onclick={() => {
+                selecting = !selecting
+                if (selecting && !rangeSelection) {
+                  syncSelectionInputs({ start: period.start, end: period.end })
+                }
+              }}
+            >
+              <Sparkles size={14} />{selecting ? 'Exit selection' : 'Analyze range'}
+            </button>
+          {/if}
+          <button class="link" aria-expanded={!folded} onclick={() => (folded = !folded)}>
+            {folded ? 'Show linked charts' : 'Single chart'}
+          </button>
+        </div>
       </div>
+      {#if selecting && onAnalyzeRange && !demo}
+        <div class="range-bar" role="region" aria-label="Analyze range selection">
+          <p>
+            Drag across any synchronized chart, tap two endpoints, or enter exact timestamps. Selecting a
+            range makes zero AI requests.
+          </p>
+          <div class="range-inputs">
+            <label>
+              Selection start
+              <input
+                type="datetime-local"
+                bind:value={selFromInput}
+                onchange={() => {
+                  const s = Math.floor(Date.parse(selFromInput) / 1000)
+                  const e = Math.floor(Date.parse(selToInput) / 1000)
+                  if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+                    rangeSelection = { start: s, end: e }
+                  }
+                }}
+              />
+            </label>
+            <label>
+              Selection end
+              <input
+                type="datetime-local"
+                bind:value={selToInput}
+                onchange={() => {
+                  const s = Math.floor(Date.parse(selFromInput) / 1000)
+                  const e = Math.floor(Date.parse(selToInput) / 1000)
+                  if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+                    rangeSelection = { start: s, end: e }
+                  }
+                }}
+              />
+            </label>
+          </div>
+          <div class="range-actions">
+            <button
+              type="button"
+              class="link"
+              onclick={() => syncSelectionInputs({ start: period.start, end: period.end })}
+            >
+              Use displayed period
+            </button>
+            {#if selected}
+              <button
+                type="button"
+                class="link"
+                onclick={() =>
+                  syncSelectionInputs({
+                    start: Math.max(period.start, selected!.start - 1800),
+                    end: Math.min(period.end, selected!.time + 3600),
+                  })}
+              >
+                Use selected event
+              </button>
+            {/if}
+            <button type="button" class="link" onclick={() => syncSelectionInputs(null)}>Reset</button>
+            <button
+              type="button"
+              class="primary review-btn"
+              disabled={!rangeSelection || rangeSelection.end <= rangeSelection.start}
+              onclick={submitRangeToAnalysis}
+            >
+              Review &amp; analyze
+            </button>
+          </div>
+        </div>
+      {/if}
       {#if reference}
         <div class="key">
           <span>{stamp(period.start)} – {stamp(period.end)}</span><span>
@@ -252,6 +410,9 @@
           inspect={(t) => (hover = t)}
           {pin}
           primary={i === 0}
+          {selecting}
+          selection={selecting ? rangeSelection : null}
+          onSelectDrag={handleSelectDrag}
         />
       {/each}
     </div>
@@ -311,6 +472,57 @@
   }
   .heading-row {
     justify-content: space-between;
+  }
+  .timeline-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .range-btn {
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+  .range-btn.active {
+    background: var(--tint);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .range-bar {
+    margin-top: 10px;
+    padding: 12px 14px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    display: grid;
+    gap: 10px;
+  }
+  .range-bar p {
+    margin: 0;
+  }
+  .range-inputs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .range-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .review-btn {
+    margin-left: auto;
+    min-height: 34px;
+    padding: 0 13px;
+    font-size: 12px;
+  }
+  @media (max-width: 600px) {
+    .range-inputs {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .selection,
   .key,

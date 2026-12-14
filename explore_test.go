@@ -102,7 +102,7 @@ func TestTimelineBoundsAndSuppression(t *testing.T) {
 	if len(track.Samples) > 480 || len(track.Frames) > 480+2*eventLimit || track.Stats["acceleration"].Count != 1201 {
 		t.Fatal("unbounded playback or dropped samples")
 	}
-	d := detector{timeline: &timeline{}, lastAlert: map[string]int64{}}
+	d := newExploreDetector(&timeline{})
 	if !d.alert("cooling", 1, 100, -2) || d.alert("cooling", 100, 110, -2) || !d.alert("humidity", 100, 110, 15) || !d.alert("cooling", 399, 400, -3) {
 		t.Fatal("cooldown must be per event type")
 	}

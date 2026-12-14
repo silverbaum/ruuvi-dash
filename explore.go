@@ -69,25 +69,43 @@ const eventLimit = 200
 
 type detector struct {
 	*timeline
-	last      observation
-	warm, dry []moment
-	lastAlert map[string]int64
+	ed        eventDetector
 	frameSlot int64
 }
 
+func newExploreDetector(t *timeline) detector {
+	d := detector{timeline: t}
+	d.ed = newEventDetector(func(e event, prev, curr observation) {
+		if e.Kind == "motion" || e.Kind == "rotation" {
+			if prev.complete() {
+				e.poses = append(e.poses, prev.frame())
+			}
+			if curr.complete() {
+				e.poses = append(e.poses, curr.frame())
+			}
+		}
+		if len(d.Events) < eventLimit {
+			d.Events = append(d.Events, e)
+		} else {
+			d.Events[d.Omitted%eventLimit] = e
+			d.Omitted++
+		}
+	})
+	return d
+}
+
 func (d *detector) alert(kind string, from, at int64, amount float64) bool {
-	if previous, ok := d.lastAlert[kind]; ok && kind != "gap" && at-previous < 300 {
-		return false
+	if d.ed.lastAlert == nil {
+		d.ed = newEventDetector(func(e event, _, _ observation) {
+			if len(d.Events) < eventLimit {
+				d.Events = append(d.Events, e)
+			} else {
+				d.Events[d.Omitted%eventLimit] = e
+				d.Omitted++
+			}
+		})
 	}
-	d.lastAlert[kind] = at
-	e := event{Kind: kind, Start: from, Time: at, Amount: amount}
-	if len(d.Events) < eventLimit {
-		d.Events = append(d.Events, e)
-	} else {
-		d.Events[d.Omitted%eventLimit] = e
-		d.Omitted++
-	}
-	return true
+	return d.ed.emit(kind, from, at, amount, observation{}, observation{})
 }
 
 // Retain candidate extremes over ten minutes. A gap breaks continuity.
@@ -102,48 +120,10 @@ func candidates(q []moment, p moment) []moment {
 }
 
 func (d *detector) inspect(p observation, start, step, gap int64) {
-	last := d.last
-	if last.Time >= 0 && p.Time-last.Time > gap {
-		d.alert("gap", last.Time, p.Time, float64(p.Time-last.Time))
-		d.warm = nil
-		d.dry = nil
-		last = observation{}
-	}
-	d.warm = candidates(d.warm, moment{p.Time, p.Temperature})
-	d.dry = candidates(d.dry, moment{p.Time, -p.Humidity})
-	if delta := p.Temperature - d.warm[0].v; delta <= -2 && d.alert("cooling", d.warm[0].t, p.Time, delta) {
-		d.warm = d.warm[len(d.warm)-1:]
-	}
-	if delta := p.Humidity + d.dry[0].v; delta >= 10 && d.alert("humidity", d.dry[0].t, p.Time, delta) {
-		d.dry = d.dry[len(d.dry)-1:]
-	}
+	d.ed.inspect(p, gap)
 	if p.complete() {
 		current := p.frame()
-		n := current.norm()
-		moved := false
-		if n < 0.8 || n > 1.2 {
-			if !last.complete() || math.Abs(last.frame().norm()-1) <= 0.2 {
-				moved = d.alert("motion", p.Time, p.Time, n)
-			}
-		} else if last.complete() {
-			prev := last.frame()
-			m := prev.norm()
-			if m >= 0.85 && m <= 1.15 && n >= 0.85 && n <= 1.15 {
-				cosine := (prev.X*current.X + prev.Y*current.Y + prev.Z*current.Z) / (m * n)
-				angle := math.Acos(max(-1, min(1, cosine))) * 180 / math.Pi
-				if angle >= 25 {
-					moved = d.alert("rotation", prev.Time, p.Time, angle)
-				}
-			}
-		}
 		slot := (p.Time - start) / step
-		if moved {
-			e := &d.Events[(len(d.Events)+d.Omitted-1)%eventLimit]
-			if last.complete() {
-				e.poses = append(e.poses, last.frame())
-			}
-			e.poses = append(e.poses, current)
-		}
 		if len(d.Frames) > 0 && slot == d.frameSlot {
 			d.Frames[len(d.Frames)-1] = current
 		} else {
@@ -151,7 +131,6 @@ func (d *detector) inspect(p observation, start, step, gap int64) {
 		}
 		d.frameSlot = slot
 	}
-	d.last = p
 }
 
 var channels = []string{"temperature", "humidity", "pressure", "dewPoint", "accelX", "accelY", "accelZ", "acceleration"}
@@ -206,8 +185,8 @@ func (s *store) explore(ctx context.Context, start, end, now int64) (map[string]
 			return
 		}
 		flush()
-		if until := min(end, now); until >= start && until-d.last.Time > gap {
-			d.alert("gap", d.last.Time, until, float64(until-d.last.Time))
+		if until := min(end, now); until >= start && d.ed.last.Time >= 0 && until-d.ed.last.Time > gap {
+			d.alert("gap", d.ed.last.Time, until, float64(until-d.ed.last.Time))
 		}
 		for _, v := range d.Stats {
 			v.SD = math.Sqrt(max(0, v.m2/float64(v.Count)))
@@ -236,10 +215,10 @@ func (s *store) explore(ctx context.Context, start, end, now int64) (map[string]
 			current = mac
 			t := &timeline{Samples: []latestReading{}, Stats: map[string]*distribution{}, Frames: []frame{}, Events: []event{}}
 			result[mac] = t
-			d = detector{last: observation{point: point{Time: -1}}, timeline: t, lastAlert: map[string]int64{}}
+			d = newExploreDetector(t)
 		}
 		if p.Time < start {
-			d.last.Time = p.Time
+			d.ed.last.Time = p.Time
 			continue
 		}
 		if (p.Time-start)/step != (first-start)/step {

@@ -78,7 +78,8 @@ func (q *Queries) AddGateway(ctx context.Context, mac string) error {
 const configure = `-- name: Configure :exec
 UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
     temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
-    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=? WHERE id=1
+    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=?,
+    auto_save_analyses=?, analysis_retention=? WHERE id=1
 `
 
 type ConfigureParams struct {
@@ -96,6 +97,8 @@ type ConfigureParams struct {
 	Site                  string  `json:"site"`
 	Model                 string  `json:"model"`
 	Effort                string  `json:"effort"`
+	AutoSaveAnalyses      bool    `json:"auto_save_analyses"`
+	AnalysisRetention     int64   `json:"analysis_retention"`
 }
 
 func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
@@ -114,8 +117,22 @@ func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 		arg.Site,
 		arg.Model,
 		arg.Effort,
+		arg.AutoSaveAnalyses,
+		arg.AnalysisRetention,
 	)
 	return err
+}
+
+const deleteAnalysisReport = `-- name: DeleteAnalysisReport :execrows
+DELETE FROM analysis_reports WHERE id = ?
+`
+
+func (q *Queries) DeleteAnalysisReport(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAnalysisReport, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteGateway = `-- name: DeleteGateway :exec
@@ -146,15 +163,24 @@ func (q *Queries) Diagnostics(ctx context.Context) (DiagnosticsRow, error) {
 }
 
 const editSensor = `-- name: EditSensor :execrows
-UPDATE sensors SET name=?, position=?, hidden=?, pinned=? WHERE mac=?
+UPDATE sensors SET name=?, position=?, hidden=?, pinned=?,
+    location_type=?, description=?, temp_min=?, temp_max=?,
+    humidity_min=?, humidity_max=?, movement_expected=? WHERE mac=?
 `
 
 type EditSensorParams struct {
-	Name     string `json:"name"`
-	Position int64  `json:"position"`
-	Hidden   bool   `json:"hidden"`
-	Pinned   bool   `json:"pinned"`
-	Mac      string `json:"mac"`
+	Name             string          `json:"name"`
+	Position         int64           `json:"position"`
+	Hidden           bool            `json:"hidden"`
+	Pinned           bool            `json:"pinned"`
+	LocationType     string          `json:"location_type"`
+	Description      string          `json:"description"`
+	TempMin          sql.NullFloat64 `json:"temp_min"`
+	TempMax          sql.NullFloat64 `json:"temp_max"`
+	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
+	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
+	MovementExpected sql.NullBool    `json:"movement_expected"`
+	Mac              string          `json:"mac"`
 }
 
 func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, error) {
@@ -163,6 +189,13 @@ func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, 
 		arg.Position,
 		arg.Hidden,
 		arg.Pinned,
+		arg.LocationType,
+		arg.Description,
+		arg.TempMin,
+		arg.TempMax,
+		arg.HumidityMin,
+		arg.HumidityMax,
+		arg.MovementExpected,
 		arg.Mac,
 	)
 	if err != nil {
@@ -256,6 +289,155 @@ func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
 	return items, nil
 }
 
+const getAnalysisReportByRequestID = `-- name: GetAnalysisReportByRequestID :one
+SELECT id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key, model, reasoning_effort, prompt_version, schema_version, stats_version, report_json, coverage_json, visualizations_json, evidence_json, request_id, noteworthy_count, unusual_count, positive_count, sensor_count, invalidated FROM analysis_reports WHERE request_id = ?
+`
+
+func (q *Queries) GetAnalysisReportByRequestID(ctx context.Context, requestID string) (AnalysisReport, error) {
+	row := q.db.QueryRowContext(ctx, getAnalysisReportByRequestID, requestID)
+	var i AnalysisReport
+	err := row.Scan(
+		&i.ID,
+		&i.CreatedAt,
+		&i.FocusStart,
+		&i.FocusEnd,
+		&i.BaselineJson,
+		&i.Timezone,
+		&i.Objective,
+		&i.Question,
+		&i.WindowKey,
+		&i.Model,
+		&i.ReasoningEffort,
+		&i.PromptVersion,
+		&i.SchemaVersion,
+		&i.StatsVersion,
+		&i.ReportJson,
+		&i.CoverageJson,
+		&i.VisualizationsJson,
+		&i.EvidenceJson,
+		&i.RequestID,
+		&i.NoteworthyCount,
+		&i.UnusualCount,
+		&i.PositiveCount,
+		&i.SensorCount,
+		&i.Invalidated,
+	)
+	return i, err
+}
+
+const getSensor = `-- name: GetSensor :one
+SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected FROM sensors WHERE mac=?
+`
+
+func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
+	row := q.db.QueryRowContext(ctx, getSensor, mac)
+	var i Sensor
+	err := row.Scan(
+		&i.Mac,
+		&i.Name,
+		&i.Position,
+		&i.Hidden,
+		&i.Pinned,
+		&i.LocationType,
+		&i.Description,
+		&i.TempMin,
+		&i.TempMax,
+		&i.HumidityMin,
+		&i.HumidityMax,
+		&i.MovementExpected,
+	)
+	return i, err
+}
+
+const insertAnalysisReport = `-- name: InsertAnalysisReport :exec
+INSERT INTO analysis_reports(
+    id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key,
+    model, reasoning_effort, prompt_version, schema_version, stats_version,
+    report_json, coverage_json, visualizations_json, evidence_json, request_id,
+    noteworthy_count, unusual_count, positive_count, sensor_count
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+`
+
+type InsertAnalysisReportParams struct {
+	ID                 string `json:"id"`
+	CreatedAt          int64  `json:"created_at"`
+	FocusStart         int64  `json:"focus_start"`
+	FocusEnd           int64  `json:"focus_end"`
+	BaselineJson       string `json:"baseline_json"`
+	Timezone           string `json:"timezone"`
+	Objective          string `json:"objective"`
+	Question           string `json:"question"`
+	WindowKey          string `json:"window_key"`
+	Model              string `json:"model"`
+	ReasoningEffort    string `json:"reasoning_effort"`
+	PromptVersion      string `json:"prompt_version"`
+	SchemaVersion      int64  `json:"schema_version"`
+	StatsVersion       int64  `json:"stats_version"`
+	ReportJson         string `json:"report_json"`
+	CoverageJson       string `json:"coverage_json"`
+	VisualizationsJson string `json:"visualizations_json"`
+	EvidenceJson       string `json:"evidence_json"`
+	RequestID          string `json:"request_id"`
+	NoteworthyCount    int64  `json:"noteworthy_count"`
+	UnusualCount       int64  `json:"unusual_count"`
+	PositiveCount      int64  `json:"positive_count"`
+	SensorCount        int64  `json:"sensor_count"`
+}
+
+func (q *Queries) InsertAnalysisReport(ctx context.Context, arg InsertAnalysisReportParams) error {
+	_, err := q.db.ExecContext(ctx, insertAnalysisReport,
+		arg.ID,
+		arg.CreatedAt,
+		arg.FocusStart,
+		arg.FocusEnd,
+		arg.BaselineJson,
+		arg.Timezone,
+		arg.Objective,
+		arg.Question,
+		arg.WindowKey,
+		arg.Model,
+		arg.ReasoningEffort,
+		arg.PromptVersion,
+		arg.SchemaVersion,
+		arg.StatsVersion,
+		arg.ReportJson,
+		arg.CoverageJson,
+		arg.VisualizationsJson,
+		arg.EvidenceJson,
+		arg.RequestID,
+		arg.NoteworthyCount,
+		arg.UnusualCount,
+		arg.PositiveCount,
+		arg.SensorCount,
+	)
+	return err
+}
+
+const insertAnalysisReportSensor = `-- name: InsertAnalysisReportSensor :exec
+INSERT INTO analysis_report_sensors(report_id, mac, sensor_label) VALUES(?,?,?)
+`
+
+type InsertAnalysisReportSensorParams struct {
+	ReportID    string `json:"report_id"`
+	Mac         string `json:"mac"`
+	SensorLabel string `json:"sensor_label"`
+}
+
+func (q *Queries) InsertAnalysisReportSensor(ctx context.Context, arg InsertAnalysisReportSensorParams) error {
+	_, err := q.db.ExecContext(ctx, insertAnalysisReportSensor, arg.ReportID, arg.Mac, arg.SensorLabel)
+	return err
+}
+
+const invalidateReportsForSensor = `-- name: InvalidateReportsForSensor :exec
+UPDATE analysis_reports SET invalidated = TRUE
+WHERE id IN (SELECT report_id FROM analysis_report_sensors WHERE mac = ?)
+`
+
+func (q *Queries) InvalidateReportsForSensor(ctx context.Context, mac string) error {
+	_, err := q.db.ExecContext(ctx, invalidateReportsForSensor, mac)
+	return err
+}
+
 const latest = `-- name: Latest :one
 SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id, provisional FROM readings WHERE mac=? ORDER BY measured DESC,id DESC LIMIT 1
 `
@@ -346,6 +528,17 @@ func (q *Queries) Preview(ctx context.Context, measured int64) (int64, error) {
 	return count, err
 }
 
+const previewPruneAnalysisReports = `-- name: PreviewPruneAnalysisReports :one
+SELECT count(*) FROM analysis_reports WHERE created_at < ?
+`
+
+func (q *Queries) PreviewPruneAnalysisReports(ctx context.Context, createdAt int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, previewPruneAnalysisReports, createdAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const previousSample = `-- name: PreviousSample :one
 SELECT id, mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, acceleration, tag_id, provisional FROM readings WHERE mac=? AND measured<=? AND NOT provisional
 ORDER BY measured DESC,id DESC LIMIT 1
@@ -384,6 +577,18 @@ DELETE FROM readings WHERE measured < ?
 
 func (q *Queries) Prune(ctx context.Context, measured int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, prune, measured)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const pruneAnalysisReports = `-- name: PruneAnalysisReports :execrows
+DELETE FROM analysis_reports WHERE created_at < ?
+`
+
+func (q *Queries) PruneAnalysisReports(ctx context.Context, createdAt int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneAnalysisReports, createdAt)
 	if err != nil {
 		return 0, err
 	}
@@ -482,7 +687,7 @@ func (q *Queries) RemoveProvisional(ctx context.Context, id int64) error {
 }
 
 const sensors = `-- name: Sensors :many
-SELECT mac, name, position, hidden, pinned FROM sensors ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected FROM sensors ORDER BY position,mac
 `
 
 func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
@@ -500,6 +705,13 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.Position,
 			&i.Hidden,
 			&i.Pinned,
+			&i.LocationType,
+			&i.Description,
+			&i.TempMin,
+			&i.TempMax,
+			&i.HumidityMin,
+			&i.HumidityMax,
+			&i.MovementExpected,
 		); err != nil {
 			return nil, err
 		}
@@ -515,7 +727,7 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 }
 
 const settings = `-- name: Settings :one
-SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_hours, archive_days, last_authorization, record_interval_seconds, record_on_change, max_interval_seconds, temperature_change, humidity_change, pressure_change, acceleration_change FROM config WHERE id=1
+SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_hours, archive_days, last_authorization, record_interval_seconds, record_on_change, max_interval_seconds, temperature_change, humidity_change, pressure_change, acceleration_change, auto_save_analyses, analysis_retention FROM config WHERE id=1
 `
 
 func (q *Queries) Settings(ctx context.Context) (Config, error) {
@@ -541,6 +753,25 @@ func (q *Queries) Settings(ctx context.Context) (Config, error) {
 		&i.HumidityChange,
 		&i.PressureChange,
 		&i.AccelerationChange,
+		&i.AutoSaveAnalyses,
+		&i.AnalysisRetention,
 	)
 	return i, err
+}
+
+const visibleAnalysisReportCount = `-- name: VisibleAnalysisReportCount :one
+SELECT count(*) FROM analysis_reports r
+WHERE NOT r.invalidated
+  AND NOT EXISTS (
+      SELECT 1 FROM analysis_report_sensors ars
+      LEFT JOIN sensors s ON s.mac = ars.mac
+      WHERE ars.report_id = r.id AND (s.mac IS NULL OR s.hidden)
+  )
+`
+
+func (q *Queries) VisibleAnalysisReportCount(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, visibleAnalysisReportCount)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }

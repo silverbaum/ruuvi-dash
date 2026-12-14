@@ -121,21 +121,21 @@ type sensorReport struct {
 	lastEnd, longestGap int64
 }
 
-func (r *sensorReport) include(p point, until int64, spans []span) {
+func (r *sensorReport) include(p point, until int64, spans []analysisSpan) {
 	values := p.values()
 	for _, part := range spans {
-		start, end := max(p.Time, part.start), min(until, part.end)
-		observed := p.Time > part.start && p.Time <= part.end
+		start, end := max(p.Time, part.Start), min(until, part.End)
+		observed := p.Time > part.Start && p.Time <= part.End
 		if end <= start && !observed {
 			continue
 		}
-		if part.period == 0 {
+		if part.Period == 0 {
 			r.longestGap = max(r.longestGap, start-r.lastEnd)
 			r.lastEnd = end
 		}
 		for i, v := range values {
 			if !math.IsNaN(v) {
-				r.group[part.period][i].track(moment{p.Time, v}, start, end, part.bucket, observed)
+				r.group[part.Period][i].track(moment{p.Time, v}, start, end, part.Bucket, observed)
 			}
 		}
 	}
@@ -180,100 +180,703 @@ func (s *stats) write(writer *csv.Writer, label, metric, period string, baseline
 	}
 }
 
-type analysisReport struct {
-	input    string
-	coverage []coverage
+// metricSnapshot captures compact persisted stats for saved report comparisons.
+type metricSnapshot struct {
+	Mean    *float64 `json:"mean,omitempty"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	SD      *float64 `json:"sd,omitempty"`
+	Trend   *float64 `json:"trend,omitempty"`
+	Covered int64    `json:"covered"`
 }
 
+// sensorSnapshot stores compact locally calculated metrics for a sensor in a saved report.
+type sensorSnapshot struct {
+	ID              string                    `json:"id"`
+	Mac             string                    `json:"mac"`
+	Label           string                    `json:"label"`
+	LocationType    string                    `json:"locationType,omitempty"`
+	Focus           map[string]metricSnapshot `json:"focus"`
+	Baseline        map[string]metricSnapshot `json:"baseline,omitempty"`
+	OvernightMean   *float64                  `json:"overnightMean,omitempty"`
+	OvernightNights int                       `json:"overnightNights,omitempty"`
+	TempRange       *rangeEvaluation          `json:"tempRange,omitempty"`
+	HumidityRange   *rangeEvaluation          `json:"humidityRange,omitempty"`
+	EventCounts     map[string]int            `json:"eventCounts,omitempty"`
+	FocusCoverage   float64                   `json:"focusCoverage"`
+	BaseCoverage    float64                   `json:"baselineCoverage"`
+	CoveredSeconds  int64                     `json:"coveredSeconds"`
+}
+
+// reportSnapshot is persisted alongside a saved report to power local report-to-report comparisons.
+type reportSnapshot struct {
+	StatsVersion   int              `json:"statsVersion"`
+	DurationSecs   int64            `json:"durationSeconds"`
+	RecordOnChange bool             `json:"recordOnChange"`
+	Sensors        []sensorSnapshot `json:"sensors"`
+	Evidence       []evidenceItem   `json:"evidence"`
+}
+
+type analysisReport struct {
+	scope       analysisScope
+	input       string
+	coverage    []coverage
+	sensors     []sensorRef
+	sensorByID  map[string]sensorRef
+	sensorByMAC map[string]sensorRef
+	evidence    *evidenceRegistry
+	snapshot    reportSnapshot
+	inputBytes  int
+}
+
+var metricNameByIdx = [4]string{"temperature", "humidity", "pressure", "dewPoint"}
+var metricUnitByIdx = [4]string{"C", "%", "kPa", "C"}
+
+// report preserves the Phase 1 helper signature for existing tests.
 func (s *store) report(ctx context.Context, w window, now int64, cfg db.Config, zone *time.Location) (analysisReport, error) {
-	var report analysisReport
-	spans := w.spans(now)
-	limit := cfg.Stale
-	if limit == 0 {
-		limit = 600
+	windowKey := "week"
+	for k, cand := range windows {
+		if cand == w {
+			windowKey = k
+			break
+		}
 	}
-	rows, err := s.QueryContext(ctx, `SELECT mac,name,measured,temperature,humidity,pressure FROM readings JOIN sensors USING(mac)
- WHERE NOT hidden AND measured>? AND measured<=? ORDER BY mac,measured,id`, spans[0].start-limit, now)
+	sc := analysisScope{
+		Start:        now - w.hours*3600,
+		End:          now,
+		WindowKey:    windowKey,
+		Metrics:      []string{"temperature", "humidity", "pressure", "dewPoint"},
+		BaselineMode: "preset",
+		Timezone:     zone.String(),
+		Zone:         zone,
+		Objective:    "overview",
+		AsOf:         now,
+	}
+	for _, sp := range w.spans(now) {
+		if sp.period == 1 {
+			sc.Baseline = append(sc.Baseline, analysisSpan{Start: sp.start, End: sp.end, Bucket: sp.bucket, Period: 1})
+		}
+	}
+	return s.buildAnalysisReport(ctx, sc, cfg)
+}
+
+func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cfg db.Config) (analysisReport, error) {
+	var report analysisReport
+	report.scope = scope
+	report.sensorByID = map[string]sensorRef{}
+	report.sensorByMAC = map[string]sensorRef{}
+	report.evidence = newEvidenceRegistry()
+
+	// Use a consistent read-only SQLite snapshot for the entire calculation and
+	// release it before returning so no DB transaction is ever held while contacting OpenAI.
+	tx, err := s.beginReadSnapshot(ctx)
 	if err != nil {
 		return report, err
 	}
-	defer rows.Close()
-	var out strings.Builder
-	fmt.Fprintf(&out, "UTC end %s. Local end %s (%s). Focus last %dh. ", clock(now), localClock(now, zone), zone, w.hours)
-	baselineSeconds := (w.lookback - w.hours) * 3600
-	if w.hours == 1 {
-		baselineSeconds = 3 * 3600
-		out.WriteString("Baseline is the same UTC hour on each of the previous three days.\n")
-	} else {
-		fmt.Fprintf(&out, "Baseline is the %dh immediately before the focus.\n", w.lookback-w.hours)
+	defer tx.Rollback()
+	q := s.WithTx(tx)
+
+	scopeSensors, err := loadScopeSensors(ctx, tx, q, scope)
+	if err != nil {
+		return report, err
 	}
-	fmt.Fprintf(&out, "UTC buckets: focus %dm, baseline %dm. Time-weighted means, SD and slopes. Hold up to %ds per reading. Sharp rises/drops span at most 30 minutes. Blank = unavailable.\n", w.focusMinutes, w.baselineMinutes, limit)
+	if len(scopeSensors) == 0 {
+		return report, problem{400, "No visible sensors available for analysis"}
+	}
+
+	limit := cfg.Stale
+	if limit <= 0 {
+		limit = 600
+	}
+	spans := scope.allSpans()
+	earliest := scope.earliestStart()
+	latest := scope.latestEnd()
+
+	// Filter query to the selected MACs if explicit sensor selection was provided.
+	var placeholders []string
+	args := make([]any, 0, len(scopeSensors)+2)
+	for _, sn := range scopeSensors {
+		placeholders = append(placeholders, "?")
+		args = append(args, sn.Mac)
+	}
+	args = append(args, earliest-limit, latest)
+	query := `SELECT mac, measured, temperature, humidity, pressure, accel_x, accel_y, accel_z
+ FROM readings WHERE mac IN (` + strings.Join(placeholders, ",") + `) AND measured > ? AND measured <= ?
+ ORDER BY mac, measured, id`
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return report, err
+	}
+	readingsByMAC := make(map[string][]observation, len(scopeSensors))
+	for rows.Next() {
+		var mac string
+		var obs observation
+		if err := rows.Scan(&mac, &obs.Time, &obs.Temperature, &obs.Humidity, &obs.Pressure, &obs.x, &obs.y, &obs.z); err != nil {
+			rows.Close()
+			return report, err
+		}
+		readingsByMAC[mac] = append(readingsByMAC[mac], obs)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return report, err
+	}
+	rows.Close()
+	// Snapshot read complete; release transaction early.
+	_ = tx.Rollback()
+
+	zone := scope.Zone
+	if zone == nil {
+		zone = time.UTC
+	}
+	focusSeconds := max(int64(1), scope.End-scope.Start)
+	baselineSeconds := scope.baselineTotalSeconds()
+	percent := func(seconds, total int64) float64 {
+		if total <= 0 {
+			return 0
+		}
+		return math.Round(1000*float64(seconds)/float64(total)) / 10
+	}
+
+	// Build header + CSV report.
+	var out strings.Builder
+	fmt.Fprintf(&out, "UTC end %s. Local end %s (%s). Focus %s to %s (%.1fh). ",
+		clock(scope.End), localClock(scope.End, zone), zone,
+		localClock(scope.Start, zone), localClock(scope.End, zone), float64(focusSeconds)/3600)
+	switch {
+	case scope.WindowKey == "hour" && scope.BaselineMode == "preset":
+		out.WriteString("Baseline is the same UTC hour on each of the previous three days.\n")
+	case len(scope.Baseline) == 0:
+		out.WriteString("Baseline: none.\n")
+	case len(scope.Baseline) == 1:
+		fmt.Fprintf(&out, "Baseline is %s to %s (%.1fh).\n",
+			localClock(scope.Baseline[0].Start, zone), localClock(scope.Baseline[0].End, zone),
+			float64(baselineSeconds)/3600)
+	default:
+		fmt.Fprintf(&out, "Baseline spans %d matching periods totaling %.1fh.\n", len(scope.Baseline), float64(baselineSeconds)/3600)
+	}
+	fmt.Fprintf(&out, "UTC buckets: focus %dm, baseline %dm. Time-weighted means, SD and slopes. Hold up to %ds per reading. Sharp rises/drops span at most 30 minutes. Blank = unavailable.\n",
+		scope.focusBucketSeconds()/60, scope.baselineBucketSeconds()/60, limit)
 	if cfg.RecordOnChange {
 		fmt.Fprintf(&out, "Current recording: on change, maximum interval %ds.\n", cfg.MaxIntervalSeconds)
 	} else {
 		fmt.Fprintf(&out, "Current fixed interval: %ds (0 keeps every reading).\n", cfg.RecordIntervalSeconds)
 	}
+	fmt.Fprintf(&out, "Objective: %s. Metrics: %s.\n", scope.Objective, strings.Join(scope.Metrics, ","))
+
 	writer := csv.NewWriter(&out)
 	writer.Write([]string{"site", cfg.Site})
+	if scope.Question != "" {
+		writer.Write([]string{"owner_question", scope.Question})
+	}
+	writer.Write([]string{"sensor_context", "id", "sensor", "location_type", "description", "temp_min_C", "temp_max_C", "humidity_min_pct", "humidity_max_pct", "movement_expected"})
 	writer.Write(append([]string{"latest", "sensor", "at_local"}, metrics...))
 	writer.Write([]string{"coverage", "sensor", "focus_pct", "baseline_pct", "longest_uncovered_focus_seconds", "fresh"})
 	writer.Write([]string{"comparison", "sensor", "metric", "period", "n", "mean", "min", "max", "sd", "trend_per_hour", "delta_mean", "delta_in_baseline_sd", "rise", "from_local", "to_local", "drop", "from_local", "to_local", "covered_seconds"})
 	writer.Write([]string{"bucket", "sensor", "metric", "period", "start_utc", "mean", "min", "max", "covered_seconds", "start_local"})
-	var current, label string
-	var latest point
-	var data sensorReport
-	focusSeconds := w.hours * 3600
-	percent := func(seconds, total int64) float64 { return math.Round(1000*float64(seconds)/float64(total)) / 10 }
-	flush := func() {
-		if current == "" {
-			return
+
+	// Per-sensor computed artifacts for cross-sensor and evidence synthesis.
+	gridStep := crossSensorGridStep(focusSeconds)
+	focusGrids := map[string]sensorGrid{}
+	baseGrids := map[string]sensorGrid{}
+	overnights := map[string]overnightAggregate{}
+	var dailyRows [][]string
+	var overnightRows [][]string
+	var rangeRows [][]string
+	var eventRows [][]string
+	var activeRefs []sensorRef
+
+	for _, sn := range scopeSensors {
+		obs := readingsByMAC[sn.Mac]
+		if len(obs) == 0 {
+			continue
 		}
-		data.include(latest, min(now, latest.Time+limit), spans)
+		var data sensorReport
+		data.lastEnd = scope.Start
+		for i := range obs {
+			if i > 0 {
+				prev := obs[i-1]
+				data.include(prev.point, min(obs[i].Time, prev.Time+limit), spans)
+			}
+		}
+		latest := obs[len(obs)-1]
+		data.include(latest.point, min(scope.End, latest.Time+limit), spans)
+
 		f, b := data.group[0][0], data.group[1][0]
 		if !f.seen && !b.seen {
-			return
+			continue
 		}
-		c := coverage{Sensor: label, Focus: percent(f.seconds, focusSeconds), Baseline: percent(b.seconds, baselineSeconds),
-			LongestGap: max(data.longestGap, now-data.lastEnd), Fresh: now-latest.Time <= cfg.Stale}
-		report.coverage = append(report.coverage, c)
-		writer.Write([]string{"coverage", label, number(c.Focus), number(c.Baseline), strconv.FormatInt(c.LongestGap, 10), strconv.FormatBool(c.Fresh)})
-		if c.Fresh {
-			row := []string{"latest", label, localClock(latest.Time, zone)}
+
+		sid := fmt.Sprintf("s%d", len(activeRefs)+1)
+		ref := makeSensorRef(sid, sn)
+		activeRefs = append(activeRefs, ref)
+		report.sensorByID[sid] = ref
+		report.sensorByMAC[sn.Mac] = ref
+
+		// Write sensor metadata context row.
+		fmtOptFloat := func(p *float64) string {
+			if p == nil {
+				return ""
+			}
+			return strconv.FormatFloat(*p, 'f', 1, 64)
+		}
+		fmtOptBool := func(p *bool) string {
+			if p == nil {
+				return "unknown"
+			}
+			return strconv.FormatBool(*p)
+		}
+		writer.Write([]string{
+			"sensor_context", ref.ID, ref.Label, ref.LocationType, ref.Description,
+			fmtOptFloat(ref.TempMin), fmtOptFloat(ref.TempMax),
+			fmtOptFloat(ref.HumidityMin), fmtOptFloat(ref.HumidityMax),
+			fmtOptBool(ref.MovementExpected),
+		})
+
+		cov := coverage{
+			Sensor:     ref.Label,
+			Focus:      percent(f.seconds, focusSeconds),
+			Baseline:   percent(b.seconds, baselineSeconds),
+			LongestGap: max(data.longestGap, scope.End-data.lastEnd),
+			Fresh:      scope.End-latest.Time <= cfg.Stale && latest.Time <= scope.End,
+		}
+		report.coverage = append(report.coverage, cov)
+		writer.Write([]string{"coverage", ref.Label, number(cov.Focus), number(cov.Baseline), strconv.FormatInt(cov.LongestGap, 10), strconv.FormatBool(cov.Fresh)})
+		if cov.Fresh {
+			row := []string{"latest", ref.Label, localClock(latest.Time, zone)}
 			for _, v := range latest.values() {
 				row = append(row, number(v))
 			}
 			writer.Write(row)
 		}
-		for period, name := range []string{"focus", "baseline"} {
+
+		snap := sensorSnapshot{
+			ID:             ref.ID,
+			Mac:            ref.Mac,
+			Label:          ref.Label,
+			LocationType:   ref.LocationType,
+			Focus:          map[string]metricSnapshot{},
+			Baseline:       map[string]metricSnapshot{},
+			EventCounts:    map[string]int{},
+			FocusCoverage:  cov.Focus,
+			BaseCoverage:   cov.Baseline,
+			CoveredSeconds: f.seconds,
+		}
+
+		for period, pName := range []string{"focus", "baseline"} {
 			for i, metric := range metrics {
-				data.group[period][i].write(writer, label, metric, name, &data.group[1][i], zone)
+				st := &data.group[period][i]
+				st.write(writer, ref.Label, metric, pName, &data.group[1][i], zone)
+				if st.seen {
+					ms := metricSnapshot{Covered: st.seconds}
+					if st.seconds > 0 {
+						m := round2(st.mean)
+						sd := round2(math.Sqrt(max(0, st.m2/float64(st.seconds))))
+						ms.Mean, ms.SD = &m, &sd
+						if st.varianceT > 0 && st.n >= 2 {
+							tr := round2(st.covariance / st.varianceT * 3600)
+							ms.Trend = &tr
+						}
+					}
+					lo, hi := round2(st.lo), round2(st.hi)
+					ms.Min, ms.Max = &lo, &hi
+					if period == 0 {
+						snap.Focus[metricNameByIdx[i]] = ms
+					} else {
+						snap.Baseline[metricNameByIdx[i]] = ms
+					}
+				}
 			}
 		}
-	}
-	for rows.Next() {
-		var p point
-		var id, name string
-		if err := rows.Scan(&id, &name, &p.Time, &p.Temperature, &p.Humidity, &p.Pressure); err != nil {
-			return report, err
+
+		// Register primary metric shift & sharp change evidence items for focus.
+		for i := range 4 {
+			fs, bs := data.group[0][i], data.group[1][i]
+			if fs.seconds > 0 && bs.seconds > 0 {
+				diff := round2(fs.mean - bs.mean)
+				var cmpS, cmpE *int64
+				if len(scope.Baseline) == 1 {
+					cs, ce := scope.Baseline[0].Start, scope.Baseline[0].End
+					cmpS, cmpE = &cs, &ce
+				}
+				report.evidence.add(evidenceItem{
+					Kind:         "metric_shift",
+					Sensors:      []string{ref.ID},
+					SensorMACs:   []string{ref.Mac},
+					Metric:       metricNameByIdx[i],
+					Start:        scope.Start,
+					End:          scope.End,
+					CompareStart: cmpS,
+					CompareEnd:   cmpE,
+					Value:        diff,
+					Unit:         metricUnitByIdx[i],
+					Summary:      fmt.Sprintf("%s %s focus %.2f vs baseline %.2f (delta %+.2f %s)", ref.ID, metricNameByIdx[i], fs.mean, bs.mean, diff, metricUnitByIdx[i]),
+				})
+			}
+			// Register notable 30-min sharp rise or drop.
+			if fs.rise.amount > 0 && ((i == 0 && fs.rise.amount >= 1.5) || (i == 1 && fs.rise.amount >= 8) || (i == 2 && fs.rise.amount >= 0.4)) {
+				m := fs.rise.end
+				report.evidence.add(evidenceItem{
+					Kind:       "sharp_change",
+					Sensors:    []string{ref.ID},
+					SensorMACs: []string{ref.Mac},
+					Metric:     metricNameByIdx[i],
+					Start:      fs.rise.start,
+					End:        fs.rise.end,
+					Marker:     &m,
+					Value:      round2(fs.rise.amount),
+					Unit:       metricUnitByIdx[i],
+					Summary:    fmt.Sprintf("%s %s rose +%.2f %s from %s to %s", ref.ID, metricNameByIdx[i], fs.rise.amount, metricUnitByIdx[i], localClock(fs.rise.start, zone), localClock(fs.rise.end, zone)),
+				})
+			}
+			if fs.drop.amount < 0 && ((i == 0 && fs.drop.amount <= -1.5) || (i == 1 && fs.drop.amount <= -8) || (i == 2 && fs.drop.amount <= -0.4)) {
+				m := fs.drop.end
+				report.evidence.add(evidenceItem{
+					Kind:       "sharp_change",
+					Sensors:    []string{ref.ID},
+					SensorMACs: []string{ref.Mac},
+					Metric:     metricNameByIdx[i],
+					Start:      fs.drop.start,
+					End:        fs.drop.end,
+					Marker:     &m,
+					Value:      round2(fs.drop.amount),
+					Unit:       metricUnitByIdx[i],
+					Summary:    fmt.Sprintf("%s %s dropped %.2f %s from %s to %s", ref.ID, metricNameByIdx[i], fs.drop.amount, metricUnitByIdx[i], localClock(fs.drop.start, zone), localClock(fs.drop.end, zone)),
+				})
+			}
 		}
-		if id != current {
-			flush()
-			current = id
-			label = strings.TrimSpace(name + " [" + id + "]")
-			data = sensorReport{lastEnd: now - focusSeconds}
-		} else {
-			data.include(latest, min(p.Time, latest.Time+limit), spans)
+
+		// Build supported segments for focus and baseline.
+		focusSegs := buildSegments(obs, scope.Start, scope.End, scope.End, limit)
+		var baseSegs []supportedSegment
+		for _, bsp := range scope.Baseline {
+			baseSegs = append(baseSegs, buildSegments(obs, bsp.Start, bsp.End, scope.End, limit)...)
 		}
-		latest = p
+
+		// Build aligned grids for cross-sensor comparisons.
+		focusGrids[ref.Mac] = buildAlignedGrid(focusSegs, scope.Start, scope.End, gridStep)
+		if len(scope.Baseline) == 1 {
+			bDur := scope.Baseline[0].End - scope.Baseline[0].Start
+			baseGrids[ref.Mac] = buildAlignedGrid(baseSegs, scope.Baseline[0].Start, scope.Baseline[0].End, crossSensorGridStep(bDur))
+		}
+
+		// Daily & nighttime summaries (Phase 2.3).
+		if focusSeconds >= 6*3600 {
+			days, nightAgg := computeDailyAndOvernight(focusSegs, scope.Start, scope.End, ref, zone)
+			overnights[ref.Mac] = nightAgg
+			if nightAgg.MeanChange != nil {
+				snap.OvernightMean = nightAgg.MeanChange
+				snap.OvernightNights = nightAgg.Qualifying
+			}
+			// Keep daily summary compact for long ranges (at most 14 most recent days).
+			displayDays := days
+			if len(displayDays) > 14 {
+				displayDays = displayDays[len(displayDays)-14:]
+			}
+			for _, d := range displayDays {
+				dailyRows = append(dailyRows, []string{
+					"daily", ref.ID, d.Date,
+					fmtOptPtr(d.TempMean), fmtOptPtr(d.TempMin), fmtOptPtr(d.TempMax),
+					fmtOptPtr(d.DaytimeTempMean), fmtOptPtr(d.NighttimeTempMean),
+					fmtOptPtr(d.HumidityMean), fmtOptPtr(d.DewPointMean),
+					fmtOptPtr(d.PressureChange), strconv.FormatFloat(d.CoveragePct, 'f', 1, 64),
+					strconv.FormatFloat(d.TempOutsideMins, 'f', 1, 64),
+					strconv.FormatFloat(d.HumidityOutsideMins, 'f', 1, 64),
+				})
+			}
+			if nightAgg.TotalEvaluated > 0 {
+				var repNight *overnightSummary
+				for i := len(nightAgg.Nights) - 1; i >= 0; i-- {
+					if nightAgg.Nights[i].Qualifying {
+						n := nightAgg.Nights[i]
+						repNight = &n
+						break
+					}
+				}
+				var eid string
+				if repNight != nil && nightAgg.MeanChange != nil {
+					m := repNight.LowestTempAt
+					var mp *int64
+					if m > 0 {
+						mp = &m
+					}
+					eid = report.evidence.add(evidenceItem{
+						Kind:        "overnight_cooling",
+						Sensors:     []string{ref.ID},
+						SensorMACs:  []string{ref.Mac},
+						Metric:      "temperature",
+						Start:       repNight.NightStart,
+						End:         repNight.NightEnd,
+						Marker:      mp,
+						Value:       *nightAgg.MeanChange,
+						Unit:        "C",
+						Occurrences: nightAgg.Qualifying,
+						Summary:     fmt.Sprintf("%s overnight temp change mean %+.2f C (%d/%d qualifying nights; latest %s)", ref.ID, *nightAgg.MeanChange, nightAgg.Qualifying, nightAgg.TotalEvaluated, repNight.Date),
+					})
+				}
+				overnightRows = append(overnightRows, []string{
+					"overnight_summary", ref.ID, eid,
+					strconv.Itoa(nightAgg.Qualifying), strconv.Itoa(nightAgg.TotalEvaluated),
+					fmtOptPtr(nightAgg.MeanChange), fmtOptPtr(nightAgg.MedianChange), fmtOptPtr(nightAgg.MeanRatePerHr),
+				})
+				displayNights := nightAgg.Nights
+				if len(displayNights) > 10 {
+					displayNights = displayNights[len(displayNights)-10:]
+				}
+				for _, n := range displayNights {
+					overnightRows = append(overnightRows, []string{
+						"overnight", ref.ID, n.Date,
+						fmtOptPtr(n.EveningTemp), fmtOptPtr(n.MorningTemp), fmtOptPtr(n.TempChange),
+						fmtOptPtr(n.RatePerHour), fmtOptPtr(n.HumidityChange), fmtOptPtr(n.DewPointChange),
+						fmtOptPtr(n.LowestTemp), strconv.FormatFloat(n.CoveragePct, 'f', 1, 64),
+						strconv.FormatBool(n.Qualifying), n.IncompleteReason,
+					})
+				}
+			}
+		}
+
+		// Expected environmental ranges (Phase 2.4).
+		for _, spec := range []struct {
+			metric string
+			lo, hi *float64
+		}{
+			{"temperature", ref.TempMin, ref.TempMax},
+			{"humidity", ref.HumidityMin, ref.HumidityMax},
+		} {
+			fEval := evaluateExpectedRange(focusSegs, focusSeconds, spec.metric, spec.lo, spec.hi, zone)
+			if fEval == nil {
+				continue
+			}
+			if spec.metric == "temperature" {
+				snap.TempRange = fEval
+			} else {
+				snap.HumidityRange = fEval
+			}
+			bEval := evaluateExpectedRange(baseSegs, baselineSeconds, spec.metric, spec.lo, spec.hi, zone)
+			var eid string
+			if fEval.BelowSeconds+fEval.AboveSeconds > 0 {
+				var mp *int64
+				if fEval.LargestExcursionAt > 0 {
+					m := fEval.LargestExcursionAt
+					mp = &m
+				}
+				unit := "C"
+				if spec.metric == "humidity" {
+					unit = "%"
+				}
+				eid = report.evidence.add(evidenceItem{
+					Kind:        "threshold_excursion",
+					Sensors:     []string{ref.ID},
+					SensorMACs:  []string{ref.Mac},
+					Metric:      spec.metric,
+					Start:       scope.Start,
+					End:         scope.End,
+					Marker:      mp,
+					Value:       fEval.PctOutsideCovered,
+					Unit:        "%_time",
+					Occurrences: fEval.ExcursionCount,
+					Summary:     fmt.Sprintf("%s %s outside owner range %.1f%% of covered time (%d excursions, peak %.1f %s beyond limit)", ref.ID, spec.metric, fEval.PctOutsideCovered, fEval.ExcursionCount, fEval.LargestExcursionAmount, unit),
+				})
+			}
+			baseOutsidePct := ""
+			baseOutsideMins := ""
+			if bEval != nil && (bEval.BelowSeconds+bEval.WithinSeconds+bEval.AboveSeconds) > 0 {
+				baseOutsidePct = strconv.FormatFloat(bEval.PctOutsideCovered, 'f', 1, 64)
+				baseOutsideMins = strconv.FormatFloat(float64(bEval.BelowSeconds+bEval.AboveSeconds)/60, 'f', 1, 64)
+			}
+			typHour := ""
+			if fEval.TypicalHour != nil {
+				typHour = fmt.Sprintf("%02d:00", *fEval.TypicalHour)
+			}
+			rangeRows = append(rangeRows, []string{
+				"expected_range", ref.ID, eid, spec.metric,
+				fmtOptFloat(spec.lo), fmtOptFloat(spec.hi),
+				strconv.FormatFloat(float64(fEval.BelowSeconds)/60, 'f', 1, 64),
+				strconv.FormatFloat(float64(fEval.WithinSeconds)/60, 'f', 1, 64),
+				strconv.FormatFloat(float64(fEval.AboveSeconds)/60, 'f', 1, 64),
+				strconv.FormatFloat(float64(fEval.UncoveredSeconds)/60, 'f', 1, 64),
+				strconv.FormatFloat(fEval.PctOutsideCovered, 'f', 1, 64),
+				strconv.Itoa(fEval.ExcursionCount),
+				strconv.FormatFloat(float64(fEval.LongestExcursionSeconds)/60, 'f', 1, 64),
+				strconv.FormatFloat(fEval.LargestExcursionAmount, 'f', 2, 64),
+				typHour, fmtOptPtr(fEval.AvgRecoveryMinutes),
+				baseOutsidePct, baseOutsideMins,
+			})
+		}
+
+		// Shared Explore event integration + recovery calculations (Phase 2.6).
+		focusEvents := detectSensorEvents(obs, scope.Start, scope.End, scope.End, limit, 0)
+		var baseEvents []detectedEvent
+		for _, bsp := range scope.Baseline {
+			baseEvents = append(baseEvents, detectSensorEvents(obs, bsp.Start, bsp.End, scope.End, limit, 1)...)
+		}
+		evSummaries := summarizeEvents(focusEvents, baseEvents, f.seconds, b.seconds, zone)
+		for _, es := range evSummaries {
+			snap.EventCounts[es.Kind] = es.FocusCount
+			var eid string
+			if es.Largest != nil {
+				m := es.Largest.Time
+				metric := "temperature"
+				unit := "C"
+				switch es.Kind {
+				case "humidity":
+					metric, unit = "humidity", "pp"
+				case "motion":
+					metric, unit = "acceleration", "g"
+				case "rotation":
+					metric, unit = "acceleration", "deg"
+				case "gap":
+					metric, unit = "temperature", "s"
+				}
+				eid = report.evidence.add(evidenceItem{
+					Kind:        "event",
+					Sensors:     []string{ref.ID},
+					SensorMACs:  []string{ref.Mac},
+					Metric:      metric,
+					Start:       es.Largest.Start,
+					End:         es.Largest.Time,
+					Marker:      &m,
+					Value:       round2(es.Largest.Amount),
+					Unit:        unit,
+					Occurrences: es.FocusCount,
+					Summary:     fmt.Sprintf("%s %s event (%d in focus; largest %.2f %s at %s)", ref.ID, es.Kind, es.FocusCount, es.Largest.Amount, unit, localClock(es.Largest.Time, zone)),
+				})
+			}
+			typHour := ""
+			if es.TypicalHour != nil {
+				typHour = fmt.Sprintf("%02d:00", *es.TypicalHour)
+			}
+			largestAt := ""
+			largestAmt := ""
+			largestRec := ""
+			if es.Largest != nil {
+				largestAt = localClock(es.Largest.Time, zone)
+				largestAmt = strconv.FormatFloat(es.Largest.Amount, 'f', 2, 64)
+				largestRec = fmtOptPtr(es.Largest.RecoveryMinutes)
+			}
+			eventRows = append(eventRows, []string{
+				"event_summary", ref.ID, eid, es.Kind,
+				strconv.Itoa(es.FocusCount), strconv.Itoa(es.BaselineCount),
+				strconv.FormatFloat(es.FocusPerDay, 'f', 1, 64), fmtOptPtr(es.BaselinePerDay),
+				strconv.Itoa(es.AffectedDays), typHour,
+				strconv.FormatFloat(es.MedianMagnitude, 'f', 2, 64),
+				largestAmt, largestAt, largestRec, fmtOptPtr(es.TypicalRecoveryMinutes),
+				strconv.Itoa(es.MovementFollowedEnvCnt),
+			})
+		}
+
+		// Register coverage gap evidence if a major gap occurred in focus.
+		if cov.LongestGap > limit*3 {
+			report.evidence.add(evidenceItem{
+				Kind:       "coverage_gap",
+				Sensors:    []string{ref.ID},
+				SensorMACs: []string{ref.Mac},
+				Metric:     "temperature",
+				Start:      scope.Start,
+				End:        scope.End,
+				Value:      float64(cov.LongestGap),
+				Unit:       "s",
+				Summary:    fmt.Sprintf("%s longest uncovered focus gap %ds (focus coverage %.1f%%)", ref.ID, cov.LongestGap, cov.Focus),
+			})
+		}
+
+		report.snapshot.Sensors = append(report.snapshot.Sensors, snap)
 	}
-	if err = rows.Err(); err != nil {
-		return report, err
-	}
-	flush()
+
 	if len(report.coverage) == 0 {
 		return report, problem{400, "No readings for this time range"}
 	}
+	report.sensors = activeRefs
+
+	// Write Phase 2 sections cleanly into the report payload.
+	if len(dailyRows) > 0 {
+		writer.Write([]string{"daily", "sensor_id", "date", "temp_mean_C", "temp_min_C", "temp_max_C", "daytime_temp_C", "nighttime_temp_C", "humidity_mean_pct", "dew_point_mean_C", "pressure_change_kPa", "coverage_pct", "temp_outside_min", "humidity_outside_min"})
+		for _, r := range dailyRows {
+			writer.Write(r)
+		}
+	}
+	if len(overnightRows) > 0 {
+		writer.Write([]string{"overnight_summary", "sensor_id", "evidence_id", "qualifying_nights", "evaluated_nights", "mean_change_C", "median_change_C", "mean_rate_C_per_h"})
+		writer.Write([]string{"overnight", "sensor_id", "night_date", "evening_C", "morning_C", "change_C", "rate_C_per_h", "humidity_change_pp", "dew_point_change_C", "lowest_C", "coverage_pct", "qualifying", "note"})
+		for _, r := range overnightRows {
+			writer.Write(r)
+		}
+	}
+	if len(rangeRows) > 0 {
+		writer.Write([]string{"expected_range", "sensor_id", "evidence_id", "metric", "min", "max", "below_min", "within_min", "above_min", "uncovered_min", "pct_outside_covered", "excursions", "longest_excursion_min", "largest_excursion", "typical_hour", "avg_recovery_min", "baseline_pct_outside", "baseline_outside_min"})
+		for _, r := range rangeRows {
+			writer.Write(r)
+		}
+	}
+	if len(eventRows) > 0 {
+		writer.Write([]string{"event_summary", "sensor_id", "evidence_id", "kind", "focus_count", "baseline_count", "focus_per_day", "baseline_per_day", "affected_days", "typical_hour", "median_magnitude", "largest_amount", "largest_at_local", "largest_recovery_min", "typical_recovery_min", "after_movement_count"})
+		for _, r := range eventRows {
+			writer.Write(r)
+		}
+	}
+
+	// Cross-sensor comparisons (Phase 2.5).
+	pairs, totalPairs := computeCrossSensorPairs(activeRefs, focusGrids, baseGrids, overnights, focusSeconds, len(scope.Sensors) > 0, 16)
+	if len(pairs) > 0 {
+		writer.Write([]string{"cross_sensor_meta", "shown_pairs", strconv.Itoa(len(pairs)), "total_pairs", strconv.Itoa(totalPairs)})
+		writer.Write([]string{"cross_sensor", "evidence_id", "sensor_a", "sensor_b", "metric", "mean_diff_a_minus_b", "diff_sd", "baseline_mean_diff", "overnight_diff_C", "shared_nights", "correlation", "change_correlation", "lag_minutes_b_after_a", "lag_correlation", "overlap_pct", "indoor_outdoor"})
+		for _, p := range pairs {
+			unit := "C"
+			if p.Metric == "humidity" {
+				unit = "pp"
+			}
+			eid := report.evidence.add(evidenceItem{
+				Kind:       "cross_sensor",
+				Sensors:    []string{p.SensorA, p.SensorB},
+				SensorMACs: []string{p.MacA, p.MacB},
+				Metric:     p.Metric,
+				Start:      scope.Start,
+				End:        scope.End,
+				Value:      p.MeanDiff,
+				Unit:       unit,
+				Summary:    fmt.Sprintf("%s minus %s %s mean diff %+.2f %s (overlap %.1f%%)", p.SensorA, p.SensorB, p.Metric, p.MeanDiff, unit, p.OverlapPct),
+			})
+			lagMin := ""
+			if p.BestLagMinutes != nil {
+				lagMin = strconv.Itoa(*p.BestLagMinutes)
+			}
+			writer.Write([]string{
+				"cross_sensor", eid, p.SensorA, p.SensorB, p.Metric,
+				strconv.FormatFloat(p.MeanDiff, 'f', 2, 64),
+				strconv.FormatFloat(p.DiffSD, 'f', 2, 64),
+				fmtOptPtr(p.BaselineMeanDiff),
+				fmtOptPtr(p.OvernightDiffChange),
+				strconv.Itoa(p.OvernightSharedNights),
+				fmtOptPtr(p.Correlation),
+				fmtOptPtr(p.ChangeCorrelation),
+				lagMin, fmtOptPtr(p.BestLagCorrelation),
+				strconv.FormatFloat(p.OverlapPct, 'f', 1, 64),
+				strconv.FormatBool(p.IndoorOutdoor),
+			})
+		}
+	}
+
+	// Write compact evidence index so the AI can accurately cite evidence_ids.
+	if len(report.evidence.items) > 0 {
+		writer.Write([]string{"evidence_index", "id", "kind", "sensors", "metric", "summary"})
+		for _, ev := range report.evidence.items {
+			writer.Write([]string{"evidence_index", ev.ID, ev.Kind, strings.Join(ev.Sensors, "+"), ev.Metric, ev.Summary})
+		}
+	}
+
 	writer.Flush()
 	report.input = out.String()
+	report.inputBytes = len(report.input)
+	report.snapshot.StatsVersion = statsVersion
+	report.snapshot.DurationSecs = focusSeconds
+	report.snapshot.RecordOnChange = cfg.RecordOnChange
+	report.snapshot.Evidence = report.evidence.items
 	return report, writer.Error()
+}
+
+func fmtOptPtr(p *float64) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*p, 'f', 2, 64)
 }

@@ -1,34 +1,58 @@
+<!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
+     SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { Sparkles, ChevronDown } from '@lucide/svelte'
   import { api, type Schema } from './data'
-  let { csrf, available }: { csrf: string; available: boolean } = $props()
-  let open = $state(false),
-    busy = $state(false),
+  import {
+    analysisObjectives,
+    browserTimezone,
+    generateRequestId,
+    windowOptions,
+    type ExploreDeepLink,
+    type ObjectiveId,
+  } from './analysis'
+  import AnalysisReport from './AnalysisReport.svelte'
+
+  let {
+    csrf,
+    available,
+    insight = $bindable<Schema['Insight'] | undefined>(undefined),
+    open = $bindable(false),
+    onViewExplore,
+    onOpenStudio,
+  }: {
+    csrf: string
+    available: boolean
+    insight?: Schema['Insight']
+    open?: boolean
+    onViewExplore?: (target: ExploreDeepLink) => void
+    onOpenStudio?: () => void
+  } = $props()
+
+  let busy = $state(false),
     period = $state('week'),
+    objective = $state<ObjectiveId>('overview'),
+    question = $state(''),
     password = $state(''),
     error = $state('')
-  let insight = $state<Schema['Insight']>()
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  function gap(seconds: number) {
-    if (seconds < 60) return seconds + ' s'
-    if (seconds < 3600) return Math.round(seconds / 60) + ' min'
-    return +(seconds / 3600).toFixed(1) + ' h'
-  }
-  const options = [
-    ['hour', 'Last hour', 'the same hour on the previous 3 days'],
-    ['day', 'Last day', 'the previous 6 days'],
-    ['week', 'Last week', 'the previous 3 weeks'],
-    ['month', 'Last 4 weeks', 'the previous 4 weeks'],
-  ]
+
+  const timezone = browserTimezone()
+
   async function run(e: SubmitEvent) {
     e.preventDefault()
+    if (busy) return
     busy = true
     error = ''
     insight = undefined
     try {
+      const form = new URLSearchParams()
+      if (!csrf) form.set('password', password)
+      if (objective !== 'overview') form.set('objective', objective)
+      if (question.trim()) form.set('question', question.trim())
+      form.set('request_id', generateRequestId())
       insight = await api<Schema['Insight']>(
         '/analyze?' + new URLSearchParams({ window: period, timezone }),
-        new URLSearchParams(csrf ? {} : { password }),
+        form,
         csrf,
       )
     } catch (e) {
@@ -53,7 +77,15 @@
           disabled={busy}
           onchange={() => (insight = undefined)}
         >
-          {#each options as opt}<option value={opt[0]}>{opt[1]}</option>{/each}
+          {#each windowOptions as opt}<option value={opt.key}>{opt.label}</option>{/each}
+        </select>
+        <select
+          aria-label="Analysis objective"
+          bind:value={objective}
+          disabled={busy}
+          onchange={() => (insight = undefined)}
+        >
+          {#each analysisObjectives as obj}<option value={obj.id}>{obj.label}</option>{/each}
         </select>
         {#if !csrf}<input
             aria-label="Password"
@@ -64,166 +96,49 @@
             bind:value={password}
           />{/if}
         <button class="primary" disabled={busy}>{busy ? 'Analyzing…' : 'Analyze'}</button>
+        {#if onOpenStudio}
+          <button type="button" class="link studio-link" onclick={onOpenStudio}>
+            Open full analysis
+          </button>
+        {/if}
       </form>
+      {#if objective === 'custom' || question}
+        <label class="custom-q">
+          Question
+          <input
+            type="text"
+            maxlength="1000"
+            required={objective === 'custom'}
+            placeholder="Ask about overnight cooling, room differences, humidity recovery…"
+            bind:value={question}
+            disabled={busy}
+          />
+        </label>
+      {/if}
       <p>
-        Compare with {options.find((o) => o[0] === period)?.[2]}. Sends sensor summaries and your time
-        zone ({timezone}) to OpenAI.
+        Compare with {windowOptions.find((o) => o.key === period)?.baseline}. Sends sensor summaries and
+        your time zone ({timezone}) to OpenAI.
       </p>
       {#if error}<p role="alert">{error}</p>{/if}
       {#if insight}
-        <section class="result" aria-live="polite" aria-label="Analysis report">
-          <div class="report-meta">
-            <strong>{options.find((o) => o[0] === period)?.[1]}</strong>
-            <span>{new Date(insight.asOf * 1000).toLocaleString()} · {insight.timezone}</span>
-          </div>
-          <p class="lead">{insight.analysis}</p>
-          {#each insight.findings as finding, index}
-            <details open={index === 0}>
-              <summary>
-                <span
-                  class="importance"
-                  class:unusual={finding.importance === 'unusual'}
-                  class:positive={finding.importance === 'positive'}
-                >
-                  {finding.importance}
-                </span>
-                <strong>{finding.title}</strong>
-                <ChevronDown size={16} />
-              </summary>
-              <div class="evidence">
-                <p>{finding.evidence}</p>
-                {#if finding.explanation}
-                  <p><strong>Possible explanation</strong> {finding.explanation}</p>
-                {/if}
-                {#if finding.recommendation}
-                  <p><strong>Suggested check</strong> {finding.recommendation}</p>
-                {/if}
-                <span class="confidence">{finding.confidence} confidence in this observation</span>
-              </div>
-            </details>
-          {/each}
-          <details class="coverage">
-            <summary><strong>Data coverage</strong><ChevronDown size={16} /></summary>
-            <p>
-              Percentages show how much time the readings represent. Each reading counts until the next
-              one or the freshness limit.
-            </p>
-            <ul>
-              {#each insight.coverage as sensor}
-                <li>
-                  <strong>{sensor.sensor}</strong>
-                  {#if !sensor.fresh}<span class="unusual">Stale at analysis time</span>{/if}
-                  <span>Selected period {sensor.focus}%</span>
-                  <span>Baseline {sensor.baseline}%</span>
-                  <span>Longest gap {gap(sensor.longestGap)}</span>
-                </li>
-              {/each}
-            </ul>
-          </details>
-          <p>{insight.quality}</p>
-        </section>
+        <AnalysisReport
+          {insight}
+          periodLabel={windowOptions.find((o) => o.key === period)?.label ?? ''}
+          {csrf}
+          returnTo="overview"
+          {onViewExplore}
+        />
       {/if}
     {:else}<p>Set OPENAI_API_KEY on the server to enable on-demand comparisons.</p>{/if}
   </div>
 {/if}
 
 <style>
-  .result {
-    overflow-wrap: anywhere;
-    border-top: 1px solid var(--line);
-    padding-top: 18px;
+  .custom-q {
+    margin-top: 10px;
   }
-  .report-meta,
-  summary,
-  li {
-    display: flex;
-    align-items: center;
-    gap: 6px 12px;
-    flex-wrap: wrap;
-  }
-  .report-meta,
-  .confidence,
-  li {
-    color: var(--muted);
+  .studio-link {
+    margin-left: auto;
     font-size: 13px;
-  }
-  .result strong,
-  .lead,
-  .evidence p:first-child {
-    color: var(--ink);
-  }
-  .lead {
-    margin: 10px 0 18px;
-    font-size: 16px;
-  }
-  details {
-    border-top: 1px solid var(--grid);
-  }
-  summary {
-    cursor: pointer;
-    list-style: none;
-    padding: 13px 0;
-  }
-  summary::-webkit-details-marker {
-    display: none;
-  }
-  summary strong {
-    flex: 1;
-    min-width: 0;
-  }
-  summary :global(svg) {
-    color: var(--muted);
-  }
-  details[open] summary :global(svg) {
-    transform: rotate(180deg);
-  }
-  .importance,
-  .confidence {
-    display: inline-block;
-  }
-  .importance::first-letter,
-  .confidence::first-letter {
-    text-transform: uppercase;
-  }
-  .importance {
-    font-size: 13px;
-    color: var(--accent);
-    min-width: 7em;
-    font-weight: 600;
-  }
-  .unusual {
-    color: var(--danger);
-  }
-  .positive {
-    color: var(--green);
-  }
-  .evidence {
-    display: grid;
-    gap: 8px;
-    padding-bottom: 16px;
-  }
-  .evidence strong {
-    margin-right: 5px;
-  }
-  ul {
-    padding: 0;
-    list-style: none;
-  }
-  li {
-    padding: 8px 0;
-  }
-  li strong {
-    margin-right: auto;
-  }
-  @media (max-width: 600px) {
-    .importance {
-      width: 100%;
-    }
-    li strong {
-      width: 100%;
-    }
-    .result p {
-      margin-top: 0;
-    }
   }
 </style>
