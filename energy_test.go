@@ -1931,9 +1931,11 @@ func TestTimingCountsOnlyHeatingAndPreheatsCloseToThePeak(t *testing.T) {
 	}
 	recoveryC := 90.0 / 10 * 1.255
 	skipped := adv.Peaks[0].EstKWh * adv.Peaks[0].AvgC / 100
-	reheat := capC * (11 - *coast.EndIndoorC) * recoveryC / 100
-	if math.Abs(*coast.SavingEur-(skipped-*coast.PreheatKWh**coast.PreheatAvgC/100-reheat)) > 1e-8 {
-		t.Fatalf("saving %.3f is not the skipped peak heat minus pre-heat and reheat", *coast.SavingEur)
+	preheat := *coast.PreheatKWh * *coast.PreheatAvgC / 100
+	buyBackAll := skipped - preheat - capC*(11-*coast.EndIndoorC)*recoveryC/100
+	if *coast.SavingEur <= buyBackAll || *coast.SavingEur >= skipped-preheat {
+		t.Fatalf("saving %.3f must beat buying all the heat back (%.3f) without exceeding the skipped heat (%.3f)",
+			*coast.SavingEur, buyBackAll, skipped-preheat)
 	}
 	if *coast.PreheatKWh < capC**coast.PreheatDeltaC {
 		t.Fatalf("pre-heat %.2f kWh is less than the %.2f kWh stored", *coast.PreheatKWh, capC**coast.PreheatDeltaC)
@@ -2086,5 +2088,52 @@ func TestMeterMergeBlamesOnlyTheNewFile(t *testing.T) {
 	}
 	if _, c := mergeMeterRanges(legacy, []parsedMeterRow{{Start: 1800, End: 2700}}); c == nil || c[0] != 1800 || c[1] != 0 {
 		t.Fatalf("missed a new row inside an earlier stored hour: %v", c)
+	}
+}
+
+func TestCoastSavingCountsHeatNeverBoughtBack(t *testing.T) {
+	const ua, capC, tOut, hold, floor, priceC = 0.2, 6.0, -10.0, 20.0, 10.0, 100.0
+	tau := capC / ua
+	holdKWh := ua * (hold - tOut) * 0.25
+	slots := make([]energyPriceSlot, 64)
+	heat := make([]slotHeat, len(slots))
+	for i := range slots {
+		slots[i] = energyPriceSlot{Start: int64(i) * 900, End: int64(i+1) * 900, AllInC: priceC}
+		heat[i] = slotHeat{kwh: holdKWh, holdC: hold}
+	}
+	in := timingInput{Model: thermalModel{UAKWPerK: ua, CapacityKWhPerK: floatPtr(capC)}}
+	const coastEnd = 15
+
+	skipped, end := coastSkippedEur(slots[:coastEnd+1], heat[:coastEnd+1], hold, tOut, tau, floor, ua)
+	if want := coastIndoorTemp(hold, tOut, 4, tau); math.Abs(end-want) > 1e-9 {
+		t.Fatalf("4 h coast ends at %.3f °C, want %.3f", end, want)
+	}
+	hours := float64(coastEnd+1) / 4
+	lowerLossKWh := ua*(hold-tOut)*(hours-tau*(1-math.Exp(-hours/tau))) + ua*(hold-end)*0.25
+	net := (skipped - reheatEur(slots, heat, coastEnd, end, in, priceC)) / priceC * 100
+	if math.Abs(net-lowerLossKWh)/lowerLossKWh > 0.01 {
+		t.Fatalf("net saving %.2f kWh, want the %.2f kWh the cooler building did not lose", net, lowerLossKWh)
+	}
+
+	in.Config.MaxHeatKw = sql.NullFloat64{Float64: holdKWh/0.25 + 0.5, Valid: true}
+	for i := coastEnd + 1; i < len(slots); i++ {
+		slots[i].AllInC = priceC + float64(i-coastEnd)*10
+	}
+	uncapped := reheatEur(slots, heat, coastEnd, end, timingInput{Model: in.Model}, priceC)
+	capped := reheatEur(slots, heat, coastEnd, end, in, priceC)
+	if capped <= uncapped {
+		t.Fatalf("a small heater reheats into rising prices: %.3f € should exceed %.3f €", capped, uncapped)
+	}
+	if owed := reheatEur(slots[:coastEnd+3], heat[:coastEnd+3], coastEnd, end, in, 1000); owed <= capped {
+		t.Fatalf("heat still owed at the horizon end must be priced: %.3f € vs %.3f €", owed, capped)
+	}
+
+	for i := range slots {
+		slots[i].AllInC = priceC
+	}
+	floorSkipped, floored := coastSkippedEur(slots[:48], heat[:48], hold, tOut, tau, 18, ua)
+	floorHoldKWh := ua * (18 - tOut) * 0.25
+	if floored != 18 || floorSkipped >= 48*(holdKWh-floorHoldKWh/2)*priceC/100 {
+		t.Fatalf("a 12 h coast must hold the 18 °C floor and buy heat for it: %.2f °C, %.2f €", floored, floorSkipped)
 	}
 }
