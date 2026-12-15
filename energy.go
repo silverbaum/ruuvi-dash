@@ -58,6 +58,9 @@ type energyRuntime struct {
 	lastForecastLat  float64
 	lastForecastLon  float64
 	hasForecastPos   bool
+	// Settled station months fetched once with gaps; refetching them every poll
+	// cannot fill an outage.
+	patchyChunks map[[2]int64]bool
 }
 
 type plannedStay struct {
@@ -617,7 +620,7 @@ const maxForecastAge = 12 * 3600
 
 // saveForecastTx stores a forecast only if the configuration still asks for it at the
 // coordinates it was fetched for, so a slow fetch cannot overwrite a newer location.
-func (s *store) saveForecastTx(ctx context.Context, fetchedFor db.EnergyConfig, rows []db.WeatherForecast, cutoff int64) error {
+func (s *store) saveForecastTx(ctx context.Context, fetchedFor db.EnergyConfig, rows []db.WeatherForecast) error {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -638,9 +641,6 @@ func (s *store) saveForecastTx(ctx context.Context, fetchedFor db.EnergyConfig, 
 		if err := q.InsertForecast(ctx, db.InsertForecastParams(r)); err != nil {
 			return err
 		}
-	}
-	if err := q.DeleteOldForecast(ctx, cutoff); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -775,7 +775,7 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 					a.energy.lastForecastErr = fmt.Sprintf("Weather forecast unavailable: %v", err)
 					a.energyMu.Unlock()
 					log.Printf("energy FMI forecast: %v", err)
-				} else if err := a.saveForecastTx(ctx, cfg, rows, now.Unix()-2*86400); err != nil {
+				} else if err := a.saveForecastTx(ctx, cfg, rows); err != nil {
 					if !errors.Is(err, errForecastMoved) {
 						log.Printf("energy forecast save: %v", err)
 					}
@@ -1035,6 +1035,9 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 	forecastErr := a.energy.lastForecastErr
 	obsErr := a.energy.observationError
 	a.energyMu.Unlock()
+	if cfg.ForecastSource != "fmi" {
+		forecastErr, obsErr = "", ""
+	}
 
 	return respond(w, adminEnergyResponse{
 		ResolvedStation:  nullIntPtr(cfg.ResolvedStation),
@@ -1161,7 +1164,8 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	resolved := ptrNullInt(body.StationID)
-	if old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude) {
+	moved := old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude)
+	if moved {
 		if err := q.ClearForecast(ctx); err != nil {
 			return err
 		}
@@ -1216,7 +1220,7 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	if body.Enabled {
-		if old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude) {
+		if moved {
 			a.energyMu.Lock()
 			a.energy.hasForecastPos = false
 			a.energyMu.Unlock()

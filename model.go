@@ -550,7 +550,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	forecastErr := a.energy.lastForecastErr
 	switch {
 	case cfg.ForecastSource != "fmi":
-		forecastRows = nil
+		forecastRows, forecastErr = nil, ""
 	case len(forecastRows) > 0 && now-forecastIssuedAt > maxForecastAge:
 		forecastRows = nil
 		forecastErr = strings.TrimSpace(forecastErr + " The weather forecast is more than 12 hours old, so it is not used.")
@@ -1191,7 +1191,7 @@ func aggregateDailySamples(hours []hourlyJoin, unoccupiedTempC float64) ([]daily
 			KWh:       sumKWh * scale,
 			MeanTout:  mOut,
 			MeanTin:   mIn,
-			DeltaTin:  dTin,
+			DeltaTin:  dTin * scale,
 			HasIndoor: hasIn,
 			Hours:     hs,
 		})
@@ -1291,6 +1291,13 @@ func reachedCap(d dailySample, capKW *float64, baseKWh float64) bool {
 
 // predictDailyWithLag explains past days from measured indoor temperatures, which
 // already show any time the heaters fell short, so each hour is simply capped.
+// Buildings cool with time constants of hours to weeks; beyond this range a fitted
+// heat capacity is noise in the daily temperature changes.
+const (
+	minTauHours = 2.0
+	maxTauHours = 500.0
+)
+
 func predictDailyWithLag(m thermalModel, lagByHour map[int64]float64, days []dailySample, opts fitOptions) []float64 {
 	unocc, occ := normalizeSetpoints(opts.UnoccupiedTempC, opts.OccupiedTempC)
 	preds := make([]float64, len(days))
@@ -1533,7 +1540,7 @@ func prepareFold(hours []hourlyJoin, raw []dailySample, opts fitOptions, indices
 							if days[i].HasIndoor {
 								row = append(row, f.occHours[i])
 							} else {
-								row = append(row, 0)
+								row = append(row, 24.0*pVec[k])
 							}
 						}
 						if incC {
@@ -1580,7 +1587,7 @@ func prepareFold(hours []hourlyJoin, raw []dailySample, opts fitOptions, indices
 					var capC *float64
 					if incC {
 						cVal := beta[idx]
-						if cVal > 0.1 && cVal < 500 {
+						if tau := cVal / ua; cVal > 0.1 && cVal < 500 && tau >= minTauHours && tau <= maxTauHours {
 							capC = &cVal
 						} else {
 							return fittedModelSpec{}, false
@@ -1707,11 +1714,12 @@ func prepareFold(hours []hourlyJoin, raw []dailySample, opts fitOptions, indices
 						continue
 					}
 					if f.dtOcc[i]-f.dtUnocc[i] < 24.0 {
+						newP[k] = pi
 						continue
 					}
 					cntM++
 					mu0 := 24.0*max(0.0, spec.BaseKW) + max(0.0, spec.UAKWPerK*f.dtUnocc[i]+extra*f.coldUnocc[i]-spec.SolarGainKWPerKWM2*irrad24[i])
-					mu1 := 24.0*max(0.0, spec.BaseKW) + max(0.0, spec.UAKWPerK*f.dtOcc[i]+extra*f.coldOcc[i]-spec.SolarGainKWPerKWM2*irrad24[i])
+					mu1 := 24.0*(max(0.0, spec.BaseKW)+max(0.0, spec.OccKW)) + max(0.0, spec.UAKWPerK*f.dtOcc[i]+extra*f.coldOcc[i]-spec.SolarGainKWPerKWM2*irrad24[i])
 					d0 := min(math.Abs(ySub[k]-mu0)/sigma, 3.0)
 					d1 := min(math.Abs(ySub[k]-mu1)/sigma, 3.0)
 					ll0 := math.Log(max(1e-6, 1.0-pi)) - 0.5*d0*d0
@@ -2344,6 +2352,9 @@ func (a *app) roleMACs(ctx context.Context) (outdoor []string, indoor []string, 
 		return nil, nil, err
 	}
 	for _, s := range sensors {
+		if s.Hidden {
+			continue
+		}
 		switch s.Role {
 		case "outdoor":
 			outdoor = append(outdoor, s.Mac)

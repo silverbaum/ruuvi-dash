@@ -32,7 +32,10 @@ func (a *app) stationTemperatures(ctx context.Context, cfg db.EnergyConfig, lo, 
 	return out, nil
 }
 
-var errNoNearbyStation = errors.New("no nearby FMI station reported temperatures")
+var (
+	errNoNearbyStation = errors.New("no nearby FMI station reported temperatures")
+	errStationGaps     = errors.New("FMI station history has gaps")
+)
 
 func (a *app) fmiRequest(ctx context.Context, query string, q url.Values) ([]byte, error) {
 	q.Set("service", "WFS")
@@ -171,9 +174,17 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 		}
 		// Stations miss the odd hour for good. Accept settled chunks at 97%
 		// coverage so those gaps neither refetch nor warn on every poll.
-		expected := (min(hi, end-3600) - lo) / 3600
+		expected := (hi - lo) / 3600
 		settled := hi < end-2*86400
 		if int64(len(existing)) >= expected || settled && int64(len(existing))*100 >= expected*97 {
+			return
+		}
+		chunk := [2]int64{id, lo}
+		a.energyMu.Lock()
+		patchy := settled && a.energy.patchyChunks[chunk]
+		a.energyMu.Unlock()
+		if patchy {
+			failure = errStationGaps
 			return
 		}
 		n, stored, err := a.fetchStationChunk(ctx, id, lo, hi)
@@ -183,7 +194,15 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 		}
 		changed = changed || stored > 0
 		if int64(n)*100 < expected*97 {
-			failure = errors.New("FMI station history has gaps")
+			failure = errStationGaps
+			if settled {
+				a.energyMu.Lock()
+				if a.energy.patchyChunks == nil {
+					a.energy.patchyChunks = map[[2]int64]bool{}
+				}
+				a.energy.patchyChunks[chunk] = true
+				a.energyMu.Unlock()
+			}
 		}
 	}
 	fetch(end-48*3600, end)

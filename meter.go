@@ -333,7 +333,7 @@ func excelSerialToWallClock(v string) (string, bool) {
 	if err != nil || serial < 61 || serial > 2958465 {
 		return "", false
 	}
-	t := excelEpoch.Add(time.Duration(math.Round(serial*86400)) * time.Second)
+	t := time.Unix(excelEpoch.Unix()+int64(math.Round(serial*86400)), 0).UTC()
 	return t.Format("2006-01-02 15:04:05"), true
 }
 
@@ -697,10 +697,6 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 		} else {
 			starts[i] = rec.start.utcSec
 		}
-		// Ensure repeated October pair appears in chronological order.
-		if i > 0 && recs[i].start.ambiguous && recs[i-1].start.localKey == recs[i].start.localKey && starts[i] <= starts[i-1] {
-			return nil, problem{400, fmt.Sprintf("Row %d: repeated DST timestamps out of order", rec.rowNum)}
-		}
 	}
 
 	resSec := inferMeterResolution(starts)
@@ -708,8 +704,7 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 
 	rows := make([]parsedMeterRow, 0, len(recs))
 	seenStarts := make(map[int64]bool, len(recs))
-	var totalKWh, wNum, wDen, avgSum float64
-	avgN := 0
+	var totalKWh, wNum, wDen, avgSum, avgN float64
 
 	for i, rec := range recs {
 		st := starts[i]
@@ -742,8 +737,9 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 		if rec.spotC != nil {
 			wNum += rec.kwh * (*rec.spotC)
 			wDen += rec.kwh
-			avgSum += *rec.spotC
-			avgN++
+			quarters := float64(en-st) / 900
+			avgSum += *rec.spotC * quarters
+			avgN += quarters
 		}
 	}
 
@@ -773,7 +769,7 @@ func parseMeterTable(table [][]string) (*parsedMeterFile, error) {
 	}
 	if avgN > 0 && wDen > 0 {
 		wAvg := wNum / wDen
-		mAvg := avgSum / float64(avgN)
+		mAvg := avgSum / avgN
 		out.WeightedSpotC = floatPtr(wAvg)
 		out.MarketAvgSpotC = floatPtr(mAvg)
 		if mAvg > 0.01 {
@@ -789,9 +785,9 @@ const (
 	maxMeterSpotC = 1000
 )
 
-// explicitMeterEnd accepts a 15- or 60-minute interval. Finnish exports label the first
-// repeated October hour 03:00 -> 04:00, where 04:00 is already EET, so that one row
-// reads as two hours and is taken as one.
+// explicitMeterEnd accepts a 15- or 60-minute interval. Finnish exports label the end of
+// the first repeated October hour 04:00, which is already EET, so its last row reads an
+// hour too long and is taken as one interval.
 func explicitMeterEnd(end parsedTime, st int64, firstRepeatedHour bool) (int64, bool) {
 	candidates := []int64{end.utcSec}
 	if end.ambiguous {
@@ -803,6 +799,8 @@ func explicitMeterEnd(end parsedTime, st int64, firstRepeatedHour bool) (int64, 
 			return c, true
 		case firstRepeatedHour && d == 7200:
 			return st + 3600, true
+		case firstRepeatedHour && d == 4500:
+			return st + 900, true
 		}
 	}
 	return 0, false
@@ -916,7 +914,7 @@ func inferMeterResolution(starts []int64) int64 {
 // adminEnergyImportHandler handles POST /api/admin/energy/import?dry_run=1 (preview) and commit.
 func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	dryRun := r.URL.Query().Get("dry_run") == "1" || strings.EqualFold(r.URL.Query().Get("dry_run"), "true")
+	dryRun := r.URL.Query().Get("dry_run") == "1"
 
 	// Enforce strict 5 MiB upload limit.
 	r.Body = http.MaxBytesReader(w, r.Body, meterMaxUploadBytes+64*1024)

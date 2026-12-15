@@ -270,15 +270,6 @@ func (q *Queries) DeleteGateway(ctx context.Context, mac string) error {
 	return err
 }
 
-const deleteOldForecast = `-- name: DeleteOldForecast :exec
-DELETE FROM weather_forecast WHERE start < ?
-`
-
-func (q *Queries) DeleteOldForecast(ctx context.Context, start int64) error {
-	_, err := q.db.ExecContext(ctx, deleteOldForecast, start)
-	return err
-}
-
 const diagnostics = `-- name: Diagnostics :one
 SELECT CAST(COALESCE(sum(samples),0) AS INTEGER) AS samples,
        CAST(COALESCE((SELECT MIN(measured) FROM readings),0) AS INTEGER) AS oldest

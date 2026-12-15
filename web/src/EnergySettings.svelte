@@ -25,6 +25,7 @@
   // Meter import state
   let selectedFile = $state<File | null>(null)
   let preview = $state<Schema['MeterImportResult'] | null>(null)
+  let fileInput = $state<HTMLInputElement | null>(null)
 
   // Model fit candidate state
   let fitResult = $state<Schema['ModelFitResult'] | null>(null)
@@ -47,7 +48,7 @@
   let dirty = $derived(!!cfg && JSON.stringify(cfg) !== savedCfg)
   let priceOpen = $state(false)
 
-  const fmtC = (c: number) => `${Number(c).toFixed(1)} °C`
+  const fmtC = (c: number | null) => (c == null ? '—' : `${Number(c).toFixed(1)} °C`)
   const deg = (c: number) => `${Number(c).toFixed(1)}°`
   const perDegree = (kwh: number) =>
     `1 °C lower saves about ${formatKWhRound(kwh)}${
@@ -56,15 +57,16 @@
   const shortDate = (d: string) =>
     new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
+  const reading = (v: number | null | undefined) => (v == null ? NaN : Number(v))
   let scale = $derived.by(() => {
     if (!cfg) return null
     const pins = [
-      { key: 'away', label: 'away', c: Number(cfg.unoccupied_temp_c) },
-      { key: 'there', label: 'there', c: Number(cfg.occupied_temp_c) },
+      { key: 'away', label: 'away', c: reading(cfg.unoccupied_temp_c) },
+      { key: 'there', label: 'there', c: reading(cfg.occupied_temp_c) },
     ]
     const floors = [
-      { key: 'frost', label: 'Frost', c: Number(cfg.frost_floor) },
-      { key: 'comfort', label: 'Comfort', c: Number(cfg.comfort_floor) },
+      { key: 'frost', label: 'Frost', c: reading(cfg.frost_floor) },
+      { key: 'comfort', label: 'Comfort', c: reading(cfg.comfort_floor) },
     ]
     const learned = [suggestion?.learnedLow, suggestion?.learnedHigh].filter(
       (c): c is number => c != null && !pins.some((p) => Math.abs(p.c - c) < 0.05),
@@ -81,7 +83,7 @@
 
   let staysSummary = $derived.by(() => {
     if (!cfg) return ''
-    const today = new Date().toLocaleDateString('sv')
+    const today = new Date().toLocaleDateString('sv', { timeZone: 'Europe/Helsinki' })
     const next = cfg.planned_stays
       .filter((s) => s.start && s.end && s.end >= today)
       .sort((a, b) => a.start.localeCompare(b.start))[0]
@@ -160,6 +162,7 @@
 
   async function runWork(fn: () => Promise<void>) {
     onError('')
+    onNotice('')
     busy = true
     try {
       await fn()
@@ -225,6 +228,7 @@
     } else {
       preview = null
       selectedFile = null
+      if (fileInput) fileInput.value = ''
       await Promise.all([loadEnergy(), refresh()])
       onNotice(
         `Imported ${result.rows.toLocaleString()} meter readings (${result.totalKWh.toFixed(1)} kWh)`,
@@ -245,6 +249,7 @@
 
   async function activateModel(id: number) {
     await api('/api/admin/energy/activate', { id }, overview.csrf)
+    fitResult = null
     await Promise.all([loadEnergy(), refresh()])
     onNotice('Thermal model activated')
   }
@@ -473,7 +478,7 @@
                 Heater power (kW)
                 <input
                   type="number"
-                  step="0.5"
+                  step="any"
                   min="0.1"
                   placeholder="Unknown"
                   value={cfg.max_heat_kw ?? ''}
@@ -549,23 +554,23 @@
           </summary>
           <div class="g-body">
             <p class="field-hint">
-              Spot prices come hourly from the feed. Add what your contract charges on top, in c/kWh, so
-              € figures match your bill.
+              Spot prices come from the feed for every 15 minutes. Add what your contract charges on top,
+              in c/kWh including VAT, so € figures match your bill.
             </p>
             <div class="energy-grid">
               <label>
                 Retailer margin (c/kWh)
-                <input type="number" step="0.01" min="0" required bind:value={cfg.margin_c} />
+                <input type="number" step="any" min="0" required bind:value={cfg.margin_c} />
               </label>
               <label>
                 Transfer day 07–22 (c/kWh)
-                <input type="number" step="0.01" min="0" required bind:value={cfg.transfer_day_c} />
+                <input type="number" step="any" min="0" required bind:value={cfg.transfer_day_c} />
               </label>
               <label>
                 Transfer night 22–07 (optional)
                 <input
                   type="number"
-                  step="0.01"
+                  step="any"
                   min="0"
                   placeholder="Same as day"
                   value={cfg.transfer_night_c ?? ''}
@@ -574,7 +579,7 @@
               </label>
               <label>
                 Electricity tax (c/kWh)
-                <input type="number" step="0.0001" min="0" required bind:value={cfg.tax_c} />
+                <input type="number" step="any" min="0" required bind:value={cfg.tax_c} />
               </label>
               <label>
                 VAT (%)
@@ -618,7 +623,7 @@
                 Latitude
                 <input
                   type="number"
-                  step="0.0001"
+                  step="any"
                   min="-90"
                   max="90"
                   value={cfg.latitude ?? ''}
@@ -629,7 +634,7 @@
                 Longitude
                 <input
                   type="number"
-                  step="0.0001"
+                  step="any"
                   min="-180"
                   max="180"
                   value={cfg.longitude ?? ''}
@@ -744,6 +749,7 @@
               Meter file (.csv or .xlsx)
               <input
                 type="file"
+                bind:this={fileInput}
                 accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onchange={(e) => {
                   selectedFile = e.currentTarget.files?.[0] ?? null
@@ -979,11 +985,11 @@
                 A scenario range, not a measured probability. It combines the model’s own error, the
                 share of the forecast it missed by on 8 in 10 test days or seven-day totals, with a
                 weather forecast miss that grows from about ±2.5 °C tomorrow to ±6 °C six days ahead,
-                based on FMI’s published forecast accuracy. The model’s error was measured with the
-                weather that actually happened, and nobody has checked how often the combined range
-                holds. Weather misses are added up across the week because a forecast that is too mild
-                usually stays too mild. Price uncertainty is not included. Without a fitted model there
-                is no range and no 7-day estimate.
+                from FMI’s published next-day accuracy and measured errors of weather models further
+                ahead. The model’s error was measured with the weather that actually happened, and nobody
+                has checked how often the combined range holds. Weather misses are added up across the
+                week because a forecast that is too mild usually stays too mild. Price uncertainty is not
+                included. Without a fitted model there is no range and no 7-day estimate.
               </dd>
               <dt>Longer-range estimates</dt>
               <dd>
@@ -1004,9 +1010,9 @@
               <dt>Your timing so far</dt>
               <dd>
                 What the hours you used electricity in cost, compared with using the same amount evenly
-                through each day, from spot prices including VAT and scaled to a year. Within €10 a year
-                counts as about even. We use complete priced days in the past year, and show nothing
-                until there are at least 14.
+                through each day, at your all-in prices including transfer and tax, scaled to a year from
+                the days seen. Within €10 a year counts as about even. We use complete priced days in the
+                past year, and show nothing until there are at least 14.
               </dd>
               <dt>Sauna and pre-heat examples</dt>
               <dd>
@@ -1014,6 +1020,17 @@
                 hours, compared with your average price that day. We skip the move when it would cost
                 more. The pre-heat example ignores the extra heat lost while warmer; live pre-heat advice
                 includes it.
+              </dd>
+              <dt>Capture ratio</dt>
+              <dd>
+                Your consumption-weighted spot price divided by the plain average spot price over the
+                same hours. Below 1 means you used more electricity when it was cheap.
+              </dd>
+              <dt>kWh per heating degree day</dt>
+              <dd>
+                Metered use divided by degree days: how far outdoors was below indoors, in °C × days,
+                over the hours with an outdoor reading (17 °C stands in for indoors without indoor
+                readings). It compares heating need across periods with different weather.
               </dd>
               <dt>R²</dt>
               <dd>
@@ -1245,8 +1262,8 @@
                             <th>Date</th>
                             <th>Actual</th>
                             <th>Predicted</th>
-                            <th>Residual</th>
-                            <th>z</th>
+                            <th>Difference</th>
+                            <th>Typical errors</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1408,9 +1425,6 @@
     position: relative;
   }
   .scale-pins,
-  .scale-floors {
-    height: 2.6em;
-  }
   .scale-floors {
     height: 2.6em;
   }

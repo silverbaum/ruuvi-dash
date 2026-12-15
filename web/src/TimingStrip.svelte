@@ -31,7 +31,7 @@
   let slots = $derived(energy.prices ?? [])
   let timing = $derived(energy.timing)
   let selectedWindow = $derived(
-    timing?.windows.find((w) => w.hours === selectedHours) ?? timing?.windows[0] ?? null,
+    timing?.windows.find((w) => w.hours === selectedHours) ?? timing?.windows.at(-1) ?? null,
   )
   let hoveredSlot = $derived<EnergyPriceSlot | null>(
     activeIndex != null && activeIndex >= 0 && activeIndex < slots.length ? slots[activeIndex] : null,
@@ -305,7 +305,8 @@
               {#each durations as h}
                 <button
                   type="button"
-                  class:selected={selectedHours === h}
+                  class:selected={selectedWindow?.hours === h}
+                  aria-pressed={selectedWindow?.hours === h}
                   disabled={!timing.windows.some((w) => w.hours === h)}
                   onclick={() => (selectedHours = h)}
                 >
@@ -321,21 +322,26 @@
               <b>{formatCents(selectedWindow.avgC)}</b>
             </div>
             <p class="advice-sub">
-              Saves ≈ {formatEur(selectedWindow.saving6kWEur)} vs horizon average for a 6 kW load (sauna or
-              hot water).
+              Running 6 kW here, such as a sauna heater, costs about {formatEur(
+                selectedWindow.saving6kWEur,
+              )}
+              less than at the average price of the hours shown.
             </p>
           {:else}
-            <p class="advice-sub">Horizon is shorter than the selected window.</p>
+            <p class="advice-sub">Not enough published prices for a window yet.</p>
           {/if}
           {#if energy.tips?.days}
             {@const tips = energy.tips}
             <details class="history">
               <summary>Your timing so far · {timingVerdict(tips.timingEuro)}</summary>
               <p>
-                Over the past {tips.days} days, the hours you used electricity in cost about {wholeEur(
+                Over the past {tips.days} days, the hours you used electricity in cost {tips.timingEuro >=
+                0
+                  ? 'more'
+                  : 'less'} than spreading the same use evenly through each day, about {wholeEur(
                   tips.timingEuro,
-                )} a year {tips.timingEuro >= 0 ? 'more' : 'less'} than spreading the same use evenly through
-                each day.
+                )}
+                a year at that rate.
               </p>
               <p>Moving a load to the cheapest hours of the day saves on average</p>
               <ul>

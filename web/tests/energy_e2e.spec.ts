@@ -159,7 +159,7 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await expect(burn).toBeVisible()
     await expect(burn).toContainText('kW')
     await expect(burn).toContainText('€/h')
-    await expect(burn).toContainText('Unoccupied (indoor sensor)')
+    await expect(burn).toContainText('away, from the indoor temperature')
     // The seed model has no fitted error bands, so there is no 7-day outlook to show.
     await expect(page.getByRole('region', { name: 'Electricity forecast' })).toHaveCount(0)
     expect(

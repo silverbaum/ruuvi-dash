@@ -8,7 +8,7 @@ trap 'docker logs "$id"; docker rm -fv "$id" >/dev/null; docker image rm "$image
 ready() {
   url=http://$(docker port "$id" 8000/tcp)
   echo "Checking $url"
-  curl -fsS --retry 8 --retry-connrefused --retry-delay 1 "$url/healthz" | grep -q '"ok"'
+  curl -fsS --retry 8 --retry-all-errors --retry-delay 1 "$url/healthz" | grep -q '"ok"'
 }
 ready
 curl -fsS "$url/" | grep -q '/assets/'
@@ -73,7 +73,7 @@ energy_id=$(docker run -d --network "$net" -p 127.0.0.1::8000 -v /data \
   -e RUUVIDASH_PORSSISAHKO_URL=http://stub:8080 \
   "$image")
 eurl=http://$(docker port "$energy_id" 8000/tcp)
-curl -fsS --retry 8 --retry-connrefused --retry-delay 1 "$eurl/healthz" | grep -q '"ok"'
+curl -fsS --retry 8 --retry-all-errors --retry-delay 1 "$eurl/healthz" | grep -q '"ok"'
 headers_file="$stub_dir/headers.txt"
 curl -fsS -D "$headers_file" -H 'Content-Type: application/json' -H 'X-Ruuvi-Login: 1' \
   --data-binary '{"password":"smoke-pass"}' "$eurl/api/login" | grep -q '"ok":true'
@@ -97,6 +97,6 @@ docker rm -fv "$stub_id" >/dev/null
 stub_id=""
 docker restart "$energy_id" >/dev/null
 eurl=http://$(docker port "$energy_id" 8000/tcp)
-curl -fsS --retry 8 --retry-connrefused --retry-delay 1 "$eurl/healthz" | grep -q '"ok"'
+curl -fsS --retry 8 --retry-all-errors --retry-delay 1 "$eurl/healthz" | grep -q '"ok"'
 curl -fsS "$eurl/api/energy" | grep -Fq '"allInC":'
 echo "Energy price restart persistence check passed"

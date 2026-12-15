@@ -6,6 +6,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -45,6 +46,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	check(t, err)
 	queries := 0
 	gap := first + 10*3600
+	var outageFrom, outageTo int64
 	station := func(id int, pos, value string) string {
 		return fmt.Sprintf(`<member><PointTimeSeriesObservation><featureOfInterest><SF_SpatialSamplingFeature><sampledFeature><LocationCollection><member><Location><identifier>%d</identifier></Location></member></LocationCollection></sampledFeature><shape><Point><pos>%s</pos></Point></shape></SF_SpatialSamplingFeature></featureOfInterest><result><MeasurementTimeseries><point><MeasurementTVP><value>%s</value></MeasurementTVP></point></MeasurementTimeseries></result></PointTimeSeriesObservation></member>`, id, pos, value)
 	}
@@ -70,7 +72,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 		var b strings.Builder
 		b.WriteString("<collection>")
 		for ts := from; !ts.After(to); ts = ts.Add(time.Hour) {
-			if ts.Unix() == gap+3600 {
+			if ts.Unix() == gap+3600 || ts.Unix() > outageFrom && ts.Unix() <= outageTo {
 				continue
 			}
 			fmt.Fprintf(&b, "<member><BsWfsElement><Time>%s</Time><ParameterName>TA_PT1H_AVG</ParameterName><ParameterValue>3.5</ParameterValue></BsWfsElement></member>", ts.Format(time.RFC3339))
@@ -86,6 +88,20 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	check(t, err)
 	if queries != 4 || obs[first] == nil || obs[gap] != nil || len(obs) != 31*24+47 || obs[now.Unix()-3600] == nil {
 		t.Fatalf("expected end-stamped, idempotent backfill, %d queries %d rows", queries, len(obs))
+	}
+
+	older := first - 40*86400
+	outageFrom, outageTo = older, older+10*86400
+	_, err = a.InsertMeterImport(ctx, db.InsertMeterImportParams{Sha256: []byte{2}, First: older, Last: older + 20*86400})
+	check(t, err)
+	before := queries
+	for range 2 {
+		if err := a.refreshObservations(ctx, cfg); !errors.Is(err, errStationGaps) {
+			t.Fatalf("a station outage must be reported: %v", err)
+		}
+	}
+	if queries != before+1 {
+		t.Fatalf("a settled month with an outage must be fetched once, got %d fetches", queries-before)
 	}
 	for _, role := range []string{"indoor", "outdoor"} {
 		check(t, a.Register(ctx, role))

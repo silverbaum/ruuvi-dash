@@ -388,6 +388,9 @@ func TestSensorRolesHiddenPolicyStaleAndCSRF(t *testing.T) {
 	}
 	rawGood, _ := json.Marshal(goodCfg)
 	call(t, a, "POST", "/api/admin/settings", string(rawGood), 200, c, csrf)
+	if outdoorMACs, indoorMACs, err := a.roleMACs(t.Context()); err != nil || len(outdoorMACs) != 0 || len(indoorMACs) != 2 {
+		t.Fatalf("fits must not read hidden sensors: %v %v %v", outdoorMACs, indoorMACs, err)
+	}
 
 	// Public /api/energy MUST NOT expose hidden outdoor sensor or burn numbers!
 	pubRes := call(t, a, "GET", "/api/energy", "", 200, nil, "")
@@ -1010,6 +1013,19 @@ func TestMeterCSVEdgeCasesAndBackfill(t *testing.T) {
 	}
 	if parsedOct.Rows[2].Start-parsedOct.Rows[1].Start != 3600 || parsedOct.Rows[1].End != parsedOct.Rows[2].Start {
 		t.Fatalf("repeated October pair not contiguous 1h slots: %+v %+v", parsedOct.Rows[1], parsedOct.Rows[2])
+	}
+
+	var octQuarters strings.Builder
+	octQuarters.WriteString("start,end,consumption\n")
+	for range 2 {
+		for _, q := range [][2]string{{"03:00", "03:15"}, {"03:15", "03:30"}, {"03:30", "03:45"}, {"03:45", "04:00"}} {
+			fmt.Fprintf(&octQuarters, "25.10.2026 %s,25.10.2026 %s,1\n", q[0], q[1])
+		}
+	}
+	parsedQ, err := parseMeterFile("oct-quarters.csv", []byte(octQuarters.String()))
+	check(t, err)
+	if len(parsedQ.Rows) != 8 || parsedQ.Gaps != 0 || parsedQ.Rows[3].End != parsedQ.Rows[4].Start || parsedQ.Rows[7].End-parsedQ.Rows[0].Start != 7200 {
+		t.Fatalf("repeated October quarters must tile two hours: %+v", parsedQ.Rows)
 	}
 
 	octAmbiguous := "start,end,consumption\n" +

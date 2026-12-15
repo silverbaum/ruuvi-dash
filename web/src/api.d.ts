@@ -1131,7 +1131,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "X-CSRF-Token": string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1182,7 +1184,9 @@ export interface paths {
                 query?: {
                     dry_run?: "0" | "1";
                 };
-                header?: never;
+                header: {
+                    "X-CSRF-Token": string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1234,7 +1238,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "X-CSRF-Token": string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1279,7 +1285,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "X-CSRF-Token": string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1839,7 +1847,7 @@ export interface components {
         };
         BurnRate: {
             /** @enum {string} */
-            status: "ready" | "configure_sensors" | "stale_outdoor" | "stale_indoor" | "no_prices";
+            status: "ready" | "configure_sensors" | "stale_outdoor" | "stale_indoor";
             message: string;
             measured: boolean;
             uncalibrated: boolean;

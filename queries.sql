@@ -182,9 +182,6 @@ SELECT CAST(count(*) AS INTEGER) AS count,
        CAST(COALESCE(MAX(fetched), 0) AS INTEGER) AS fetched
 FROM spot_prices WHERE area = ?;
 
--- name: DeleteOldForecast :exec
-DELETE FROM weather_forecast WHERE start < ?;
-
 -- name: ClearForecast :exec
 DELETE FROM weather_forecast;
 

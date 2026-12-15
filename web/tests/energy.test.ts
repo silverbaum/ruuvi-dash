@@ -11,7 +11,6 @@ import {
   formatEurPerHour,
   formatFactor,
   formatKW,
-  formatKWh,
   formatTempC,
   helsinkiRange,
   helsinkiTime,
@@ -27,7 +26,6 @@ test('energy number and currency formatters handle positive and negative values'
   assert.equal(formatEur(-1.5), '−€1.50')
   assert.equal(formatEurPerHour(0.583), '0.58 €/h')
   assert.equal(formatKW(3.14), '3.1 kW')
-  assert.equal(formatKWh(71.4), '71 kWh')
   assert.equal(formatFactor(1.94), '1.9×')
   assert.equal(formatTempC(-16.2), '−16.2 °C')
   assert.equal(formatTempC(14.1), '14.1 °C')

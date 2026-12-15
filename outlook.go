@@ -136,13 +136,13 @@ func cheapestAverage(p []float64, n int) float64 {
 // The difference isolates within-day timing from high-use days and seasons.
 func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.SpotPrice, today time.Time) (energyTips, *float64) {
 	var tips energyTips
-	var energy, spotCost, flatCost, totalCost, recentCost, recentKWh float64
+	var energy, flatCost, totalCost, recentCost, recentKWh float64
 	var recentQuarters int
 	recent := today.AddDate(0, 0, -30).Unix()
 	for i := 0; i < len(meters); {
 		start, end := helsinkiDayBounds(time.Unix(meters[i].Start, 0))
 		next := start
-		var dayKWh, dayCost, daySpot, daySum float64
+		var dayKWh, dayCost, daySum float64
 		var curve []float64
 		complete := true
 		for i < len(meters) && meters[i].Start < end {
@@ -158,9 +158,8 @@ func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.Sp
 					continue
 				}
 				dayKWh += q.kwh
-				daySpot += q.kwh * q.spotC
 				dayCost += q.kwh * q.allC
-				daySum += q.spotC
+				daySum += q.allC
 				curve = append(curve, q.allC)
 				if q.start >= recent {
 					recentCost += q.kwh * q.allC
@@ -174,7 +173,6 @@ func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.Sp
 		}
 		energy += dayKWh
 		totalCost += dayCost
-		spotCost += daySpot
 		flatCost += dayKWh * daySum / float64(len(curve))
 		tips.Days++
 		tips.SaunaEuro += 3 * max(0, dayCost/dayKWh-cheapestAverage(curve, 4)) / 100
@@ -186,7 +184,7 @@ func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.Sp
 	case energy > 0:
 		// What the hours chosen within each day cost against spreading the same
 		// daily use evenly, scaled to a year.
-		tips.TimingEuro = (spotCost - flatCost) / 100 * 365 / float64(tips.Days)
+		tips.TimingEuro = (totalCost - flatCost) / 100 * 365 / float64(tips.Days)
 		tips.SaunaEuro /= float64(tips.Days)
 		tips.PreheatEuro /= float64(tips.Days)
 		// Only a nearly full year weights winter and summer as a year does.

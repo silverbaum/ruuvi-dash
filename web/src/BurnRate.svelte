@@ -20,15 +20,14 @@
 
   let modelBadge = $derived.by(() => {
     if (energy.demo) return 'Demo · simulated model'
-    if (burn?.measured) return 'Measured · meter data'
     if (!model || model.kind === 'seed') return 'Estimate · seed model (uncalibrated)'
     return `Estimate · fitted ${helsinkiDate(model.created)}`
   })
   let occupancyLabel = $derived.by(() => {
     if (!burn?.occupancyMode || burn.occupancySource === 'default') return ''
-    const mode = burn.occupancyMode === 'occupied' ? 'Occupied' : 'Unoccupied'
-    if (burn.occupancySource === 'manual') return `${mode} (manual forecast)`
-    if (burn.occupancySource === 'sensor') return `${mode} (indoor sensor)`
+    const mode = burn.occupancyMode === 'occupied' ? 'there' : 'away'
+    if (burn.occupancySource === 'manual') return `${mode}, as planned`
+    if (burn.occupancySource === 'sensor') return `${mode}, from the indoor temperature`
     return mode
   })
 </script>
@@ -45,7 +44,7 @@
     <div class="burn-primary">
       <span class="burn-title">
         <Zap size={17} />
-        Heating now
+        Power now
       </span>
       {#if burn?.status === 'ready' && burn.nowKW != null}
         <strong class="burn-kw">~{formatKW(burn.nowKW)}</strong>
@@ -60,11 +59,7 @@
       {#if energy.demo}
         <span class="badge demo">Demo</span>
       {/if}
-      <span
-        class="badge"
-        class:measured={burn?.measured}
-        class:uncal={burn?.uncalibrated && !energy.demo}
-      >
+      <span class="badge" class:uncal={burn?.uncalibrated && !energy.demo}>
         {modelBadge}
       </span>
     </div>
@@ -75,7 +70,10 @@
       <span>
         Outdoor <b>{formatTempC(burn.outdoorTemp)}</b>
         {#if burn.outdoorName}
-          ({burn.outdoorName}{#if burn.outdoorAge != null}, {age(now - burn.outdoorAge, now)}{/if})
+          ({burn.outdoorName}{#if burn.outdoorAge != null}, {age(
+              energy.now - burn.outdoorAge,
+              now,
+            )}{/if})
         {/if}
       </span>
     {/if}
@@ -208,11 +206,6 @@
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
     color: var(--accent);
     font-weight: 620;
-  }
-  .badge.measured {
-    background: color-mix(in srgb, var(--green) 14%, transparent);
-    border-color: color-mix(in srgb, var(--green) 40%, transparent);
-    color: var(--green);
   }
   .badge.uncal {
     color: var(--faint);

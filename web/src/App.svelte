@@ -151,7 +151,7 @@
         overview = ov
         now = overview.now
         const en = await snapshot
-        energy = ov.csrf || en?.publicVisible ? en : null
+        if (en) energy = ov.csrf || en.publicVisible ? en : null
         error = ''
       } catch (e) {
         error = (e as Error).message

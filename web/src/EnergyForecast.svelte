@@ -10,8 +10,9 @@
   const step = (v: number) => (v >= 5000 ? 100 : v >= 500 ? 10 : 5)
   const kwhRange = (low: number, high: number) =>
     `${round(low, step(high))}–${round(high, step(high))} kWh`
-  const eurRange = (low: number, high: number) =>
-    `€${Math.round(low).toLocaleString()}–${Math.round(high).toLocaleString()}`
+  const eur = (v: number) => `${v < 0 ? '−' : ''}€${Math.abs(Math.round(v)).toLocaleString()}`
+  const eurRange = (low: number, high: number) => `${eur(low)}–${eur(high)}`
+  let weekEstimated = $derived(week?.days.some((d) => d.estimated) ?? false)
   const pct = (v: number) => (v / top) * 100 + '%'
   const winters = (years: number) =>
     years === 1 ? 'one year of station records' : `${years} years of station records`
@@ -24,7 +25,7 @@
       {#if week.weekLow != null && week.weekHigh != null}
         <strong>{kwhRange(week.weekLow, week.weekHigh)}</strong>
         {#if week.weekEuroLow != null && week.weekEuroHigh != null}
-          <b>~{eurRange(week.weekEuroLow, week.weekEuroHigh)}</b>
+          <b>{weekEstimated ? '~' : ''}{eurRange(week.weekEuroLow, week.weekEuroHigh)}</b>
         {/if}
         {#if week.weekDays === 6}<span class="muted">excl. today</span>{/if}
       {:else}
@@ -37,9 +38,9 @@
           <span>{i === 0 ? 'Today' : helsinkiDate(d.start)}</span>
           {#if d.measured && d.kWh != null}
             <span class="measured">Metered</span>
-            <strong>{round(d.kWh, step(d.kWh))} kWh</strong>
+            <strong>{Math.round(d.kWh).toLocaleString()} kWh</strong>
             <span>
-              {d.euro == null ? '—' : `${d.estimated ? '~' : ''}€${Math.round(d.euro).toLocaleString()}`}
+              {d.euro == null ? '—' : `${d.estimated ? '~' : ''}${eur(d.euro)}`}
             </span>
           {:else if d.kWh != null && d.low != null && d.high != null}
             <div class="scale" aria-hidden="true">

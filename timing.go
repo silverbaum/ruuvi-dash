@@ -124,6 +124,9 @@ func classifyTier(allInC, p25, p75, refMedian float64, flatDay bool) string {
 
 // coastDurationHours returns τ * ln((tIn - tOut) / (tFloor - tOut)).
 // Returns (+Inf, true) if outdoor temperature is already at or above tFloor.
+// Advice worth less than a cent is noise in the price and model estimates.
+const minCoastSavingEur = 0.01
+
 func coastDurationHours(tau, tIn, tOut, tFloor float64) (float64, bool) {
 	if tau <= 0 || tIn <= tFloor {
 		return 0, false
@@ -162,9 +165,8 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 		if p.End > maxEnd {
 			maxEnd = p.End
 		}
-		if p.Start >= thirtyDaysAgo && p.Start < nowQ {
-			bd := computePriceBreakdown(p.Start, p.EurMwh, in.Config)
-			trailingPrices = append(trailingPrices, bd.AllInC)
+		for q := max(p.Start, thirtyDaysAgo); q < min(p.End, nowQ); q += 900 {
+			trailingPrices = append(trailingPrices, computePriceBreakdown(q, p.EurMwh, in.Config).AllInC)
 		}
 	}
 
@@ -264,7 +266,7 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 	p90 := percentile(allInVals, 90)
 	hAvg := meanSlice(allInVals)
 	refMedian := p50
-	if len(trailingPrices) >= 24 {
+	if len(trailingPrices) >= 96 {
 		refMedian = percentile(trailingPrices, 50)
 		advice.Trailing30dMedianC = floatPtr(refMedian)
 	} else {
@@ -524,7 +526,7 @@ func bestPreheat(slots []energyPriceSlot, heat []slotHeat, lo, hi int, tOut, tau
 		}
 		reheat := cCap * max(0, heat[hi].holdC-endIndoor) * recoveryC / 100
 		saving := skippedEur - kwh*avgC/100 - reheat
-		if saving > 0 && (!found || saving > best.saving) {
+		if saving >= minCoastSavingEur && (!found || saving > best.saving) {
 			best = preheatPlan{start: slots[i].Start, end: winEnd, avgC: avgC, deltaT: deltaT, kwh: kwh, endIndoor: endIndoor, saving: saving}
 			found = true
 		}
@@ -597,8 +599,7 @@ func buildCoastAdvice(
 		tCoastPtr = floatPtr(tCoast)
 	}
 
-	if peakHours <= tCoast && endTemp >= frost {
-		saving := max(0.0, peak.EstKWh*(peak.AvgC-recoveryAvg)/100.0)
+	if saving := peak.EstKWh * (peak.AvgC - recoveryAvg) / 100.0; peakHours <= tCoast && endTemp >= frost && saving >= minCoastSavingEur {
 		return &coastAdvice{
 			Mode:        "coast",
 			Message:     fmt.Sprintf("Can coast through %s (indoor ≈ %.1f → %.1f °C). Saves ≈ €%.2f.", peakRange, tIn0, endTemp, saving),
@@ -625,7 +626,13 @@ func buildCoastAdvice(
 	}
 
 	partialFrac := min(1.0, max(0.0, tCoast/peakHours))
-	saving := max(0.0, peak.EstKWh*partialFrac*(peak.AvgC-recoveryAvg)/100.0)
+	saving := peak.EstKWh * partialFrac * (peak.AvgC - recoveryAvg) / 100.0
+	if saving < minCoastSavingEur {
+		return &coastAdvice{
+			Mode:    "unavailable",
+			Message: "Heating after this peak costs about as much, so coasting through it would not save anything.",
+		}
+	}
 	return &coastAdvice{
 		Mode:        "partial",
 		Message:     fmt.Sprintf("Can coast for about %.1f h of %s before reaching %.1f °C floor (saves ≈ €%.2f).", tCoast, peakRange, comfort, saving),

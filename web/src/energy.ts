@@ -22,23 +22,12 @@ const helsinkiDateFmt = new Intl.DateTimeFormat('en-GB', {
   month: 'short',
 })
 
-const helsinkiDayKeyFmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: HELSINKI_TZ,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
-
 export function helsinkiTime(unixSec: number): string {
   return helsinkiTimeFmt.format(new Date(unixSec * 1000))
 }
 
 export function helsinkiDate(unixSec: number): string {
   return helsinkiDateFmt.format(new Date(unixSec * 1000))
-}
-
-export function helsinkiDayKey(unixSec: number): string {
-  return helsinkiDayKeyFmt.format(new Date(unixSec * 1000))
 }
 
 export function helsinkiRange(startSec: number, endSec: number): string {
@@ -63,10 +52,6 @@ export function formatEurPerHour(v: number): string {
 
 export function formatKW(v: number): string {
   return `${v.toFixed(1)} kW`
-}
-
-export function formatKWh(v: number): string {
-  return `${Math.round(v)} kWh`
 }
 
 export function formatFactor(v: number): string {
@@ -156,7 +141,7 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
   const p75 = percentile(rawPrices, 75)
   const p90 = percentile(rawPrices, 90)
   const hAvg = rawPrices.reduce((a, b) => a + b, 0) / rawPrices.length
-  const flatDay = p90 - p10 < 1.5
+  const flatDay = isFlatSpread(rawPrices)
   for (const sl of slots) {
     sl.tier = classifyPriceTier(sl.allInC, p25, p75, p50, flatDay)
   }
