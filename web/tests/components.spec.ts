@@ -373,3 +373,58 @@ test('demo playback keeps its pose, controls and time stable through motion and 
     await seek(192)
   }
 })
+
+test('insecure pages never offer password entry', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }))
+  await page.route('**/api/overview', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ json: { ...(await response.json()), ai: true } })
+  })
+  await page.goto('/settings')
+  await expect(page.getByText(/Open Settings over HTTPS/)).toBeVisible()
+  await expect(page.locator('input[type=password]')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Overview' }).click()
+  await page.getByRole('button', { name: 'AI analysis' }).click()
+  await expect(page.getByText(/Open the dashboard over HTTPS/)).toBeVisible()
+  await expect(page.locator('input[type=password]')).toHaveCount(0)
+})
+
+test('logout clears overview analysis across tabs and back navigation', async ({ page, context }) => {
+  await context.route('**/api/overview', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ json: { ...(await response.json()), ai: true } })
+  })
+  await context.route('**/analyze?*', (route) =>
+    route.fulfill({
+      json: {
+        analysis: 'Private analysis result',
+        quality: 'Complete',
+        coverage: [],
+        findings: [],
+        asOf: nowSeconds(),
+        timezone: 'UTC',
+      },
+    }),
+  )
+  await page.goto('/settings')
+  await page.getByLabel('Password').fill('test ä☀')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByText('Sign out')).toBeVisible()
+  const second = await context.newPage()
+  for (const tab of [page, second]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'AI analysis' }).click()
+    await tab.getByRole('button', { name: 'Analyze', exact: true }).click()
+    await expect(tab.getByText('Private analysis result')).toBeVisible()
+  }
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByText('Sign out').click()
+  await expect(page.getByText('Admin sign in')).toBeVisible()
+  await expect(second.getByText('Private analysis result')).toHaveCount(0)
+  await page.goBack()
+  for (const tab of [page, second]) {
+    await tab.getByRole('button', { name: 'AI analysis' }).click()
+    await expect(tab.getByLabel('Password')).toBeVisible()
+    await expect(tab.getByText('Private analysis result')).toHaveCount(0)
+  }
+})

@@ -3,9 +3,11 @@ services:
   ruuvi-dash:
     build: .
     ports:
-      - "${RUUVIDASH_PORT:-8000}:8000"
+      - "${RUUVIDASH_PORT:-127.0.0.1:8000}:8000"
     restart: unless-stopped
     environment:
+      RUUVIDASH_LOCAL_BRIDGE: ${RUUVIDASH_BRIDGE_PREFIX:-172.30.225}.1
+      RUUVIDASH_TRUSTED_PROXY: ${RUUVIDASH_TRUSTED_PROXY:-}
       RUUVIDASH_PASSWORD: ${RUUVIDASH_PASSWORD:-}
       RUUVIDASH_SECRET_KEY: ${RUUVIDASH_SECRET_KEY:-}
       RUUVIDASH_GATEWAY: ${RUUVIDASH_GATEWAY:-}
@@ -21,3 +23,9 @@ services:
       - ruuvi-v2:/data
 volumes:
   ruuvi-v2:
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${RUUVIDASH_BRIDGE_PREFIX:-172.30.225}.0/28
+          gateway: ${RUUVIDASH_BRIDGE_PREFIX:-172.30.225}.1

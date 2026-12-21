@@ -50,7 +50,7 @@ func uploadMultipart(t *testing.T, a *app, path, filename string, data []byte, s
 	check(t, err)
 	check(t, mw.Close())
 
-	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req := httptest.NewRequest(http.MethodPost, "https://localhost"+path, &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	if cookie != nil {
 		req.AddCookie(cookie)

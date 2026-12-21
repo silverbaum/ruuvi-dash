@@ -271,3 +271,19 @@ UPDATE energy_models SET active = FALSE WHERE active = TRUE;
 
 -- name: ActivateEnergyModel :execrows
 UPDATE energy_models SET active = TRUE WHERE id = ?;
+
+-- name: CreateSession :exec
+INSERT INTO admin_sessions(token_hash,expires) VALUES(?,?);
+
+-- name: SessionExpiry :one
+SELECT expires FROM admin_sessions WHERE token_hash=?;
+
+-- name: RenewSession :execrows
+UPDATE admin_sessions SET expires=max(expires,sqlc.arg(expiry))
+WHERE token_hash=sqlc.arg(token_hash) AND expires>sqlc.arg(now);
+
+-- name: RevokeSession :exec
+DELETE FROM admin_sessions WHERE token_hash=?;
+
+-- name: DeleteExpiredSessions :exec
+DELETE FROM admin_sessions WHERE expires<=?;

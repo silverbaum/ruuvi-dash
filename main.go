@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -48,7 +49,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	server := &http.Server{Addr: env("RUUVIDASH_ADDR", ":8000"), Handler: a.routes(),
+	server := &http.Server{Addr: env("RUUVIDASH_ADDR", "127.0.0.1:8000"), Handler: a.routes(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	server.RegisterOnShutdown(func() { close(a.done) })
@@ -82,6 +83,8 @@ func main() {
 }
 
 type app struct {
+	proxy, localBridge netip.Addr
+	attempts           passwordLimiter
 	*store
 	password             string
 	gatewayAuthorization string
@@ -141,6 +144,8 @@ func decode(r *http.Request, dst any) error {
 
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
+	origins := http.NewCrossOriginProtection()
+	origins.AddInsecureBypassPattern("POST /request")
 	mux.Handle("GET /healthz", handler(func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.Settings(r.Context()); err != nil {
 			return err
@@ -152,7 +157,7 @@ func (a *app) routes() http.Handler {
 	mux.Handle("GET /api/history", handler(a.graph))
 	mux.Handle("GET /api/explore", handler(a.graph))
 	mux.HandleFunc("GET /api/events", a.events)
-	mux.Handle("POST /api/login", handler(a.login))
+	mux.Handle("POST /api/login", a.passwordRoute(a.login))
 	mux.Handle("POST /api/logout", a.protect(a.logout))
 	mux.Handle("GET /api/admin", a.protect(a.admin))
 	mux.Handle("POST /api/admin/settings", a.protect(a.configure))
@@ -165,8 +170,8 @@ func (a *app) routes() http.Handler {
 	mux.Handle("POST /api/admin/energy/import", a.protect(a.adminEnergyImportHandler))
 	mux.Handle("POST /api/admin/energy/fit", a.protect(a.adminEnergyFitHandler))
 	mux.Handle("POST /api/admin/energy/activate", a.protect(a.adminEnergyActivateHandler))
-	mux.Handle("POST /analyze", handler(a.analyze))
-	mux.Handle("POST /api/analyze/preview", handler(a.analyzePreview))
+	mux.Handle("POST /analyze", a.passwordRoute(a.analyze))
+	mux.Handle("POST /api/analyze/preview", a.passwordRoute(a.analyzePreview))
 	mux.Handle("POST /api/analyze/visualization", handler(a.visualizationHandler))
 	mux.Handle("GET /api/analysis/reports", a.protect(a.listReportsHandler))
 	mux.Handle("POST /api/analysis/reports", a.protect(a.saveReportHandler))
@@ -188,9 +193,21 @@ func (a *app) routes() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
 		}
+		if a.https(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if origins.Check(r) != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			respond(w, map[string]string{"message": "Cross-origin request denied", "status": "error"})
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

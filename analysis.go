@@ -537,8 +537,10 @@ func (a *app) authenticateAnalyze(w http.ResponseWriter, r *http.Request) (analy
 	if err != nil {
 		return params, false, err
 	}
-	if !isAdmin && !a.passwordOK(params.Password) {
-		return params, false, unauthorized
+	if !isAdmin {
+		if err := a.checkPassword(w, r, params.Password); err != nil {
+			return params, false, err
+		}
 	}
 	return params, isAdmin, nil
 }

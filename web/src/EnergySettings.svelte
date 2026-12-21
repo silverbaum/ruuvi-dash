@@ -3,7 +3,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { Upload, CheckCircle2, Sliders, Save, AlertTriangle, Activity } from '@lucide/svelte'
-  import { api, type Schema } from './data'
+  import { api, dashboardFetch, type Schema } from './data'
   import { helsinkiDate } from './energy'
 
   let {
@@ -213,7 +213,7 @@
     const form = new FormData()
     form.append('file', selectedFile)
     const url = '/api/admin/energy/import' + (dryRun ? '?dry_run=1' : '')
-    const res = await fetch(url, {
+    const res = await dashboardFetch(url, {
       method: 'POST',
       headers: { 'X-CSRF-Token': overview.csrf },
       body: form,

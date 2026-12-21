@@ -68,6 +68,7 @@ mv "$stub_dir/price" "$stub_dir/api/nps/price"
 stub_id=$(docker run -d --network "$net" --network-alias stub -v "$stub_dir:/www:ro" node:26-alpine \
   node -e 'require("http").createServer((q,s)=>{s.writeHead(200,{"Content-Type":"application/json"});s.end(require("fs").readFileSync("/www/api/nps/price"))}).listen(8080)')
 energy_id=$(docker run -d --network "$net" -p 127.0.0.1::8000 -v /data \
+  -e RUUVIDASH_LOCAL_BRIDGE="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "$net")" \
   -e RUUVIDASH_PASSWORD=smoke-pass \
   -e RUUVIDASH_ELERING_URL=http://stub:8080 \
   -e RUUVIDASH_PORSSISAHKO_URL=http://stub:8080 \

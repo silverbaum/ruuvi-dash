@@ -27,15 +27,33 @@ docker compose up -d --build
 
 Open [localhost:8000](http://localhost:8000). To try the dashboard without a gateway, select **View demo**. Demo readings stay in your browser.
 
+## Secure remote access
+
+The native server and Docker Compose bind to `127.0.0.1:8000` by default. Check existing overrides when upgrading. An old `RUUVIDASH_PORT=8000` still publishes to all interfaces. When upgrading an existing Compose network, run `docker compose down` without `-v` before starting the new version so Docker recreates the network and keeps the data volume. Set `RUUVIDASH_BRIDGE_PREFIX` if the default `172.30.225.0/28` overlaps another network.
+
+For remote access, terminate TLS at a reverse proxy. Restrict access to the dashboard at the proxy if you want to keep readings private.
+
+1. Keep the backend port on loopback. Have the proxy preserve the public Host and overwrite `X-Forwarded-Proto` with the actual protocol. Redirect HTTP page visits to HTTPS at the proxy. Use HTTPS URLs directly for all credential submissions.
+2. Set `RUUVIDASH_TRUSTED_PROXY` to the proxy's exact IP as seen by the app. A proxy on the same host normally uses `127.0.0.1` for the native binary or `172.30.225.1` for the default Compose bridge. Leave this blank without a proxy.
+3. Restart the service and sign in over HTTPS. HTTPS responses set HSTS for one year. Keep the certificate valid and HTTPS available.
+
+Login and password-based analysis share a temporary cooldown after five failed attempts from the same peer. Clients behind a proxy share its limit. After 50 failures across all peers in a minute, password checks pause for the rest of that minute. Signed-in sessions continue to work.
+
+The session migration requires one new sign-in. Sessions still last 90 days and renew when Settings loads. Signing out revokes that session and clears open tabs on the same origin. Restoring a backup also restores session records from that point in time. Rotate `RUUVIDASH_SECRET_KEY` after a restore to invalidate those sessions.
+
 ## Connect a Ruuvi Gateway
 
+The gateway can post decoded JSON to `/request` over HTTP or HTTPS from any IP, including a changing public IP. Dashboard sign-in and trusted proxy settings are independent of gateway uploads.
+
 1. Open the gateway's [HTTP settings](https://docs.ruuvi.com/ruuvi-gateway-firmware/gateway-html-pages/cloud-options/backend-http-s) and enable forwarding to your own server.
-2. Enter the URL shown under **Waiting for sensors**. If it contains `localhost`, use the server's LAN address instead, for example `http://192.168.1.50:8000/request`.
+2. Enter the endpoint, for example `http://<server-ip>:5000/request` or `https://dashboard.example.com/request`. For an existing HTTP gateway, keep its port mapping and forward the POST directly without a redirect.
 3. Enable **decoded JSON** and save. Sensors appear in **Overview** when the first readings arrive.
 
-Ruuvi Dash pairs with the first gateway that sends a valid packet. Use **Settings → Gateways** to add more gateways or check when the last packet arrived.
+Ruuvi Dash pairs the first valid gateway if the allowed list is empty. Set `RUUVIDASH_GATEWAY` before first startup or manage the list in **Settings → Gateways**. A MAC address alone cannot authenticate a sender.
 
-To authenticate uploads, use HTTPS. Set `RUUVIDASH_GATEWAY_AUTHORIZATION` in `.env` to the gateway's full `Authorization` header value, for example `Bearer your-token`. Run `docker compose up -d` after editing `.env`.
+Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` blank if the gateway sends no credential. When configured, the full `Authorization` header must match exactly, for example `Bearer your-token`. Use HTTPS to protect readings and credentials.
+
+The default listener is local. To keep the dashboard private while accepting external HTTP uploads, have a reverse proxy forward only `POST /request` on the gateway port to `127.0.0.1:8000`. Publishing the app directly with `RUUVIDASH_PORT=5000` in Compose or `RUUVIDASH_ADDR=:5000` for the native binary also exposes the dashboard and public APIs on that port.
 
 ## Manage your data
 

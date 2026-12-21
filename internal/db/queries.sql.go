@@ -240,6 +240,20 @@ func (q *Queries) CountOutdoorSensors(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const createSession = `-- name: CreateSession :exec
+INSERT INTO admin_sessions(token_hash,expires) VALUES(?,?)
+`
+
+type CreateSessionParams struct {
+	TokenHash string `json:"token_hash"`
+	Expires   int64  `json:"expires"`
+}
+
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
+	_, err := q.db.ExecContext(ctx, createSession, arg.TokenHash, arg.Expires)
+	return err
+}
+
 const deactivateEnergyModels = `-- name: DeactivateEnergyModels :exec
 UPDATE energy_models SET active = FALSE WHERE active = TRUE
 `
@@ -259,6 +273,15 @@ func (q *Queries) DeleteAnalysisReport(ctx context.Context, id string) (int64, e
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
+DELETE FROM admin_sessions WHERE expires<=?
+`
+
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, expires int64) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredSessions, expires)
+	return err
 }
 
 const deleteGateway = `-- name: DeleteGateway :exec
@@ -1274,6 +1297,34 @@ func (q *Queries) RemoveProvisional(ctx context.Context, id int64) error {
 	return err
 }
 
+const renewSession = `-- name: RenewSession :execrows
+UPDATE admin_sessions SET expires=max(expires,?1)
+WHERE token_hash=?2 AND expires>?3
+`
+
+type RenewSessionParams struct {
+	Expiry    interface{} `json:"expiry"`
+	TokenHash string      `json:"token_hash"`
+	Now       int64       `json:"now"`
+}
+
+func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renewSession, arg.Expiry, arg.TokenHash, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const revokeSession = `-- name: RevokeSession :exec
+DELETE FROM admin_sessions WHERE token_hash=?
+`
+
+func (q *Queries) RevokeSession(ctx context.Context, tokenHash string) error {
+	_, err := q.db.ExecContext(ctx, revokeSession, tokenHash)
+	return err
+}
+
 const saveEnergyConfig = `-- name: SaveEnergyConfig :exec
 UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
@@ -1394,6 +1445,17 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const sessionExpiry = `-- name: SessionExpiry :one
+SELECT expires FROM admin_sessions WHERE token_hash=?
+`
+
+func (q *Queries) SessionExpiry(ctx context.Context, tokenHash string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionExpiry, tokenHash)
+	var expires int64
+	err := row.Scan(&expires)
+	return expires, err
 }
 
 const setResolvedStation = `-- name: SetResolvedStation :execrows

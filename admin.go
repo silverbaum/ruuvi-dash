@@ -14,6 +14,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,13 +46,24 @@ func newApp(s *store, password string) (*app, error) {
 	if strings.TrimSpace(auth) != auth || strings.ContainsAny(auth, "\r\n") {
 		return nil, errors.New("invalid RUUVIDASH_GATEWAY_AUTHORIZATION header value")
 	}
+	var proxy, bridge netip.Addr
+	for name, target := range map[string]*netip.Addr{"RUUVIDASH_TRUSTED_PROXY": &proxy, "RUUVIDASH_LOCAL_BRIDGE": &bridge} {
+		if value := os.Getenv(name); value != "" {
+			addr, err := netip.ParseAddr(value)
+			if err != nil || addr.IsUnspecified() {
+				return nil, errors.New("invalid IP address for " + name)
+			}
+			*target = addr.Unmap()
+		}
+	}
 	return &app{
+		proxy: proxy, localBridge: bridge,
 		gatewayAuthorization: auth,
 		store:                s, password: password, key: mac(secret, password),
 		apiKey:         strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		endpoint:       "https://api.openai.com/v1/responses",
-		client:         &http.Client{Timeout: 11 * time.Minute},
-		energyClient:   &http.Client{Timeout: 15 * time.Second},
+		client:         &http.Client{Timeout: 11 * time.Minute, CheckRedirect: rejectRedirect},
+		energyClient:   &http.Client{Timeout: 15 * time.Second, CheckRedirect: feedRedirect},
 		eleringURL:     env("RUUVIDASH_ELERING_URL", defaultEleringURL),
 		porssisahkoURL: env("RUUVIDASH_PORSSISAHKO_URL", defaultPorssisahkoURL),
 		fmiURL:         env("RUUVIDASH_FMI_URL", defaultFMIURL),
@@ -74,29 +86,53 @@ func (a *app) passwordOK(s string) bool {
 	return a.password != "" && hmac.Equal([]byte(s), []byte(a.password))
 }
 
-func (a *app) sessionID(r *http.Request) string {
+func (a *app) signedNonce(r *http.Request) string {
 	c, err := r.Cookie(cookieName)
-	if err != nil || a.password == "" {
+	if err != nil || a.password == "" || !a.secureRequest(r) {
 		return ""
 	}
 	id, signature, _ := strings.Cut(c.Value, ".")
 	exp, nonce, _ := strings.Cut(id, "-")
 	until, err := strconv.ParseInt(exp, 10, 64)
-	if err != nil || until <= time.Now().Unix() || !hmac.Equal([]byte(signature), []byte(a.sign(id))) {
+	if err != nil || until <= a.now().Unix() || !hmac.Equal([]byte(signature), []byte(a.sign(id))) {
 		return ""
 	}
 	return nonce
 }
+
 func (a *app) session(r *http.Request) string {
-	nonce := a.sessionID(r)
+	nonce := a.signedNonce(r)
 	if nonce == "" {
+		return ""
+	}
+	expires, err := a.SessionExpiry(r.Context(), a.sign("session:"+nonce))
+	if err != nil || expires <= a.now().Unix() {
 		return ""
 	}
 	return a.sign("csrf:" + nonce)
 }
-func (a *app) renew(w http.ResponseWriter, nonce string) {
-	id := strconv.FormatInt(time.Now().Add(lifetime).Unix(), 10) + "-" + nonce
+
+func (a *app) issueCookie(w http.ResponseWriter, nonce string, expiry int64) {
+	id := strconv.FormatInt(expiry, 10) + "-" + nonce
 	setCookie(w, id+"."+a.sign(id), int(lifetime.Seconds()))
+}
+
+func (a *app) renew(w http.ResponseWriter, r *http.Request) error {
+	nonce := a.signedNonce(r)
+	if nonce == "" {
+		return unauthorized
+	}
+	now := a.now()
+	expiry := now.Add(lifetime).Unix()
+	n, err := a.RenewSession(r.Context(), db.RenewSessionParams{TokenHash: a.sign("session:" + nonce), Now: now.Unix(), Expiry: expiry})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return unauthorized
+	}
+	a.issueCookie(w, nonce, expiry)
+	return nil
 }
 
 func (a *app) validCSRF(r *http.Request) bool {
@@ -109,10 +145,11 @@ func (a *app) protect(h handler) handler {
 		if a.password == "" {
 			return problem{404, "Administration disabled"}
 		}
-		if a.session(r) == "" {
+		token := a.session(r)
+		if token == "" {
 			return unauthorized
 		}
-		if r.Method != "GET" && !a.validCSRF(r) {
+		if r.Method != "GET" && !hmac.Equal([]byte(token), []byte(r.Header.Get("X-CSRF-Token"))) {
 			return problem{403, "Invalid session token"}
 		}
 		return h(w, r)
@@ -134,14 +171,26 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	if !a.passwordOK(body.Password) {
-		return unauthorized
+	if err := a.checkPassword(w, r, body.Password); err != nil {
+		return err
 	}
-	a.renew(w, rand.Text())
+	now := a.now()
+	if err := a.DeleteExpiredSessions(r.Context(), now.Unix()); err != nil {
+		return err
+	}
+	nonce := rand.Text()
+	expiry := now.Add(lifetime).Unix()
+	if err := a.CreateSession(r.Context(), db.CreateSessionParams{TokenHash: a.sign("session:" + nonce), Expires: expiry}); err != nil {
+		return err
+	}
+	a.issueCookie(w, nonce, expiry)
 	return respond(w, map[string]bool{"ok": true})
 }
 
-func (a *app) logout(w http.ResponseWriter, _ *http.Request) error {
+func (a *app) logout(w http.ResponseWriter, r *http.Request) error {
+	if err := a.RevokeSession(r.Context(), a.sign("session:"+a.signedNonce(r))); err != nil {
+		return err
+	}
 	setCookie(w, "", -1)
 	return respond(w, map[string]bool{"ok": true})
 }
@@ -265,7 +314,9 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 			size += st.Size()
 		}
 	}
-	a.renew(w, a.sessionID(r))
+	if err := a.renew(w, r); err != nil {
+		return err
+	}
 	allowed := make([]string, len(gateways))
 	status := make([]gatewayStatus, len(gateways))
 	for i, g := range gateways {

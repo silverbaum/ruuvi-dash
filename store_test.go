@@ -39,7 +39,7 @@ func (blockNetworkTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func bootWithInterval(t *testing.T, path, password string) *app {
 	t.Helper()
-	for _, k := range []string{"RUUVIDASH_GATEWAY", "RUUVIDASH_GATEWAY_AUTHORIZATION", "RUUVIDASH_SECRET_KEY", "OPENAI_API_KEY", "RUUVIDASH_LIVE_STALE_SECONDS", "RUUVIDASH_ELERING_URL", "RUUVIDASH_PORSSISAHKO_URL", "RUUVIDASH_FMI_URL"} {
+	for _, k := range []string{"RUUVIDASH_LOCAL_BRIDGE", "RUUVIDASH_TRUSTED_PROXY", "RUUVIDASH_GATEWAY", "RUUVIDASH_GATEWAY_AUTHORIZATION", "RUUVIDASH_SECRET_KEY", "OPENAI_API_KEY", "RUUVIDASH_LIVE_STALE_SECONDS", "RUUVIDASH_ELERING_URL", "RUUVIDASH_PORSSISAHKO_URL", "RUUVIDASH_FMI_URL"} {
 		t.Setenv(k, "")
 	}
 	s, err := openStore(path)
@@ -47,7 +47,7 @@ func bootWithInterval(t *testing.T, path, password string) *app {
 	t.Cleanup(func() { s.Close() })
 	a, err := newApp(s, password)
 	check(t, err)
-	a.energyClient = &http.Client{Transport: blockNetworkTransport{}}
+	a.energyClient.Transport = blockNetworkTransport{}
 	a.allowBackfill = false
 	return a
 }
@@ -58,7 +58,8 @@ func isolated(t *testing.T) *app {
 
 func call(t *testing.T, a *app, method, path, body string, status int, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:1234"
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -237,7 +238,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 12 {
+	if version != 13 {
 		t.Fatal(version)
 	}
 }

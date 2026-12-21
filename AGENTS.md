@@ -13,7 +13,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 ## Code map
 
 - main.go owns startup, HTTP routing, embedded assets and SSE notifications. store.go owns migrations, ingestion, latest state, retention and aggregated history; recording.go decides what to store. testdata/gateway.json and testdata/gateway-response.json capture the gateway contract.
-- admin.go owns password and session checks, settings, sensor roles, backups and pruning.
+- admin.go owns password and session checks, settings, sensor roles, backups and pruning. security.go owns trusted proxy and localhost checks, password throttling and outbound redirect policies. main.go applies the browser security headers and cross-origin checks.
 - explore.go scans visible readings in measurement order for events, full-range statistics, aligned chart buckets and sampled playback frames. Keep actual acceleration vectors for playback and detect events before averaging.
 - analysis.go, analysis_events.go, analysis_history.go, analysis_report.go, analysis_scope.go, analysis_stats.go and analysis_viz.go compute summaries, scoped reports and comparative windows and call the Responses API.
 - energy.go owns energy settings, spot-price feeds, FMI forecasts, polling and the API handlers. meter.go validates and imports CSV/XLSX exports; model.go fits thermal models and builds snapshots; calibration.go, observations.go, outlook.go and timing.go provide station offsets, observed temperatures, projections and timing advice. testdata/elering.json, testdata/porssisahko.json and testdata/fmi.xml capture upstream shapes.
@@ -30,6 +30,23 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 - Validate every meter import: quarter alignment, 15- or 60-minute slots, plausible kWh and spot prices, no overlaps and no duplicate hashes. Commit import metadata and readings atomically; queue price backfill after the response and disable it in tests.
 - Cap upstream responses at 1 MiB and meter uploads at 5 MiB. Never return upstream error bodies, credentials or database errors to clients.
 - Keep desktop and mobile layouts usable. Verify time ranges, real SSE updates, reconnect, sign-in, sensor edits, backups and deletion confirmation through the browser. Preserve a clear distinction between opt-in demo data and live readings.
+
+## Authentication and redirects
+
+- Require HTTPS or direct localhost for login, analysis passwords and admin sessions. Hide both password forms in insecure browser contexts. Local HTTP requires a loopback host, a loopback or configured local bridge peer and no forwarding headers. Keep the cross-origin write check with the single `POST /request` exception.
+- Share password throttling across `POST /api/login`, `POST /analyze` and `POST /api/analyze/preview`. Five failures per peer start progressive delays. Fifty failures across peers in one minute pause password checks for the rest of that minute. Return 429 with `Retry-After`. Clients behind one proxy share its limit. Keep valid session requests independent of password throttling.
+- Migration 013 stores session token hashes and expiration in SQLite. Require both a valid signed `__Host-ruuvidash-admin` cookie and a live record. Preserve the 90-day lifetime and renewal on `GET /api/admin`. Revoke the current session on logout. Renewal must never recreate a revoked or expired session. Upgrading from pre-013 requires signing in again. Restoring a backup can revive old sessions, so rotate `RUUVIDASH_SECRET_KEY` after a restore.
+- Keep private reports, drafts, Explore links and energy data out of signed-out views. Clear them on session loss or replacement, notify other tabs on logout and revalidate restored pages. Test Back navigation and cross-tab logout in Playwright.
+- Use `dashboardFetch` for browser API requests, including imports and deletes. Require same-origin requests and reject redirects. Reject all OpenAI redirects. Allow only bounded, same-host HTTPS redirects without userinfo for energy feeds. Preserve CSP, framing, permissions, referrer, content-type and resource policies, no-store outside assets and one-year HSTS on HTTPS.
+
+## Deployment and manual gateway HTTPS migration
+
+- Keep `README.md`, `.env.example` and `compose.yaml` aligned. Native `RUUVIDASH_ADDR` and Compose host publication `RUUVIDASH_PORT` default to `127.0.0.1:8000`. The container listens on `:8000`. Check existing overrides and port forwarding before upgrading. Preserve the SQLite volume when recreating the Compose network. Compose supplies `RUUVIDASH_LOCAL_BRIDGE` from `RUUVIDASH_BRIDGE_PREFIX` (default subnet `172.30.225.0/28`).
+- Terminate dashboard TLS at the reverse proxy. Preserve Host, overwrite `X-Forwarded-Proto` with the actual protocol and set `RUUVIDASH_TRUSTED_PROXY` to the exact immediate proxy IP seen by the app. A host proxy typically appears as `172.30.225.1` under default Compose or `127.0.0.1` with the native binary. Leave it blank without a proxy. Restrict access at the proxy if readings and history should be private.
+- Keep the existing gateway at `http://<server-ip>:5000/request` working from changing public IPs. Forward only `POST /request` on that port when possible. Preserve HTTP and HTTPS, direct and proxied requests, with no source IP restriction, automatic redirect, deadline or separate application listener. Test against both gateway fixtures. Gateway transport is independent of admin HTTPS policy.
+- Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` blank while the gateway sends no credential. Confirm the paired MAC under Settings → Gateways. A MAC can be imitated and HTTP exposes readings. Avoid sending a secret over HTTP.
+- Cut over manually when the certificate file can be installed on the gateway. Configure the HTTPS proxy to forward `POST /request` and the Authorization header. Validate the server certificate for the dashboard hostname, switch the gateway to `https://<dashboard-host>/request` and use a separate random Bearer token. Enter the raw token on the gateway and the exact full header value `Bearer <token>` on the server. Coordinate the change because the server checks a single value on all upload paths. Keep secrets out of Git and logs.
+- Verify successful responses, advancing gateway timestamps, fresh readings, SSE and history continuity before closing public port 5000 and removing its forwarding rule. Keep the backend on loopback behind the host proxy. Do not schedule the transition or disable HTTP based on elapsed time.
 
 ## Energy forecast assumptions
 

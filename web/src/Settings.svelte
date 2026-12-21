@@ -22,7 +22,9 @@
     refresh,
     now,
     openHistory,
+    onLogout,
   }: {
+    onLogout: () => void
     openHistory: (mac: string) => void
     now: number
     overview: Schema['Overview']
@@ -213,8 +215,7 @@
   }
   async function logout() {
     await api('/api/logout', {}, overview.csrf)
-    admin = undefined
-    await refresh()
+    onLogout()
   }
   async function save() {
     commitNewGateway()
@@ -310,6 +311,8 @@
     <h2>Settings are locked</h2>
     <p>Set <code>RUUVIDASH_PASSWORD</code> on the server to enable administration.</p>
   </div>
+{:else if !window.isSecureContext}
+  <p class="empty panel">Open Settings over HTTPS or on localhost to sign in.</p>
 {:else if !overview.csrf}
   <form
     class="panel login stack"

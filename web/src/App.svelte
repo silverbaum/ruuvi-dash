@@ -87,13 +87,25 @@
   $effect(() => {
     if (!groups.inactive.length) inactive = false
   })
-  $effect(() => {
-    if (!signedIn) {
-      studioReport = undefined
-      studioReportExpired = false
-      analyzeDraft = null
-    }
-  })
+  let sessionChannel: BroadcastChannel | undefined
+  let resetting = false
+  function resetSession() {
+    if (resetting) return
+    resetting = true
+    overview = undefined
+    energy = null
+    overviewInsight = undefined
+    overviewAnalysisOpen = false
+    studioReport = undefined
+    studioReportExpired = false
+    analyzeDraft = null
+    deepLink = null
+    location.reload()
+  }
+  function onLogout() {
+    sessionChannel?.postMessage('logout')
+    resetSession()
+  }
   function switchTab(event: KeyboardEvent) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
@@ -147,11 +159,13 @@
       try {
         const snapshot = api<Schema['EnergySnapshot']>('/api/energy').catch(() => null)
         const ov = await api<Schema['Overview']>('/api/overview')
+        if (resetting) return
+        if (signedIn && ov.csrf !== overview?.csrf) return resetSession()
         if (Boolean(ov.csrf) !== signedIn) energy = null
         overview = ov
         now = overview.now
         const en = await snapshot
-        if (en) energy = ov.csrf || en.publicVisible ? en : null
+        if (en && !resetting) energy = ov.csrf || en.publicVisible ? en : null
         error = ''
       } catch (e) {
         error = (e as Error).message
@@ -183,6 +197,16 @@
       collapsed = localStorage.getItem('ruuvi-rail') === 'collapsed'
     } catch {}
     refresh()
+    if ('BroadcastChannel' in window) {
+      sessionChannel = new BroadcastChannel('ruuvi-session')
+      sessionChannel.onmessage = (event) => {
+        if (event.data === 'logout') resetSession()
+      }
+    }
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) resetSession()
+    }
+    window.addEventListener('pageshow', restore)
     let stream: EventSource
     function connect() {
       stream?.close()
@@ -218,6 +242,8 @@
     window.addEventListener('popstate', back)
     return () => {
       stream.close()
+      sessionChannel?.close()
+      window.removeEventListener('pageshow', restore)
       window.removeEventListener('offline', disconnect)
       window.removeEventListener('online', connect)
       clearInterval(timer)
@@ -320,6 +346,7 @@
     {#if page === 3}
       {#if overview}
         <Settings
+          {onLogout}
           {overview}
           {refresh}
           {now}

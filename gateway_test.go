@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -33,6 +34,37 @@ func sendPacket(a *app, body string, auth ...string) *httptest.ResponseRecorder 
 	w := httptest.NewRecorder()
 	a.routes().ServeHTTP(w, r)
 	return w
+}
+
+func TestExternalHTTPGatewayContract(t *testing.T) {
+	body, err := os.ReadFile("testdata/gateway.json")
+	check(t, err)
+	want, err := os.ReadFile("testdata/gateway-response.json")
+	check(t, err)
+	for _, auth := range []string{"", "Bearer gateway-test"} {
+		a := isolated(t)
+		a.gatewayAuthorization = auth
+		for _, method := range []string{"POST", "GET", "PUT"} {
+			r := httptest.NewRequest(method, "http://192.0.2.50:5000/request", strings.NewReader(string(body)))
+			r.RemoteAddr = "203.0.113.25:1234"
+			r.Header.Set("Content-Type", "application/json")
+			if auth != "" {
+				r.Header.Set("Authorization", auth)
+			}
+			w := httptest.NewRecorder()
+			a.routes().ServeHTTP(w, r)
+			if method != "POST" {
+				if w.Code != 405 {
+					t.Fatalf("%s status %d", method, w.Code)
+				}
+				continue
+			}
+			if w.Code != 200 || w.Header().Get("Location") != "" {
+				t.Fatalf("HTTP upload status %d", w.Code)
+			}
+			assertSameJSON(t, w.Body.Bytes(), want)
+		}
+	}
 }
 
 func TestGatewayResponse(t *testing.T) {

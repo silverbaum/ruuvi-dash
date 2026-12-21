@@ -78,13 +78,17 @@ export function format(n: number, m: Metric) {
   return n.toFixed(units[m] === 'g' ? 3 : m === 'pressure' ? 2 : 1)
 }
 export const nowSeconds = () => Math.floor(Date.now() / 1000)
+export function dashboardFetch(path: string, init: RequestInit) {
+  return fetch(path, { ...init, mode: 'same-origin', redirect: 'error' })
+}
+
 export async function api<T>(path: string, body?: unknown, csrf = '', signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
   if (csrf) headers['X-CSRF-Token'] = csrf
   if (path === '/api/login') headers['X-Ruuvi-Login'] = '1'
   const form = body instanceof URLSearchParams
   if (body && !form) headers['Content-Type'] = 'application/json'
-  const res = await fetch(path, {
+  const res = await dashboardFetch(path, {
     method: body ? 'POST' : 'GET',
     headers,
     body: form ? body : JSON.stringify(body),

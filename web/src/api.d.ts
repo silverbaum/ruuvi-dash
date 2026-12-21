@@ -251,6 +251,24 @@ export interface paths {
                         "application/json": components["schemas"]["OK"];
                     };
                 };
+                /** @description HTTPS or localhost required, or missing login header */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many authentication attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Error */
                 default: {
                     headers: {
@@ -540,6 +558,24 @@ export interface paths {
                         "application/json": components["schemas"]["Insight"];
                     };
                 };
+                /** @description HTTPS or localhost required, or cross-origin request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many authentication attempts or analysis already running */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Error */
                 default: {
                     headers: {
@@ -582,6 +618,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["AnalysisPreview"];
+                    };
+                };
+                /** @description HTTPS or localhost required, or cross-origin request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many authentication attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Error */

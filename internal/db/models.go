@@ -8,6 +8,11 @@ import (
 	"database/sql"
 )
 
+type AdminSession struct {
+	TokenHash string `json:"token_hash"`
+	Expires   int64  `json:"expires"`
+}
+
 type AnalysisReport struct {
 	ID                 string `json:"id"`
 	CreatedAt          int64  `json:"created_at"`

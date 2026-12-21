@@ -69,7 +69,9 @@
 </button>
 {#if open}
   <div class="panel analysis">
-    {#if available}
+    {#if available && !window.isSecureContext}
+      <p>Open the dashboard over HTTPS or on localhost to use AI analysis.</p>
+    {:else if available}
       <form onsubmit={run} class="row">
         <select
           aria-label="Analysis window"

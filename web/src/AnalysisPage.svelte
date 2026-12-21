@@ -4,6 +4,7 @@
   import { Sparkles, Eye, Trash2, Search, AlertTriangle, Check } from '@lucide/svelte'
   import {
     api,
+    dashboardFetch,
     label,
     metricLabels,
     nowSeconds,
@@ -261,7 +262,7 @@
   async function deleteSavedReport(id: string) {
     if (!window.confirm('Delete this saved report permanently?')) return
     try {
-      const res = await fetch('/api/analysis/reports/' + id, {
+      const res = await dashboardFetch('/api/analysis/reports/' + id, {
         method: 'DELETE',
         headers: { 'X-CSRF-Token': overview.csrf },
       })

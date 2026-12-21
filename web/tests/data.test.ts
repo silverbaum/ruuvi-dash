@@ -43,3 +43,11 @@ test('temporary tags return in place and hidden takes precedence over always sho
   assert.deepEqual(groups().recent, sensors.slice(1))
   assert.deepEqual(groups().inactive, [])
 })
+
+test('dashboard requests stay on the same origin and reject redirects', async (t) => {
+  const { dashboardFetch } = await import('../src/data.ts')
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response())
+  await dashboardFetch('/api/login', { method: 'POST' })
+  assert.equal(mock.mock.calls[0].arguments[1]?.mode, 'same-origin')
+  assert.equal(mock.mock.calls[0].arguments[1]?.redirect, 'error')
+})

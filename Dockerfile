@@ -20,6 +20,7 @@ RUN mkdir /data && chown 10001:10001 /data
 COPY --from=server /ruuvi /usr/local/bin/ruuvi
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 USER 10001:10001
+ENV RUUVIDASH_ADDR=:8000
 ENV RUUVIDASH_DATABASE_PATH=/data/ruuvi-v2.db
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD wget -qO- http://127.0.0.1:8000/healthz || exit 1
