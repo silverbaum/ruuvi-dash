@@ -200,6 +200,9 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 				sc.Baseline = []analysisSpan{{Start: req.Start - dur, End: req.Start, Period: 1}}
 			}
 		}
+		for i := range sc.Baseline {
+			sc.Baseline[i].Bucket = sc.baselineBucketSeconds()
+		}
 	}
 
 	// For baseline_band, ensure we fetch enough historical days (up to 14 prior days) for percentile bands.

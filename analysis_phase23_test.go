@@ -537,3 +537,48 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 	})
 	call(t, a, "POST", "/analyze?window=day", "", 409, c, csrf)
 }
+
+func TestPeriodComparisonPresetBaseline(t *testing.T) {
+	a := isolated(t)
+	end := time.Now().Unix() - 60
+	c, csrf := signIn(t, a)
+
+	// Preset baselines are the same hour on the previous three days for up to an
+	// hour of focus, otherwise the preceding period of equal length.
+	seed := func(mac string, from, to int64, temp float64) {
+		for ts := from; ts <= to; ts += 300 {
+			postTag(t, a, mac, ts, temp, 50, 101.2, nil, nil, nil)
+		}
+	}
+	for day := int64(3); day > 0; day-- {
+		seed("HOUR", end-day*86400-3600, end-day*86400, 18)
+	}
+	seed("HOUR", end-3600, end, 21)
+	seed("DAY", end-2*86400, end-86400-300, 18)
+	seed("DAY", end-86400, end, 21)
+
+	for _, tc := range []struct {
+		mac      string
+		duration int64
+	}{{"HOUR", 3600}, {"DAY", 86400}} {
+		body := fmt.Sprintf(`{"type":"period_comparison","metric":"temperature","sensors":[%q],"start":%d,"end":%d,"compareMode":"preset"}`, tc.mac, end-tc.duration, end)
+		res := call(t, a, "POST", "/api/analyze/visualization", body, 200, c, csrf)
+		var chart struct {
+			Data struct {
+				Rows []struct {
+					Mac                            string
+					FocusMean, BaseMean, DeltaMean *float64
+				}
+			}
+		}
+		check(t, json.Unmarshal(res.Body.Bytes(), &chart))
+		if len(chart.Data.Rows) != 1 {
+			t.Fatalf("%s: expected one row, got %s", tc.mac, res.Body.String())
+		}
+		row := chart.Data.Rows[0]
+		if row.Mac != tc.mac || row.FocusMean == nil || row.BaseMean == nil || row.DeltaMean == nil ||
+			*row.FocusMean != 21 || *row.BaseMean != 18 || *row.DeltaMean != 3 {
+			t.Fatalf("%s: unexpected comparison: %s", tc.mac, res.Body.String())
+		}
+	}
+}
