@@ -53,7 +53,6 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
         name: 'Living room',
         label: 'Living room',
         position: 0,
-        locationType: 'living_room',
       },
       {
         id: 's2',
@@ -61,7 +60,6 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
         name: 'Bedroom',
         label: 'Bedroom',
         position: 1,
-        locationType: 'bedroom',
       },
     ],
     coverage: [
@@ -435,7 +433,6 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
           position: 0,
           hidden: false,
           pinned: false,
-          location_type: '',
           description: '',
           temp_min: null,
           temp_max: null,
@@ -462,7 +459,6 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
   await expect(editor).toHaveCount(0)
   await edit.click()
   await expect(edit).toHaveAttribute('aria-expanded', 'true')
-  await editor.getByLabel('Location ' + mac).selectOption('bedroom')
   await editor.getByLabel('Movement ' + mac).selectOption('false')
   await editor.getByLabel('Notes ' + mac).fill('Upstairs north-facing bedroom.')
   await editor.getByLabel('Minimum temperature ' + mac).fill('18')
@@ -474,7 +470,6 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   const savedSensor = savedPayload.sensors![0]
-  expect(savedSensor.location_type).toBe('bedroom')
   expect(savedSensor.description).toBe('Upstairs north-facing bedroom.')
   expect(savedSensor.temp_min).toBe(18)
   expect(savedSensor.temp_max).toBe(23)

@@ -1,0 +1,229 @@
+// SPDX-FileCopyrightText: 2025 Topias Silfverhuth
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNameKind(t *testing.T) {
+	for name, want := range map[string]string{
+		"Olohuone": pickIndoor, "Master Bedroom": pickIndoor, "Ulkona pohjoisessa": pickOutdoor, "Backyard": pickOutdoor,
+		"Keittiön jääkaappi": pickOther, "Garage": pickOther, "Kasvihuone": pickOther, "Balcony": nameSheltered,
+		"Balcony door": "", "Terassin ovi": "", "Ulko-ovi": "", "Kitchen window": "", "Tag 3": "", "": "",
+	} {
+		if got := nameKind(name); got != want {
+			t.Errorf("%q: got %q, want %q", name, got, want)
+		}
+	}
+}
+
+// syntheticHours returns 30 days of hourly means in weather that averages mean °C.
+func syntheticHours(now int64, mean float64) map[string]map[int64]float64 {
+	out := map[string]map[int64]float64{}
+	for _, k := range []string{"outdoor", "room", "fridge", "garage", "balcony"} {
+		out[k] = map[int64]float64{}
+	}
+	slow := mean
+	for h := now - pickWindow; h < now; h += 3600 {
+		day := float64(h) / 86400
+		weather := mean + 5*math.Sin(day*2*math.Pi/6) + 2*math.Sin(day*2*math.Pi)
+		slow += (weather - slow) / 30
+		out["outdoor"][h] = weather + 0.4
+		out["room"][h] = 21 + 0.4*math.Sin(day*2*math.Pi)
+		out["fridge"][h] = 4.5 + 0.3*math.Sin(day*40)
+		out["garage"][h] = slow + 0.15*(20-slow)
+		out["balcony"][h] = weather + 0.2*(20-weather) + 2
+	}
+	return out
+}
+
+func TestGuessPicks(t *testing.T) {
+	now := int64(1_800_000_000) / 86400 * 86400
+	winter, summer := syntheticHours(now, -4), syntheticHours(now, 17)
+	station := func(h map[string]map[int64]float64) map[int64]float64 {
+		s := map[int64]float64{}
+		for k, v := range h["outdoor"] {
+			s[k] = v - 0.4
+		}
+		return s
+	}
+	c := func(mac, name string, hours map[int64]float64) pickCandidate {
+		return pickCandidate{mac: mac, name: name, hours: hours}
+	}
+	saved := func(p pickCandidate, pick string) pickCandidate { p.pick = pick; return p }
+	last := func(before, after map[int64]float64) map[int64]float64 {
+		h := maps.Clone(before)
+		for k, v := range after {
+			if k >= now-pickRecent {
+				h[k] = v
+			}
+		}
+		return h
+	}
+	first := func(v float64) map[int64]float64 { return map[int64]float64{now - 3600: v} }
+	for name, tc := range map[string]struct {
+		in      []pickCandidate
+		station map[int64]float64
+		want    string
+	}{
+		"clear names need one reading":         {[]pickCandidate{c("a", "Ulkona", first(-9)), c("b", "Olohuone", first(20)), c("c", "Jääkaappi", first(5))}, nil, "outdoor indoor other"},
+		"unnamed with a station in winter":     {[]pickCandidate{c("a", "", winter["outdoor"]), c("b", "", winter["room"]), c("c", "", winter["fridge"]), c("d", "", winter["garage"])}, station(winter), "outdoor indoor other other"},
+		"unnamed without a station":            {[]pickCandidate{c("a", "", winter["outdoor"]), c("b", "", winter["room"])}, nil, "? ?"},
+		"unnamed garage in summer":             {[]pickCandidate{c("a", "", summer["garage"]), c("b", "", summer["room"])}, station(summer), "? ?"},
+		"misleading names":                     {[]pickCandidate{c("a", "Outside", winter["room"]), c("b", "Kitchen", winter["fridge"]), c("c", "Balcony door", winter["room"])}, station(winter), "? ? indoor"},
+		"glazed balcony":                       {[]pickCandidate{c("a", "Balcony", winter["balcony"]), c("b", "Bedroom", winter["room"])}, station(winter), "? indoor"},
+		"one outdoor sensor":                   {[]pickCandidate{c("a", "Outside", winter["garage"]), c("b", "Outside north", winter["outdoor"])}, station(winter), "other outdoor"},
+		"saved picks stay":                     {[]pickCandidate{saved(c("a", "", summer["outdoor"]), pickOutdoor), saved(c("b", "", summer["room"]), pickIndoor)}, nil, "outdoor indoor"},
+		"an outdoor sensor brought inside":     {[]pickCandidate{saved(c("a", "Outside", last(winter["outdoor"], winter["room"])), pickOutdoor), saved(c("b", "Bedroom", winter["room"]), pickIndoor)}, station(winter), "? indoor"},
+		"the spare takes over":                 {[]pickCandidate{saved(c("a", "Outside", last(winter["outdoor"], winter["room"])), pickOutdoor), saved(c("b", "Yard", winter["outdoor"]), pickOther)}, nil, "other outdoor"},
+		"an indoor sensor taken outside":       {[]pickCandidate{saved(c("b", "Tag", last(winter["room"], winter["outdoor"])), pickIndoor)}, nil, "?"},
+		"an empty home at 6 °C keeps its pick": {[]pickCandidate{saved(c("b", "Bedroom", last(winter["room"], map[int64]float64{now - 3600: 6})), pickIndoor)}, nil, "indoor"},
+	} {
+		got := guessPicks(tc.in, tc.station, now)
+		var parts []string
+		for _, s := range tc.in {
+			p := got[s.mac]
+			if p == "" {
+				p = "?"
+			}
+			parts = append(parts, p)
+		}
+		if s := strings.Join(parts, " "); s != tc.want {
+			t.Errorf("%s: got %s, want %s", name, s, tc.want)
+		}
+	}
+}
+
+func TestAutomaticSensorsEndToEnd(t *testing.T) {
+	a := isolated(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+	a.nowFn = func() time.Time { return time.Unix(now, 0) }
+	post(t, a, fmt.Sprintf(`{"data":{"gw_mac":"GW","tags":{
+		"A":{"id":"A","temperature":-12,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+		"B":{"id":"B","temperature":20,"humidity":40,"pressure":101300,"timestamp":%[1]d},
+		"C":{"id":"C","temperature":5,"humidity":40,"pressure":101300,"timestamp":%[1]d}}}}`, now-60), 200)
+	c, csrf := signIn(t, a)
+	var adm struct{ Settings settings }
+	edit := func(change func(*sensorConfig)) {
+		t.Helper()
+		check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &adm))
+		for i := range adm.Settings.Sensors {
+			change(&adm.Settings.Sensors[i])
+		}
+		raw, _ := json.Marshal(adm.Settings)
+		call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+	}
+	want := func(outdoor, indoor string) {
+		t.Helper()
+		out, in, err := a.roleMACs(t.Context())
+		check(t, err)
+		if strings.Join(out, ",") != outdoor || strings.Join(in, ",") != indoor {
+			t.Fatalf("got %v and %v, want %s and %s", out, in, outdoor, indoor)
+		}
+	}
+	want("", "")
+	names := map[string]string{"A": "Piha", "B": "Keittiö", "C": "Jääkaappi"}
+	edit(func(s *sensorConfig) { s.Name = names[s.Mac] })
+	want("A", "B")
+
+	energy := func(choice string) {
+		t.Helper()
+		call(t, a, "POST", "/api/admin/energy", `{"enabled":true,"public_visible":true,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5`+choice+`}`, 200, c, csrf)
+	}
+	energy(`,"indoor_sensors":["C"]`)
+	want("A", "C")
+	energy(`,"indoor_sensors":null`)
+	want("A", "B")
+
+	// Hiding an automatic pick drops it, so nothing hidden is used.
+	edit(func(s *sensorConfig) { s.Hidden = s.Mac == "A" })
+	want("", "B")
+	edit(func(s *sensorConfig) { s.Hidden = false })
+	want("A", "B")
+	edit(func(s *sensorConfig) {
+		if s.Mac == "A" {
+			s.Name = "Pakastin"
+		}
+	})
+	want("", "B")
+	if body := call(t, a, "GET", "/api/overview", "", 200, nil, "").Body.String(); strings.Contains(body, `"pick"`) || strings.Contains(body, `"role"`) {
+		t.Fatalf("picks must stay private: %s", body)
+	}
+
+	// Forgetting a chosen sensor returns the choice to automatic.
+	energy(`,"outdoor_sensor":"C","indoor_sensors":["A"]`)
+	_, err := a.Exec("DELETE FROM readings WHERE mac IN ('A','C')")
+	check(t, err)
+	for _, mac := range []string{"A", "C"} {
+		call(t, a, "POST", "/api/admin/forget", `{"mac":"`+mac+`"}`, 200, c, csrf)
+	}
+	cfg, err := a.EnergyConfig(t.Context())
+	check(t, err)
+	if cfg.OutdoorSensor.Valid || cfg.IndoorSensors.Valid {
+		t.Fatalf("forgotten sensors are still chosen: %+v", cfg)
+	}
+}
+
+func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
+	for name, tc := range map[string]struct{ sensors, outdoor, indoor, model string }{
+		"both":        {`('OUT','x','outdoor','','',0),('B','x','indoor','','',0),('A','x','indoor','','',1)`, "OUT", `["B","A"]`, "OUT|B"},
+		"indoor only": {`('B','x','indoor','','',0)`, "", `["B"]`, "|B"},
+		"none":        {`('B','x','','','',0)`, "auto", "auto", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "old.db")
+			conn, err := sql.Open("sqlite", path)
+			check(t, err)
+			entries, err := migrations.ReadDir("migrations")
+			check(t, err)
+			for _, e := range entries[:13] {
+				script, err := migrations.ReadFile("migrations/" + e.Name())
+				check(t, err)
+				_, err = conn.Exec(string(script))
+				check(t, err)
+			}
+			_, err = conn.Exec(`PRAGMA user_version=13;
+				INSERT INTO sensors(mac,name,role,location_type,description,hidden) VALUES` + tc.sensors + `,
+				('N1','Tag','','living_room','By the sofa.',0),('N2','Bedroom 2','','bedroom','',0),('N3','Tag','','freezer','',0);
+				INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k) VALUES(1,'fit',1,1),(2,'seed',1,1);`)
+			check(t, err)
+			check(t, conn.Close())
+			a := boot(t, path, "")
+			cfg, err := a.EnergyConfig(t.Context())
+			check(t, err)
+			text := func(v sql.NullString) string {
+				if !v.Valid {
+					return "auto"
+				}
+				return v.String
+			}
+			if text(cfg.OutdoorSensor) != tc.outdoor || text(cfg.IndoorSensors) != tc.indoor {
+				t.Fatalf("got %q and %q", text(cfg.OutdoorSensor), text(cfg.IndoorSensors))
+			}
+			models, err := a.EnergyModels(t.Context())
+			check(t, err)
+			for _, m := range models {
+				if m.Kind == "fit" && m.Sensors != tc.model || m.Kind == "seed" && m.Sensors != "" {
+					t.Fatalf("%s model has sensors %q", m.Kind, m.Sensors)
+				}
+			}
+			for mac, want := range map[string]string{"N1": "Location: living room. By the sofa.", "N2": "", "N3": "Location: freezer."} {
+				s, err := a.GetSensor(t.Context(), mac)
+				check(t, err)
+				if s.Description != want {
+					t.Errorf("%s: got note %q, want %q", mac, s.Description, want)
+				}
+			}
+		})
+	}
+}

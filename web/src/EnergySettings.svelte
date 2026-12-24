@@ -80,6 +80,33 @@
     savedCfg = JSON.stringify(cfg)
   }
 
+  const nameOf = (s: Schema['EnergySensor']) => (s.name || s.mac) + (s.hidden ? ' (hidden)' : '')
+  const picked = (kind: string) =>
+    (data?.sensors ?? [])
+      .filter((s) => s.pick === kind)
+      .map((s) => s.name || s.mac)
+      .join(', ')
+  let fmi = $derived(cfg?.forecast_source === 'fmi')
+  let autoOutdoor = $derived(picked('outdoor') || (fmi ? 'FMI' : ''))
+  let autoIndoor = $derived(picked('indoor'))
+  let unsure = $derived(
+    cfg && (cfg.outdoor_sensor == null || cfg.indoor_sensors == null)
+      ? data!.sensors.filter((s) => !s.hidden && !s.pick).map((s) => s.name || s.mac)
+      : [],
+  )
+  function toggleIndoor(mac: string, on: boolean) {
+    const rest = (cfg!.indoor_sensors ?? []).filter((m) => m !== mac)
+    cfg!.indoor_sensors = (on ? [...rest, mac] : rest).sort()
+  }
+
+  // Names and automatic picks change when the sensor list is saved.
+  export async function refreshSensors() {
+    if (!data) return
+    const res = await api<Schema['AdminEnergy']>('/api/admin/energy')
+    data.sensors = res.sensors
+    data.sensorsChanged = res.sensorsChanged
+  }
+
   onMount(() => {
     if (overview.csrf) {
       void loadEnergy()
@@ -233,6 +260,65 @@
         Visible without signing in<input type="checkbox" bind:checked={cfg.public_visible} />
       </label>
     </div>
+  </section>
+
+  <section class="panel settings" data-group="sensors">
+    <h2>Sensors</h2>
+    <div class="fields">
+      <label>
+        Outdoor
+        <select
+          aria-label="Outdoor sensor"
+          value={cfg.outdoor_sensor ?? 'auto'}
+          onchange={(e) => {
+            const v = e.currentTarget.value
+            cfg!.outdoor_sensor = v === 'auto' ? null : v
+            if (cfg!.indoor_sensors) toggleIndoor(v, false)
+          }}
+        >
+          <option value="auto">Automatic{autoOutdoor ? ` (${autoOutdoor})` : ''}</option>
+          <option value="">{fmi ? 'FMI' : 'None'}</option>
+          {#each data.sensors as s (s.mac)}<option value={s.mac}>{nameOf(s)}</option>{/each}
+        </select>
+      </label>
+      <label>
+        Indoor
+        <select
+          aria-label="Indoor sensors"
+          value={cfg.indoor_sensors ? 'choose' : 'auto'}
+          onchange={(e) =>
+            (cfg!.indoor_sensors =
+              e.currentTarget.value === 'auto'
+                ? null
+                : data!.sensors
+                    .filter((s) => s.pick === 'indoor' && s.mac !== cfg!.outdoor_sensor)
+                    .map((s) => s.mac)
+                    .sort())}
+        >
+          <option value="auto">Automatic{autoIndoor ? ` (${autoIndoor})` : ''}</option>
+          <option value="choose">Choose…</option>
+        </select>
+      </label>
+      {#if cfg.indoor_sensors}
+        {#each data.sensors.filter((s) => s.mac !== cfg!.outdoor_sensor) as s (s.mac)}
+          <label class="choice">
+            {nameOf(s)}
+            <input
+              type="checkbox"
+              checked={cfg.indoor_sensors.includes(s.mac)}
+              onchange={(e) => toggleIndoor(s.mac, e.currentTarget.checked)}
+            />
+          </label>
+        {/each}
+      {/if}
+    </div>
+    {#if (cfg.outdoor_sensor == null && !autoOutdoor) || (cfg.indoor_sensors == null && !autoIndoor)}
+      <p class="late">
+        Couldn’t tell which sensors to use. Choose them here or give them clearer names.
+      </p>
+    {:else if unsure.length}
+      <p>Not used, unclear: {unsure.join(', ')}</p>
+    {/if}
   </section>
 
   <section class="panel settings" data-group="temperatures">
@@ -510,6 +596,7 @@
       </button>
     </div>
     <p>Learns your heating from meter data and temperatures</p>
+    {#if data.sensorsChanged}<p class="late">The sensors have changed. Fit the model again.</p>{/if}
     {#if fitResult && !fitResult.ok}<p class="late" role="status">{fitResult.message}</p>{/if}
     {#if data.models.length}
       <ul class="rows">
@@ -725,6 +812,9 @@
   }
   .suggestion + label {
     border-top: 1px solid var(--grid);
+  }
+  .choice {
+    padding-left: 16px;
   }
   .stay input {
     width: 160px;

@@ -105,7 +105,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	}
 	for _, role := range []string{"indoor", "outdoor"} {
 		check(t, a.Register(ctx, role))
-		_, err = a.Exec("UPDATE sensors SET role=? WHERE mac=?", role, role)
+		_, err = a.Exec("UPDATE sensors SET pick=? WHERE mac=?", role, role)
 		check(t, err)
 	}
 	_, err = a.Exec("INSERT INTO readings(mac,measured,received,temperature,humidity,pressure,provisional) VALUES(?,?,?,18,50,100,0)", "indoor", now.Unix(), now.Unix())

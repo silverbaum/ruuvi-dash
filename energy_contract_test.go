@@ -18,6 +18,10 @@ type openAPIProperty struct {
 }
 
 func openAPIType(t reflect.Type) string {
+	if strings.HasPrefix(t.Name(), "optField[") {
+		f, _ := t.FieldByName("Value")
+		return openAPIType(f.Type)
+	}
 	switch t.Kind() {
 	case reflect.String:
 		return "string"
@@ -83,7 +87,7 @@ func TestEnergyJSONMatchesOpenAPI(t *testing.T) {
 				continue
 			}
 			ft := f.Type
-			nullable := ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Map
+			nullable := ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Map || strings.HasPrefix(ft.Name(), "optField[")
 			if nullable && !prop.Nullable {
 				t.Errorf("%s.%s can be null but is not nullable in openapi.json", name, tag)
 			}

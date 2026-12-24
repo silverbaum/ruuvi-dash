@@ -3,33 +3,6 @@
 
 import type { Metric, Schema } from './data'
 
-export type LocationPreset = { value: string; label: string }
-
-export const locationPresets: LocationPreset[] = [
-  { value: '', label: 'Unspecified' },
-  { value: 'indoor', label: 'Indoor' },
-  { value: 'outdoor', label: 'Outdoor' },
-  { value: 'bedroom', label: 'Bedroom' },
-  { value: 'living_room', label: 'Living room' },
-  { value: 'kitchen', label: 'Kitchen' },
-  { value: 'bathroom', label: 'Bathroom' },
-  { value: 'sauna', label: 'Sauna' },
-  { value: 'refrigerator', label: 'Refrigerator' },
-  { value: 'freezer', label: 'Freezer' },
-  { value: 'garage', label: 'Garage' },
-  { value: 'basement', label: 'Basement' },
-  { value: 'storage_building', label: 'Storage building' },
-  { value: 'balcony', label: 'Balcony' },
-  { value: 'greenhouse', label: 'Greenhouse' },
-  { value: 'mobile', label: 'Mobile' },
-  { value: 'other', label: 'Other' },
-]
-
-export function locationLabel(value: string | undefined): string {
-  if (!value) return ''
-  return locationPresets.find((p) => p.value === value)?.label ?? value
-}
-
 export type ObjectiveId =
   'overview' | 'anomalies' | 'indoor_climate' | 'heating' | 'sensor_health' | 'custom'
 

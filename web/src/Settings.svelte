@@ -11,7 +11,6 @@
     nowSeconds,
     type Schema,
   } from './data'
-  import { locationPresets } from './analysis'
   import EnergySettings from './EnergySettings.svelte'
   let {
     overview,
@@ -252,8 +251,6 @@
       ...admin!.settings,
       sensors: admin!.settings.sensors.map((s) => ({
         ...s,
-        role: s.role ?? '',
-        location_type: s.location_type ?? '',
         description: s.description ?? '',
         temp_min: parseOptionalBound(s.temp_min),
         temp_max: parseOptionalBound(s.temp_max),
@@ -275,6 +272,7 @@
   async function save() {
     if (changed && !(await saveSettings())) return
     if (energyDirty) await energy!.saveConfig()
+    else await energy?.refreshSensors()
     await refresh()
     notice = 'Saved'
   }
@@ -324,15 +322,6 @@
         {:else}No data{/if}
       </span>
       <select
-        aria-label={'Role ' + s.mac}
-        value={s.role ?? ''}
-        onchange={(e) => (s.role = e.currentTarget.value as '' | 'outdoor' | 'indoor')}
-      >
-        <option value="">No role</option>
-        <option value="indoor">Indoor</option>
-        <option value="outdoor">Outdoor</option>
-      </select>
-      <select
         aria-label={'Visibility ' + s.mac}
         value={s.hidden ? 'hidden' : s.pinned ? 'always' : 'active'}
         onchange={(e) => {
@@ -355,14 +344,6 @@
       </button>
       {#if open}
         <div class="editor">
-          <label>
-            Location
-            <select aria-label={'Location ' + s.mac} bind:value={s.location_type}>
-              {#each locationPresets as preset}
-                <option value={preset.value}>{preset.label}</option>
-              {/each}
-            </select>
-          </label>
           <label>
             Movement
             <select
@@ -842,7 +823,7 @@
   }
   .sensor-item {
     display: grid;
-    grid-template-columns: auto minmax(120px, 1fr) 76px 128px 178px auto;
+    grid-template-columns: auto minmax(120px, 1fr) 76px 178px auto;
     align-items: center;
     gap: 10px 12px;
     padding: 9px 0;
@@ -1009,13 +990,8 @@
     }
     .sensor-item > select {
       grid-row: 2;
+      grid-column: 1 / 5;
       min-height: 44px;
-    }
-    .sensor-item > select:nth-of-type(1) {
-      grid-column: 1 / 3;
-    }
-    .sensor-item > select:nth-of-type(2) {
-      grid-column: 3 / 5;
     }
     .sensor-item > .icon {
       grid-row: 1;

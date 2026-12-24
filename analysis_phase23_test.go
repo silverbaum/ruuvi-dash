@@ -64,7 +64,6 @@ func TestSensorMetadataValidationPersistenceAndPrivacy(t *testing.T) {
 
 	// Configure metadata including zero as a valid bound and independent single bound.
 	cfg.Sensors[0].Name = "Bedroom"
-	cfg.Sensors[0].LocationType = optField[string]{Set: true, Valid: true, Value: "bedroom"}
 	cfg.Sensors[0].Description = optField[string]{Set: true, Valid: true, Value: "North-facing window; radiator heating."}
 	cfg.Sensors[0].TempMin = optField[float64]{Set: true, Valid: true, Value: 0}
 	cfg.Sensors[0].TempMax = optField[float64]{Set: true, Valid: true, Value: 23.5}
@@ -113,14 +112,14 @@ func TestSensorMetadataValidationPersistenceAndPrivacy(t *testing.T) {
 	// Verify metadata survived both legacy client omission AND sensor reordering.
 	sBed, err := a.GetSensor(t.Context(), "BED")
 	check(t, err)
-	if sBed.Name != "Master Bedroom" || sBed.LocationType != "bedroom" || !strings.Contains(sBed.Description, "North-facing") ||
+	if sBed.Name != "Master Bedroom" || !strings.Contains(sBed.Description, "North-facing") ||
 		!sBed.TempMin.Valid || sBed.TempMin.Float64 != 0 || !sBed.TempMax.Valid || sBed.TempMax.Float64 != 23.5 ||
 		sBed.HumidityMin.Valid || !sBed.HumidityMax.Valid || sBed.HumidityMax.Float64 != 60 ||
 		!sBed.MovementExpected.Valid || sBed.MovementExpected.Bool {
 		t.Fatalf("metadata not preserved: %+v", sBed)
 	}
 
-	// Validation checks: inverted temp, humidity > 100, humidity < 0, long description, long location_type.
+	// Validation checks: inverted temp, humidity > 100, humidity < 0, long description.
 	badCases := []func(c *settings){
 		func(s *settings) {
 			s.Sensors[0].TempMin = optField[float64]{Set: true, Valid: true, Value: 25}
@@ -138,9 +137,6 @@ func TestSensorMetadataValidationPersistenceAndPrivacy(t *testing.T) {
 		},
 		func(s *settings) {
 			s.Sensors[0].Description = optField[string]{Set: true, Valid: true, Value: strings.Repeat("a", 501)}
-		},
-		func(s *settings) {
-			s.Sensors[0].LocationType = optField[string]{Set: true, Valid: true, Value: strings.Repeat("x", 65)}
 		},
 	}
 	for idx, mutate := range badCases {
@@ -178,7 +174,7 @@ func TestSensorMetadataValidationPersistenceAndPrivacy(t *testing.T) {
 	defer b.Close()
 	restored, err := b.GetSensor(t.Context(), "BED")
 	check(t, err)
-	if restored.LocationType != "bedroom" || restored.TempMin.Valid || restored.TempMax.Valid || restored.MovementExpected.Valid || !restored.HumidityMax.Valid || restored.HumidityMax.Float64 != 60 {
+	if restored.TempMin.Valid || restored.TempMax.Valid || restored.MovementExpected.Valid || !restored.HumidityMax.Valid || restored.HumidityMax.Float64 != 60 {
 		t.Fatalf("unexpected restored metadata: %+v", restored)
 	}
 }
@@ -211,9 +207,9 @@ func TestDailyOvernightRangesCrossSensorAndEvents(t *testing.T) {
 		postTag(t, a, "OUT", ts, outTemp, 78.0, 101.2, nil, nil, nil)
 	}
 	// Configure metadata & expected ranges.
-	_, err = a.Exec(`UPDATE sensors SET name='Bedroom', location_type='bedroom', temp_min=18, temp_max=23, humidity_max=60 WHERE mac='BED'`)
+	_, err = a.Exec(`UPDATE sensors SET name='Bedroom', pick='indoor', temp_min=18, temp_max=23, humidity_max=60 WHERE mac='BED'`)
 	check(t, err)
-	_, err = a.Exec(`UPDATE sensors SET name='Balcony', location_type='outdoor' WHERE mac='OUT'`)
+	_, err = a.Exec(`UPDATE sensors SET name='Balcony', pick='outdoor' WHERE mac='OUT'`)
 	check(t, err)
 
 	cfg, err := a.Settings(t.Context())
@@ -224,8 +220,8 @@ func TestDailyOvernightRangesCrossSensorAndEvents(t *testing.T) {
 	check(t, err)
 
 	for _, want := range []string{
-		"sensor_context,s1,Bedroom [BED],bedroom",
-		"sensor_context,s2,Balcony [OUT],outdoor",
+		"sensor_context,s1,Bedroom [BED],",
+		"sensor_context,s2,Balcony [OUT],",
 		"overnight_summary,s1,",
 		"expected_range,s1,",
 		"cross_sensor,",
@@ -329,9 +325,9 @@ func TestPhase3InteractiveSavedReportsPrivacyAndRecurrence(t *testing.T) {
 	}
 	// Reading after the custom window end (must be excluded from custom range ending at now-3600).
 	postTag(t, a, "S1", now-60, 42.0, 95.0, 99.0, nil, nil, nil)
-	_, err := a.Exec(`UPDATE sensors SET name='Bedroom', location_type='bedroom', humidity_max=60 WHERE mac='S1'`)
+	_, err := a.Exec(`UPDATE sensors SET name='Bedroom', pick='indoor', humidity_max=60 WHERE mac='S1'`)
 	check(t, err)
-	_, err = a.Exec(`UPDATE sensors SET name='Living', location_type='living_room' WHERE mac='S2'`)
+	_, err = a.Exec(`UPDATE sensors SET name='Living', pick='indoor' WHERE mac='S2'`)
 	check(t, err)
 
 	c, csrf := signIn(t, a)

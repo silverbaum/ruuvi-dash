@@ -443,24 +443,24 @@ type sensorRef struct {
 	Name             string   `json:"name"`
 	Label            string   `json:"label"`
 	Position         int64    `json:"position"`
-	LocationType     string   `json:"locationType,omitempty"`
 	Description      string   `json:"description,omitempty"`
 	TempMin          *float64 `json:"tempMin,omitempty"`
 	TempMax          *float64 `json:"tempMax,omitempty"`
 	HumidityMin      *float64 `json:"humidityMin,omitempty"`
 	HumidityMax      *float64 `json:"humidityMax,omitempty"`
 	MovementExpected *bool    `json:"movementExpected,omitempty"`
+	role             string   // outdoor, indoor or blank; never sent to the model
 }
 
-func makeSensorRef(id string, s db.Sensor) sensorRef {
+func makeSensorRef(id string, s db.Sensor, role string) sensorRef {
 	ref := sensorRef{
-		ID:           id,
-		Mac:          s.Mac,
-		Name:         s.Name,
-		Label:        strings.TrimSpace(s.Name + " [" + s.Mac + "]"),
-		Position:     s.Position,
-		LocationType: s.LocationType,
-		Description:  s.Description,
+		ID:          id,
+		Mac:         s.Mac,
+		Name:        s.Name,
+		Label:       strings.TrimSpace(s.Name + " [" + s.Mac + "]"),
+		Position:    s.Position,
+		role:        role,
+		Description: s.Description,
 	}
 	if s.TempMin.Valid {
 		v := s.TempMin.Float64
@@ -492,21 +492,9 @@ func (r sensorRef) displayName() string {
 	return r.Mac
 }
 
-func (r sensorRef) isOutdoor() bool {
-	switch strings.ToLower(r.LocationType) {
-	case "outdoor", "balcony":
-		return true
-	}
-	return false
-}
+func (r sensorRef) isOutdoor() bool { return r.role == pickOutdoor }
 
-func (r sensorRef) isIndoor() bool {
-	switch strings.ToLower(r.LocationType) {
-	case "indoor", "bedroom", "living_room", "kitchen", "bathroom", "sauna", "basement":
-		return true
-	}
-	return false
-}
+func (r sensorRef) isIndoor() bool { return r.role == pickIndoor }
 
 // evidenceItem is a server-computed, report-local piece of evidence referenced by ID (e1, e2, ...).
 type evidenceItem struct {

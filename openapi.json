@@ -1144,7 +1144,7 @@
     },
     "/api/admin/energy/fit": {
       "post": {
-        "description": "Fit a candidate thermal building model from imported meter data and role sensors without activating it.",
+        "description": "Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1446,10 +1446,6 @@
           "pinned": {
             "type": "boolean"
           },
-          "location_type": {
-            "type": "string",
-            "maxLength": 64
-          },
           "description": {
             "type": "string",
             "maxLength": 500
@@ -1477,14 +1473,6 @@
           "movement_expected": {
             "type": "boolean",
             "nullable": true
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "",
-              "outdoor",
-              "indoor"
-            ]
           }
         }
       },
@@ -1526,14 +1514,6 @@
           "gateway": {
             "type": "integer",
             "description": "ID of the gateway in the overview, or 0 when unknown."
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "",
-              "outdoor",
-              "indoor"
-            ]
           }
         }
       },
@@ -2095,9 +2075,6 @@
           "position": {
             "type": "integer"
           },
-          "locationType": {
-            "type": "string"
-          },
           "description": {
             "type": "string"
           },
@@ -2567,9 +2544,6 @@
                 },
                 "position": {
                   "type": "integer"
-                },
-                "locationType": {
-                  "type": "string"
                 },
                 "tempMin": {
                   "type": "number",
@@ -3166,7 +3140,9 @@
           "unoccupied_temp_c",
           "forecast_occupancy",
           "manual_targets",
-          "planned_stays"
+          "planned_stays",
+          "outdoor_sensor",
+          "indoor_sensors"
         ],
         "properties": {
           "enabled": {
@@ -3255,6 +3231,19 @@
             "items": {
               "$ref": "#/components/schemas/PlannedStay"
             }
+          },
+          "outdoor_sensor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice."
+          },
+          "indoor_sensors": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Null picks sensors automatically. Omitting the field in a request keeps the saved choice."
           }
         }
       },
@@ -4232,7 +4221,9 @@
           "forecastIssued",
           "priceFeedError",
           "forecastError",
-          "observationError"
+          "observationError",
+          "sensors",
+          "sensorsChanged"
         ],
         "properties": {
           "config": {
@@ -4279,6 +4270,16 @@
           },
           "observationError": {
             "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnergySensor"
+            }
+          },
+          "sensorsChanged": {
+            "type": "boolean",
+            "description": "The sensors in use differ from those the active model was fitted with."
           }
         }
       },
@@ -4468,6 +4469,36 @@
           },
           "timingEuro": {
             "type": "number"
+          }
+        }
+      },
+      "EnergySensor": {
+        "type": "object",
+        "required": [
+          "mac",
+          "name",
+          "hidden",
+          "pick"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pick": {
+            "type": "string",
+            "enum": [
+              "",
+              "outdoor",
+              "indoor",
+              "other"
+            ],
+            "description": "The saved automatic pick. Blank means undecided."
           }
         }
       }

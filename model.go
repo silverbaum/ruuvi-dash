@@ -479,6 +479,10 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	if err != nil {
 		return energySnapshot{}, err
 	}
+	chosen, _, err := loadSensorSet(ctx, a.Queries)
+	if err != nil {
+		return energySnapshot{}, err
+	}
 	var outdoor *sensor
 	var indoor []sensor
 	usesHidden := false
@@ -486,16 +490,16 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	for i := range allSensors {
 		sn := allSensors[i]
 		if !isAdmin && sn.Hidden {
-			hiddenRole = hiddenRole || sn.Role != ""
+			hiddenRole = hiddenRole || chosen.role(sn.Mac) != ""
 			continue
 		}
-		switch sn.Role {
-		case "outdoor":
+		switch chosen.role(sn.Mac) {
+		case pickOutdoor:
 			outdoor = &sn
 			if sn.Hidden {
 				usesHidden = true
 			}
-		case "indoor":
+		case pickIndoor:
 			indoor = append(indoor, sn)
 			if sn.Hidden {
 				usesHidden = true
@@ -612,7 +616,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		burn.Status = "configure_sensors"
 		burn.Message = "Configure visible outdoor and indoor sensors"
 		if isAdmin {
-			burn.Message = "Assign outdoor and indoor sensor roles in Settings"
+			burn.Message = "Choose the outdoor and indoor sensors under Settings → Energy"
 		}
 	case burn.OutdoorAge == nil:
 		burn.Status = "stale_outdoor"
@@ -2347,22 +2351,15 @@ func r2Slice(actual, pred []float64) float64 {
 // --- Store-backed joining, fitting, evaluation, period stats, and tau cross-check ---
 
 func (a *app) roleMACs(ctx context.Context) (outdoor []string, indoor []string, err error) {
-	sensors, err := a.Sensors(ctx)
+	chosen, sensors, err := loadSensorSet(ctx, a.Queries)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, s := range sensors {
-		if s.Hidden {
-			continue
-		}
-		switch s.Role {
-		case "outdoor":
-			outdoor = append(outdoor, s.Mac)
-		case "indoor":
-			indoor = append(indoor, s.Mac)
-		}
+	chosen = chosen.visible(sensors)
+	if chosen.outdoor != "" {
+		outdoor = []string{chosen.outdoor}
 	}
-	return outdoor, indoor, nil
+	return outdoor, chosen.indoor, nil
 }
 
 type sensorHourAgg struct {
@@ -2759,7 +2756,7 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	hours, outdoorMACs, _, err := a.joinedMeterHours(ctx)
+	hours, outdoorMACs, indoorMACs, err := a.joinedMeterHours(ctx)
 	if err != nil {
 		return err
 	}
@@ -2767,7 +2764,7 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 		return respond(w, modelFitResult{
 			OK:           false,
 			Insufficient: true,
-			Message:      "Assign an outdoor sensor or enable FMI and wait for station history before fitting.",
+			Message:      "Choose an outdoor sensor or enable FMI and wait for station history before fitting.",
 			DailyPoints:  []modelDailyPoint{},
 		})
 	}
@@ -2792,6 +2789,7 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 	cooldown, _ := json.Marshal(result.TauCheck)
 	id, err := a.InsertEnergyModel(ctx, db.InsertEnergyModelParams{
 		StationOffsets: string(offsets), Cooldown: string(cooldown),
+		Sensors:            sensorSet{strings.Join(outdoorMACs, ""), indoorMACs}.key(),
 		ForecastDaily:      ptrNullFloat(cand.ForecastDaily),
 		ForecastWeekly:     ptrNullFloat(cand.ForecastWeekly),
 		DailyBandPct:       ptrNullFloat(cand.DailyBandPct),

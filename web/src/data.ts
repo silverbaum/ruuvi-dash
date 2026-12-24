@@ -171,14 +171,12 @@ export function preview(start: number, end: number, metric: Metric, anchor = end
       return { ...point, count: 2, mean, low: mean - spread, high: mean + spread }
     })
     series[mac] = data
-    const role: '' | 'outdoor' | 'indoor' = i === 2 ? 'outdoor' : 'indoor'
     return {
       mac,
       name,
       position: i,
       hidden: false,
       pinned: false,
-      role,
       gateway: 0,
       latest: data.at(-1)!,
     }

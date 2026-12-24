@@ -1288,7 +1288,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fit a candidate thermal building model from imported meter data and role sensors without activating it. */
+        /** @description Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it. */
         post: {
             parameters: {
                 query?: never;
@@ -1444,15 +1444,12 @@ export interface components {
             position: number;
             hidden: boolean;
             pinned: boolean;
-            location_type?: string;
             description?: string;
             temp_min?: number | null;
             temp_max?: number | null;
             humidity_min?: number | null;
             humidity_max?: number | null;
             movement_expected?: boolean | null;
-            /** @enum {string} */
-            role?: "" | "outdoor" | "indoor";
         };
         Sensor: {
             mac: string;
@@ -1463,8 +1460,6 @@ export interface components {
             pinned: boolean;
             /** @description ID of the gateway in the overview, or 0 when unknown. */
             gateway: number;
-            /** @enum {string} */
-            role?: "" | "outdoor" | "indoor";
         };
         Overview: {
             sensors: components["schemas"]["Sensor"][];
@@ -1604,7 +1599,6 @@ export interface components {
             name: string;
             label: string;
             position: number;
-            locationType?: string;
             description?: string;
             tempMin?: number | null;
             tempMax?: number | null;
@@ -1717,7 +1711,6 @@ export interface components {
                 name: string;
                 label: string;
                 position: number;
-                locationType?: string;
                 tempMin?: number | null;
                 tempMax?: number | null;
                 humidityMin?: number | null;
@@ -1893,6 +1886,10 @@ export interface components {
             station_id?: number | null;
             manual_targets: boolean;
             planned_stays: components["schemas"]["PlannedStay"][];
+            /** @description Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice. */
+            outdoor_sensor: string | null;
+            /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
+            indoor_sensors: string[] | null;
         };
         EnergyPriceSlot: {
             start: number;
@@ -2135,6 +2132,9 @@ export interface components {
             activeReport?: components["schemas"]["ModelFitResult"] | null;
             resolvedStation?: number | null;
             observationError: string;
+            sensors: components["schemas"]["EnergySensor"][];
+            /** @description The sensors in use differ from those the active model was fitted with. */
+            sensorsChanged: boolean;
         };
         PlannedStay: {
             /** Format: date */
@@ -2182,6 +2182,16 @@ export interface components {
             preheatEuro: number;
             days: number;
             timingEuro: number;
+        };
+        EnergySensor: {
+            mac: string;
+            name: string;
+            hidden: boolean;
+            /**
+             * @description The saved automatic pick. Blank means undecided.
+             * @enum {string}
+             */
+            pick: "" | "outdoor" | "indoor" | "other";
         };
     };
     responses: never;

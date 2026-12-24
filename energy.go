@@ -96,6 +96,9 @@ type energyConfigJSON struct {
 	OccupiedTempC     float64       `json:"occupied_temp_c"`
 	UnoccupiedTempC   float64       `json:"unoccupied_temp_c"`
 	ForecastOccupancy string        `json:"forecast_occupancy"`
+	// Null picks sensors automatically. A missing field keeps the saved choice.
+	OutdoorSensor optField[string]   `json:"outdoor_sensor"`
+	IndoorSensors optField[[]string] `json:"indoor_sensors"`
 }
 
 func toEnergyConfigJSON(c db.EnergyConfig) energyConfigJSON {
@@ -121,6 +124,8 @@ func toEnergyConfigJSON(c db.EnergyConfig) energyConfigJSON {
 		OccupiedTempC:     c.OccupiedTempC,
 		UnoccupiedTempC:   c.UnoccupiedTempC,
 		ForecastOccupancy: c.ForecastOccupancy,
+		OutdoorSensor:     optField[string]{Set: true, Valid: c.OutdoorSensor.Valid, Value: c.OutdoorSensor.String},
+		IndoorSensors:     optField[[]string]{Set: true, Valid: c.IndoorSensors.Valid, Value: manualIndoor(c)},
 	}
 }
 
@@ -690,6 +695,9 @@ func secondaryPriceSource(primary string) string {
 // pollEnergyOnce checks whether spot prices or forecast need refreshing, commits atomically,
 // notifies SSE clients only after commit, and returns the recommended delay until the next poll.
 func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
+	if a.updatePicks(ctx) {
+		a.notify()
+	}
 	now := a.now()
 	cfg, err := a.EnergyConfig(ctx)
 	if err != nil {
@@ -942,6 +950,15 @@ type adminEnergyResponse struct {
 	PriceFeedError   string               `json:"priceFeedError"`
 	ForecastError    string               `json:"forecastError"`
 	ActiveReport     *modelFitResult      `json:"activeReport"`
+	Sensors          []energySensor       `json:"sensors"`
+	SensorsChanged   bool                 `json:"sensorsChanged"` // since the active model was fitted
+}
+
+type energySensor struct {
+	Mac    string `json:"mac"`
+	Name   string `json:"name"`
+	Hidden bool   `json:"hidden"`
+	Pick   string `json:"pick"`
 }
 
 // energyHandler serves GET /api/energy from SQLite on every request (no durable in-memory state).
@@ -1023,6 +1040,15 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 
+	chosen, all, err := loadSensorSet(ctx, a.Queries)
+	if err != nil {
+		return err
+	}
+	sensors := make([]energySensor, len(all))
+	for i, s := range all {
+		sensors[i] = energySensor{s.Mac, s.Name, s.Hidden, s.Pick}
+	}
+
 	var activeReport *modelFitResult
 	if activeModel != nil && activeModel.Kind == "fit" {
 		if rep, err := a.evaluateSavedModel(ctx, *activeModel, cfg); err == nil {
@@ -1051,6 +1077,9 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 		PriceFeedError:   priceErr,
 		ForecastError:    forecastErr,
 		ActiveReport:     activeReport,
+		Sensors:          sensors,
+		SensorsChanged: activeModel != nil && activeModel.Kind == "fit" && activeModel.Sensors != "" &&
+			activeModel.Sensors != chosen.visible(all).key(),
 	})
 }
 
@@ -1163,6 +1192,10 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
+	outdoorSensor, indoorSensors, err := manualSensors(ctx, q, body, old)
+	if err != nil {
+		return err
+	}
 	resolved := ptrNullInt(body.StationID)
 	moved := old.Latitude != ptrNullFloat(body.Latitude) || old.Longitude != ptrNullFloat(body.Longitude)
 	if moved {
@@ -1173,6 +1206,8 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		resolved = old.ResolvedStation
 	}
 	if err := q.SaveEnergyConfig(ctx, db.SaveEnergyConfigParams{
+		OutdoorSensor:     outdoorSensor,
+		IndoorSensors:     indoorSensors,
 		StationID:         ptrNullInt(body.StationID),
 		ResolvedStation:   resolved,
 		ManualTargets:     body.ManualTargets,
@@ -1219,6 +1254,7 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	a.updatePicks(ctx)
 	if body.Enabled {
 		if moved {
 			a.energyMu.Lock()
