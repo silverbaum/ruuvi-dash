@@ -100,51 +100,45 @@
 
 <div class="night-wrap">
   <div class="night-bar">
-    <div class="night-modes">
-      <button type="button" class:active={!isRel} onclick={() => onModeChange?.('absolute')}>
-        Absolute (°C)
-      </button>
-      <button type="button" class:active={isRel} onclick={() => onModeChange?.('relative')}>
-        Relative change (Δ°C)
-      </button>
-    </div>
+    <select
+      class="mode"
+      aria-label="Overnight mode"
+      value={isRel ? 'relative' : 'absolute'}
+      onchange={(e) => onModeChange?.(e.currentTarget.value)}
+    >
+      <option value="absolute">Temperature</option>
+      <option value="relative">Change</option>
+    </select>
     <label class="qual-chk">
       <input type="checkbox" bind:checked={onlyQualifying} />
-      Qualifying nights only ({data.stats?.qualifying ?? 0}/{data.stats?.total ?? 0})
+      Complete nights only
     </label>
   </div>
 
   {#if data.stats && data.stats.qualifying > 0}
     <div class="night-stats">
       <span>
-        Mean change <b>
+        Average change <b>
           {data.stats.meanChange != null
             ? `${data.stats.meanChange > 0 ? '+' : ''}${data.stats.meanChange.toFixed(2)} °C`
             : '—'}
         </b>
       </span>
       <span>
-        Median <b>
-          {data.stats.medianChange != null
-            ? `${data.stats.medianChange > 0 ? '+' : ''}${data.stats.medianChange.toFixed(2)} °C`
-            : '—'}
-        </b>
-      </span>
-      <span>
-        Avg rate <b>
+        Per hour <b>
           {data.stats.meanRate != null
             ? `${data.stats.meanRate > 0 ? '+' : ''}${data.stats.meanRate.toFixed(2)} °C/h`
             : '—'}
         </b>
       </span>
       {#if data.stats.maxCooling != null}
-        <span>Strongest cooling <b>{data.stats.maxCooling.toFixed(2)} °C</b></span>
+        <span>Largest <b>{data.stats.maxCooling.toFixed(2)} °C</b></span>
       {/if}
     </div>
   {/if}
 
   {#if !nights.length}
-    <p class="viz-empty">No complete overnight periods (22:00–06:00) in this range.</p>
+    <p class="viz-empty">No complete nights (22:00–06:00)</p>
   {:else}
     <div class="night-canvas" role="img" aria-label="Overnight cooling curves">
       {#each Array(5) as _, i}
@@ -240,7 +234,7 @@
               end: focusedNight!.end,
             })}
         >
-          Open {focusedNight.date} in Explore
+          Explore
         </button>
       {/if}
     </div>
@@ -269,22 +263,10 @@
     color: var(--ink);
     margin-left: 4px;
   }
-  .night-modes {
-    display: flex;
-    gap: 4px;
-    background: var(--bg);
-    padding: 3px;
-    border-radius: 6px;
-  }
-  .night-modes button {
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .night-modes button.active {
-    background: var(--tint);
-    color: var(--accent);
+  .mode {
+    min-height: 36px;
+    padding-block: 5px;
+    font-size: 13px;
   }
   .qual-chk {
     flex-direction: row;

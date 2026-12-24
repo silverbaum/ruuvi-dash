@@ -2,7 +2,7 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { RotateCcw } from '@lucide/svelte'
-  import { age, format, frameTime, label, type MotionSensor } from './data'
+  import { age, format, label, type MotionSensor } from './data'
   import { camera, degree, interpolatePose, measurement, type Pose, type Vec } from './orientation'
   import TagModel from './TagModel.svelte'
 
@@ -130,7 +130,7 @@
           aria-pressed={!showVector}
           onclick={() => (vector = false)}
         >
-          Tag tilt
+          Tilt
         </button>
         <button class:selected={showVector} aria-pressed={showVector} onclick={() => (vector = true)}>
           Vector
@@ -253,19 +253,14 @@
         </svg>
       </div>
       <p class="hint">
-        {!showVector && !reading.axes
-          ? 'Tilt unavailable · Last reliable pose'
-          : 'Drag or use arrow keys to rotate'}
+        {!showVector && !reading.axes ? 'Tilt unavailable · Last known pose' : 'Drag to rotate'}
       </p>
     {:else}
       <p class="empty">All three axes are needed for a 3D view.</p>
     {/if}
   </div>
   <div class="details">
-    {#if historical}
-      <h3>{label(sensor)}</h3>
-      <p>{frameTime(p.time)}</p>
-    {:else}
+    {#if !historical}
       <select
         aria-label="3D sensor"
         value={sensor.mac}
@@ -275,14 +270,14 @@
           <option value={item.mac}>{label(item)}</option>
         {/each}
       </select>
-      <p class:late={now - p.time > stale}>{now - p.time > stale ? 'Stale · ' : ''}{age(p.time, now)}</p>
+      {#if now - p.time > stale}<p class="late">{age(p.time, now)}</p>{/if}
     {/if}
     <div class="numbers">
       <div>
-        Estimated tilt<strong>{reading?.tilt == null ? '—' : reading.tilt.toFixed(1) + '°'}</strong>
+        Tilt<strong>{reading?.tilt == null ? '—' : reading.tilt.toFixed(1) + '°'}</strong>
       </div>
       <div>
-        Magnitude<strong>{reading ? format(reading.magnitude, 'acceleration') + ' g' : '—'}</strong>
+        Total<strong>{reading ? format(reading.magnitude, 'acceleration') + ' g' : '—'}</strong>
       </div>
     </div>
     <div class="values">
@@ -296,13 +291,9 @@
     {#if reading}
       <p class="note">
         {#if showVector}
-          {#if reading.magnitude > 0}The gold arrow shows acceleration in the tag’s axes, including
-            gravity.{:else}A zero vector has no direction.{/if}
-          {#if !reading.axes}
-            Tilt is unavailable because the magnitude is far from 1 g.{/if}
-        {:else}
-          Tilt measures the angle between the tag’s +Z axis and vertical when stationary. Motion can
-          distort it. Heading is unknown.
+          {reading.magnitude > 0 ? 'Includes gravity.' : 'No direction at 0 g.'}
+          {#if !reading.axes}No tilt this far from 1 g.{/if}
+        {:else}Tilt is only accurate at rest.
         {/if}
       </p>
     {/if}

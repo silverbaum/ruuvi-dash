@@ -32,20 +32,15 @@ export const palette = Array.from({ length: 8 }, (_, i) => 'var(--s' + i + ')')
 export function label(s: Pick<Sensor, 'name' | 'mac'>) {
   return s.name || s.mac
 }
-const timestamp = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-})
-export const frameTime = (t: number) => timestamp.format(t * 1000)
 export function localTime(t: number) {
   return new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 export function localDate(t: number) {
   return new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+export function frameTime(t: number) {
+  const seconds = String(Math.floor(t % 60)).padStart(2, '0')
+  return localDate(t) + ' · ' + localTime(t) + ':' + seconds
 }
 type Lifecycle = Pick<Schema['Overview'], 'stale' | 'inactive_hours' | 'archive_days'>
 export function sensorStatus(time: number | undefined, now: number, config: Lifecycle) {

@@ -2,7 +2,7 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { Box } from '@lucide/svelte'
-  import { age, format, label, localTime, palette, type MotionSensor } from './data'
+  import { age, format, label, palette, type MotionSensor } from './data'
   import type { Snippet } from 'svelte'
   let {
     sensors,
@@ -38,14 +38,7 @@
 {#if rows.length}
   <section class="acceleration" aria-label={playback ? 'Acceleration playback' : 'Acceleration'}>
     <div class="title">
-      <div>
-        <h2>{playback ? 'Acceleration playback' : 'Acceleration'}</h2>
-        <p>
-          {playback
-            ? 'Recorded samples in g, including gravity'
-            : 'Latest readings in g, including gravity'}
-        </p>
-      </div>
+      <h2>{playback ? 'Playback' : 'Acceleration'}</h2>
       <button
         class="secondary"
         aria-expanded={open}
@@ -69,7 +62,7 @@
             {stale}
           />
         {:catch}
-          <p role="alert">Couldn’t load the 3D view. Reload the page to try again.</p>
+          <p role="alert">Couldn’t load the 3D view. Reload the page.</p>
         {/await}
       {/if}
     </div>
@@ -78,12 +71,12 @@
         <li style:--series={palette[row.sensor.position % palette.length]}>
           <div class="sensor">
             <strong title={label(row.sensor)}>{label(row.sensor)}</strong>
-            <small class:late={now - row.time > stale}>
-              {playback ? localTime(row.time) : age(row.time, now)}
-            </small>
+            {#if !playback && now - row.time > stale}<small class="late">
+                {age(row.time, now)}
+              </small>{/if}
           </div>
           <div class="total">
-            <small>Magnitude</small>
+            <small>Total</small>
             <b>{row.magnitude == null ? '—' : format(row.magnitude, 'acceleration') + ' g'}</b>
           </div>
           {#each row.axes as value, i}
@@ -112,9 +105,10 @@
   }
   .title {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
+    margin-bottom: 13px;
   }
   .title button {
     white-space: nowrap;

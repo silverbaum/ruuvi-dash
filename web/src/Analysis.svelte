@@ -15,14 +15,12 @@
 
   let {
     csrf,
-    available,
     insight = $bindable<Schema['Insight'] | undefined>(undefined),
     open = $bindable(false),
     onViewExplore,
     onOpenStudio,
   }: {
     csrf: string
-    available: boolean
     insight?: Schema['Insight']
     open?: boolean
     onViewExplore?: (target: ExploreDeepLink) => void
@@ -69,9 +67,9 @@
 </button>
 {#if open}
   <div class="panel analysis">
-    {#if available && !window.isSecureContext}
-      <p>Open the dashboard over HTTPS or on localhost to use AI analysis.</p>
-    {:else if available}
+    {#if !window.isSecureContext}
+      <p>Open the dashboard over HTTPS or on localhost to use this.</p>
+    {:else}
       <form onsubmit={run} class="row">
         <select
           aria-label="Analysis window"
@@ -99,9 +97,7 @@
           />{/if}
         <button class="primary" disabled={busy}>{busy ? 'Analyzing…' : 'Analyze'}</button>
         {#if onOpenStudio}
-          <button type="button" class="link studio-link" onclick={onOpenStudio}>
-            Open full analysis
-          </button>
+          <button type="button" class="link studio-link" onclick={onOpenStudio}> More options </button>
         {/if}
       </form>
       {#if objective === 'custom' || question}
@@ -111,15 +107,15 @@
             type="text"
             maxlength="1000"
             required={objective === 'custom'}
-            placeholder="Ask about overnight cooling, room differences, humidity recovery…"
+            placeholder="Why does the bedroom cool overnight?"
             bind:value={question}
             disabled={busy}
           />
         </label>
       {/if}
       <p>
-        Compare with {windowOptions.find((o) => o.key === period)?.baseline}. Sends sensor summaries and
-        your time zone ({timezone}) to OpenAI.
+        Compared with {windowOptions.find((o) => o.key === period)?.baseline}. Sends sensor summaries and
+        your time zone to OpenAI.
       </p>
       {#if error}<p role="alert">{error}</p>{/if}
       {#if insight}
@@ -131,7 +127,7 @@
           {onViewExplore}
         />
       {/if}
-    {:else}<p>Set OPENAI_API_KEY on the server to enable on-demand comparisons.</p>{/if}
+    {/if}
   </div>
 {/if}
 

@@ -33,127 +33,50 @@ export function locationLabel(value: string | undefined): string {
 export type ObjectiveId =
   'overview' | 'anomalies' | 'indoor_climate' | 'heating' | 'sensor_health' | 'custom'
 
-export const analysisObjectives: { id: ObjectiveId; label: string; summary: string }[] = [
-  {
-    id: 'overview',
-    label: 'General overview',
-    summary: 'Balanced check of recent changes, recurring patterns, and data quality.',
-  },
-  {
-    id: 'anomalies',
-    label: 'Anomalies',
-    summary: 'Unexpected shifts, sudden spikes, and unusual sensor behavior.',
-  },
-  {
-    id: 'indoor_climate',
-    label: 'Indoor climate',
-    summary: 'Temperature stability, humidity, dew point, and configured limits.',
-  },
-  {
-    id: 'heating',
-    label: 'Heating and insulation',
-    summary: 'Overnight cooling rates, heat retention, and room temperature gaps.',
-  },
-  {
-    id: 'sensor_health',
-    label: 'Sensor health',
-    summary: 'Reporting gaps, unexpected movement, orientation shifts, and coverage.',
-  },
-  {
-    id: 'custom',
-    label: 'Custom question',
-    summary: 'Answer a specific question about the selected sensors and period.',
-  },
+export const analysisObjectives: { id: ObjectiveId; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'anomalies', label: 'Anomalies' },
+  { id: 'indoor_climate', label: 'Indoor climate' },
+  { id: 'heating', label: 'Heating' },
+  { id: 'sensor_health', label: 'Sensor health' },
+  { id: 'custom', label: 'Question' },
 ]
 
 export function objectiveLabel(id: string | undefined): string {
-  return analysisObjectives.find((o) => o.id === id)?.label ?? id ?? 'General overview'
+  return analysisObjectives.find((o) => o.id === id)?.label ?? id ?? 'Overview'
 }
 
 export type VizType = Schema['VisualizationSpec']['type']
 
-export const vizCatalog: { type: VizType; label: string; description: string; adminOnly?: boolean }[] = [
-  {
-    type: 'timeseries',
-    label: 'Time series',
-    description: 'Aligned readings, events and baseline overlay',
-  },
-  {
-    type: 'baseline_band',
-    label: 'Baseline band',
-    description: 'Current values vs historical percentile band',
-  },
-  {
-    type: 'daily_heatmap',
-    label: 'Daily heatmap',
-    description: 'Hour-of-day patterns across local dates',
-  },
-  {
-    type: 'overnight_cooling',
-    label: 'Overnight cooling',
-    description: '22:00–06:00 retention curves across nights',
-  },
-  {
-    type: 'difference',
-    label: 'Sensor difference',
-    description: 'Signed difference between two locations',
-  },
-  {
-    type: 'scatter',
-    label: 'Scatter plot',
-    description: 'Aligned interval relationship and trend line',
-  },
-  {
-    type: 'correlation_matrix',
-    label: 'Correlations',
-    description: 'Sensor-by-sensor correlation matrix',
-  },
-  { type: 'time_lag', label: 'Time lag', description: 'Delayed response cross-correlation' },
-  {
-    type: 'event_timeline',
-    label: 'Event timeline',
-    description: 'Chronological events, gaps and excursions',
-  },
-  {
-    type: 'range_distribution',
-    label: 'Expected ranges',
-    description: 'Time below, within and above configured limits',
-    adminOnly: true,
-  },
-  { type: 'coverage', label: 'Data coverage', description: 'Covered periods, gaps and recording mode' },
-  {
-    type: 'period_comparison',
-    label: 'Period comparison',
-    description: 'Focus vs baseline summary metrics',
-  },
+export const vizCatalog: { type: VizType; label: string }[] = [
+  { type: 'timeseries', label: 'Time series' },
+  { type: 'baseline_band', label: 'Normal range' },
+  { type: 'daily_heatmap', label: 'Daily heatmap' },
+  { type: 'overnight_cooling', label: 'Overnight cooling' },
+  { type: 'difference', label: 'Sensor difference' },
+  { type: 'scatter', label: 'Scatter plot' },
+  { type: 'correlation_matrix', label: 'Correlations' },
+  { type: 'time_lag', label: 'Time lag' },
+  { type: 'event_timeline', label: 'Event timeline' },
+  { type: 'range_distribution', label: 'Expected ranges' },
+  { type: 'coverage', label: 'Data coverage' },
+  { type: 'period_comparison', label: 'Period comparison' },
 ]
-
-export const categoryLabels: Record<string, string> = {
-  temperature_anomaly: 'Temperature anomaly',
-  humidity_anomaly: 'Humidity anomaly',
-  moisture_pattern: 'Moisture pattern',
-  overnight_cooling: 'Overnight cooling',
-  threshold_excursion: 'Expected range',
-  sensor_movement: 'Sensor movement',
-  sensor_availability: 'Availability',
-  environmental_improvement: 'Improvement',
-  cross_sensor_difference: 'Cross-sensor',
-}
 
 export const recurrenceLabels: Record<string, string> = {
   new: 'New',
   recurring: 'Recurring',
   improving: 'Improving',
-  no_longer_observed: 'No longer observed',
-  insufficient_evidence: 'Insufficient evidence',
+  no_longer_observed: 'Gone',
+  insufficient_evidence: 'Unclear',
 }
 
 export const compareModes = [
-  { value: 'previous', label: 'Previous equal period' },
-  { value: 'same_days', label: 'Same time on previous 3 days' },
-  { value: 'previous_week', label: 'Same period last week' },
-  { value: 'custom', label: 'Custom comparison range' },
-  { value: 'none', label: 'No comparison' },
+  { value: 'previous', label: 'Previous period' },
+  { value: 'same_days', label: 'Previous 3 days' },
+  { value: 'previous_week', label: 'Last week' },
+  { value: 'custom', label: 'Other dates' },
+  { value: 'none', label: 'Nothing' },
 ] as const
 
 export const windowOptions = [

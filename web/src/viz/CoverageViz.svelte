@@ -44,20 +44,15 @@
 <div class="cov-wrap">
   <div class="cov-key">
     <span><i style:background="var(--green)"></i>Covered</span>
-    <span><i style:background="var(--grid)"></i>Uncovered gap</span>
-    <span><i style:background="var(--danger)"></i>Stale tail</span>
-    <span class="mode-badge">
-      {data.recordOnChange
-        ? `On-change recording (max ${formatDuration(data.maxIntervalSeconds ?? 300)})`
-        : `Fixed interval (${data.recordIntervalSeconds ? formatDuration(data.recordIntervalSeconds) : 'every reading'})`}
-    </span>
+    <span><i style:background="var(--grid)"></i>Gap</span>
+    <span><i style:background="var(--danger)"></i>Offline</span>
   </div>
 
   {#if hoveredSeg}
     <div class="cov-tip">
       <strong>{hoveredSeg.label}</strong>: {hoveredSeg.seg.kind} for
       {formatDuration(hoveredSeg.seg.end - hoveredSeg.seg.start)}
-      ({stamp(hoveredSeg.seg.start)} – {stamp(hoveredSeg.seg.end)})
+      from {stamp(hoveredSeg.seg.start)}
     </div>
   {/if}
 
@@ -66,11 +61,9 @@
       <div class="cov-row">
         <div class="cov-head">
           <strong>{r.label}</strong>
-          <span>Focus <b>{r.focusPct}%</b></span>
-          <span>Baseline <b>{r.baselinePct}%</b></span>
+          <span><b>{r.focusPct}%</b></span>
           <span>Longest gap <b>{formatDuration(r.longestGap)}</b></span>
-          {#if r.totalDays > 0}<span>Qualifying days <b>{r.qualifyingDays}/{r.totalDays}</b></span>{/if}
-          {#if !r.fresh}<span class="stale-pill">Stale</span>{/if}
+          {#if !r.fresh}<span class="stale-pill">Offline</span>{/if}
         </div>
         <div class="cov-track">
           {#each r.segments as seg}
@@ -121,10 +114,6 @@
     height: 10px;
     border-radius: 2px;
     display: inline-block;
-  }
-  .mode-badge {
-    margin-left: auto;
-    color: var(--accent);
   }
   .cov-tip {
     font-size: 12px;

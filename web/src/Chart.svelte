@@ -36,7 +36,6 @@
     available = $bindable(),
     inactive,
     sparks,
-    stale,
     explore,
     demo,
     end,
@@ -49,7 +48,6 @@
     sensors: Sensor[]
     available: Set<string>
     inactive: boolean
-    stale: number
     sparks: Series
     explore: boolean
     demo: boolean
@@ -119,15 +117,6 @@
     muted = []
   })
   const ranges = [1, 6, 24, 168, 720]
-  let rangeDescription = $derived.by(() => {
-    if (calendar) return comparison === 'week' ? 'Week to date' : 'Today'
-    if (custom)
-      return (
-        localDate(start) + ' ' + localTime(start) + ' – ' + localDate(finish) + ' ' + localTime(finish)
-      )
-    if (hours === 1) return 'Last hour'
-    return hours <= 24 ? 'Last ' + hours + ' hours' : 'Last ' + hours / 24 + ' days'
-  })
   const rangeName = (h: number) => (h <= 24 ? h + 'h' : h / 24 + 'd')
   let lastDeepLink: ExploreDeepLink | null = null
   $effect(() => {
@@ -302,22 +291,7 @@
             <CalendarDays size={16} />
           </button>{/if}
       </div>
-      {#if !explore}<button class="icon" aria-label="Open in Explore" onclick={expand}>
-          <Expand size={18} />
-        </button>{/if}
-    </div>
-  </div>
-  {#if custom && explore}
-    <div class="dates">
-      <label>From<input type="datetime-local" bind:value={from} /></label><label>
-        To<input type="datetime-local" bind:value={to} />
-      </label>
-    </div>
-  {/if}
-  {#if explore}
-    <div class="compare">
-      <label>
-        Compare
+      {#if explore}
         <select
           aria-label="Compare periods"
           bind:value={comparison}
@@ -330,13 +304,23 @@
             }
           }}
         >
-          <option value="off">Off</option>
+          <option value="off">No comparison</option>
           <option value="previous">Previous period</option>
           <option value="day">Today vs yesterday</option>
           <option value="week">This week vs last week</option>
-          <option value="custom">Custom period</option>
+          <option value="custom">Other dates</option>
         </select>
-      </label>
+      {:else}<button class="icon" aria-label="Open in Explore" onclick={expand}>
+          <Expand size={18} />
+        </button>{/if}
+    </div>
+  </div>
+  {#if explore && (custom || comparison === 'custom')}
+    <div class="dates">
+      {#if custom}
+        <label>From<input type="datetime-local" bind:value={from} /></label>
+        <label>To<input type="datetime-local" bind:value={to} /></label>
+      {/if}
       {#if comparison === 'custom'}
         <label>Compare from<input type="datetime-local" bind:value={compareFrom} /></label>
         <label>Compare to<input type="datetime-local" bind:value={compareTo} /></label>
@@ -361,10 +345,10 @@
     {#if error}<p role="alert">{error}</p>
     {:else if !all.length}<div class="no-chart">
         <ChartNoAxesCombined size={28} />{loading
-          ? 'Loading readings…'
+          ? 'Loading…'
           : active.length
-            ? 'No readings in this range'
-            : 'Select a sensor to compare'}
+            ? 'No readings'
+            : 'Select a sensor'}
       </div>
     {:else}
       <div
@@ -440,8 +424,6 @@
     {active}
     {metric}
     {demo}
-    {stale}
-    {rangeDescription}
     period={{ start, end: finish }}
     reference={baseline}
     rangeKey={[hours, from, to, custom, comparison, compareFrom, compareTo, demo].join(':')}
@@ -450,41 +432,22 @@
     {onAnalyzeRange}
   />
 {:else if all.length && !error}
-  <Summary {active} {metric} {bounds} {rangeDescription} summary={(s) => stats(points(s))} />
+  <Summary {active} {metric} {bounds} summary={(s) => stats(points(s))} />
 {/if}
 
 <style>
-  .compare,
-  .compare label {
-    flex-direction: row;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-    color: var(--muted);
-  }
-  .compare {
-    margin-top: 14px;
-  }
-  .compare input,
-  .compare select {
-    color: var(--ink);
-    min-height: 36px;
-    padding: 6px 9px;
-    max-width: 100%;
+  .range-controls select {
+    min-height: 38px;
+    padding-block: 6px;
+    font-size: 13px;
   }
   @media (max-width: 720px) {
-    .compare label {
+    .range-controls select {
       width: 100%;
-      justify-content: space-between;
-    }
-    .compare select,
-    .compare input {
-      font-size: 16px;
       min-height: 44px;
+      font-size: 16px;
     }
   }
-
   .plot.accel {
     margin-left: 60px;
   }

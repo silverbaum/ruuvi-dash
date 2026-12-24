@@ -16,10 +16,10 @@ export type Period = { start: number; end: number }
 export type Incident = Schema['Event'] & { sensor: Sensor }
 export const eventLabels = {
   cooling: 'Temperature drop',
-  humidity: 'Humidity spike',
-  motion: 'Possible movement',
-  rotation: 'Orientation change',
-  gap: 'Reporting gap',
+  humidity: 'Humidity rise',
+  motion: 'Movement',
+  rotation: 'Turned',
+  gap: 'No readings',
 }
 export const eventColors = {
   cooling: 'var(--s3)',
@@ -54,13 +54,13 @@ export function describe(e: Incident) {
     case 'cooling':
       return e.amount.toFixed(1) + ' °C in ' + duration
     case 'humidity':
-      return '+' + e.amount.toFixed(1) + ' pp in ' + duration
+      return '+' + e.amount.toFixed(1) + ' % in ' + duration
     case 'rotation':
-      return Math.round(e.amount) + '° change'
+      return Math.round(e.amount) + '°'
     case 'motion':
       return e.amount.toFixed(3) + ' g'
     case 'gap':
-      return duration + ' without readings'
+      return 'for ' + duration
   }
 }
 export function getTrack(tracks: Tracks, s: Sensor): Schema['Timeline'] | undefined {

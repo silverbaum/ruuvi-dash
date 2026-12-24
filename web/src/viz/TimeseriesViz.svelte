@@ -128,12 +128,12 @@
     {#if hasBaseline}
       <label class="viz-toggle">
         <input type="checkbox" bind:checked={showBaseline} />
-        Comparison overlay
+        Earlier period
       </label>
     {/if}
   </div>
   {#if !visible.some((s) => s.points.length)}
-    <p class="viz-empty">No readings in this interval.</p>
+    <p class="viz-empty">No readings</p>
   {:else}
     <div
       class="viz-canvas"

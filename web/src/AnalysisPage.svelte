@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { Sparkles, Eye, Trash2, Search, AlertTriangle, Check } from '@lucide/svelte'
+  import { Sparkles, Trash2, Search, AlertTriangle } from '@lucide/svelte'
   import {
     api,
     dashboardFetch,
@@ -20,7 +20,6 @@
     compareModes,
     formatDuration,
     generateRequestId,
-    locationLabel,
     objectiveLabel,
     vizCatalog,
     windowOptions,
@@ -115,10 +114,6 @@
     const hrs = { hour: 1, day: 24, week: 168, month: 672 }[windowKey]
     return { start: now - hrs * 3600, end: now }
   })
-
-  let activeObjective = $derived(
-    analysisObjectives.find((o) => o.id === objective) ?? analysisObjectives[0],
-  )
 
   function buildScopePayload() {
     const body: Record<string, unknown> = {
@@ -279,6 +274,11 @@
   // Compare two saved reports
   let compareA = $state('')
   let compareB = $state('')
+  const compareStatus: Record<string, string> = {
+    persistent: 'Still there',
+    new_in_b: 'New',
+    resolved_from_a: 'Gone',
+  }
   let comparison = $state<Schema['ReportComparison'] | null>(null)
   let compareLoading = $state(false)
   let compareError = $state('')
@@ -304,13 +304,12 @@
     }
   }
 
+  const signed = (v: number | null | undefined, digits: number, unit: string) =>
+    v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(digits)} ${unit}`
+
   async function runAIDiffAnalysis() {
     if (!compareA || !compareB || aiDiffLoading) return
-    if (
-      !window.confirm(
-        'Send both validated report summaries to OpenAI to summarize differences? This uses one billable API request.',
-      )
-    ) {
+    if (!window.confirm('Send both reports to OpenAI? This is billable.')) {
       return
     }
     aiDiffLoading = true
@@ -350,45 +349,40 @@
   }
 </script>
 
-<div class="heading analysis-head">
-  <div>
-    <h1>Analysis</h1>
-    <div class="view-tabs" role="tablist" aria-label="Analysis views">
-      <button role="tab" aria-selected={tab === 'report'} onclick={() => (tab = 'report')}>
-        Report
-      </button>
-      <button role="tab" aria-selected={tab === 'charts'} onclick={() => (tab = 'charts')}>
-        Charts
-      </button>
-      <button
-        role="tab"
-        aria-selected={tab === 'history'}
-        onclick={() => {
-          tab = 'history'
-          void loadHistory()
-        }}
-      >
-        History
-      </button>
-      <button
-        role="tab"
-        aria-selected={tab === 'compare'}
-        onclick={() => {
-          tab = 'compare'
-          if (!historyList) void loadHistory()
-        }}
-      >
-        Compare
-      </button>
-    </div>
+<div class="heading">
+  <h1 class="sr-only">Analysis</h1>
+  <div class="tabs" role="tablist" aria-label="Analysis views">
+    <button role="tab" aria-selected={tab === 'report'} onclick={() => (tab = 'report')}>
+      Report
+    </button>
+    <button role="tab" aria-selected={tab === 'charts'} onclick={() => (tab = 'charts')}>
+      Charts
+    </button>
+    <button
+      role="tab"
+      aria-selected={tab === 'history'}
+      onclick={() => {
+        tab = 'history'
+        void loadHistory()
+      }}
+    >
+      History
+    </button>
+    <button
+      role="tab"
+      aria-selected={tab === 'compare'}
+      onclick={() => {
+        tab = 'compare'
+        if (!historyList) void loadHistory()
+      }}
+    >
+      Compare
+    </button>
   </div>
-  <span class="zone-note">{timezone}</span>
 </div>
 
 {#if demo}
-  <div class="notice">
-    Analysis is disabled while viewing demo data. Exit demo mode to inspect real sensor readings.
-  </div>
+  <div class="notice">Not available for demo data.</div>
 {/if}
 
 {#if tab === 'report'}
@@ -427,14 +421,14 @@
         {#if windowKey === 'custom'}
           <div class="stack-tight">
             <label>
-              Start<input
+              From<input
                 type="datetime-local"
                 bind:value={customStart}
                 oninput={() => (preview = null)}
               />
             </label>
             <label>
-              End<input type="datetime-local" bind:value={customEnd} oninput={() => (preview = null)} />
+              To<input type="datetime-local" bind:value={customEnd} oninput={() => (preview = null)} />
             </label>
           </div>
         {/if}
@@ -442,11 +436,11 @@
 
       <div class="rail-group">
         <label>
-          Baseline
+          Compare with
           <select bind:value={compareMode} onchange={() => (preview = null)}>
             {#if windowKey !== 'custom'}
               <option value="preset">
-                Default ({windowOptions.find((w) => w.key === windowKey)?.baseline})
+                {windowOptions.find((w) => w.key === windowKey)?.baseline.replace(/^t/, 'T')}
               </option>
             {/if}
             {#each compareModes as cm}
@@ -456,8 +450,8 @@
         </label>
         {#if compareMode === 'custom'}
           <div class="stack-tight">
-            <label>Baseline start<input type="datetime-local" bind:value={compareFrom} /></label>
-            <label>Baseline end<input type="datetime-local" bind:value={compareTo} /></label>
+            <label>From<input type="datetime-local" bind:value={compareFrom} /></label>
+            <label>To<input type="datetime-local" bind:value={compareTo} /></label>
           </div>
         {/if}
       </div>
@@ -474,23 +468,20 @@
                 preview = null
               }}
             >
-              Select all
+              All
             </button>
           {/if}
         </div>
-        <div class="sensor-list">
+        <div class="chart-sensors">
           {#each sensors as s}
             {@const checked = selectedSensors.length === 0 || selectedSensors.includes(s.mac)}
             <button
               type="button"
-              class="sensor-row"
               class:selected={checked}
               aria-pressed={checked}
               onclick={() => toggleSensor(s.mac)}
             >
-              <i style:background={palette[s.position % palette.length]}></i>
-              <span class="sensor-name">{label(s)}</span>
-              {#if checked}<Check size={14} class="sensor-check" />{/if}
+              <i style:background={palette[s.position % palette.length]}></i>{label(s)}
             </button>
           {/each}
         </div>
@@ -521,17 +512,10 @@
             {/each}
           </select>
         </label>
-        <p class="rail-hint">{activeObjective.summary}</p>
-      </div>
-
-      <div class="rail-group">
         <label>
-          <span>
-            {objective === 'custom' ? 'Question (required)' : 'Optional question'}
-            <small>{question.length}/1000</small>
-          </span>
+          Question{objective === 'custom' ? '' : ' (optional)'}
           <textarea
-            rows="3"
+            rows="2"
             maxlength="1000"
             required={objective === 'custom'}
             placeholder="Which room loses heat fastest overnight?"
@@ -542,12 +526,12 @@
 
       <label class="inline-check">
         <input type="checkbox" bind:checked={autoSave} />
-        Save report to history
+        Save report
       </label>
 
       <div class="rail-actions">
         <button type="button" class="secondary" disabled={previewLoading || demo} onclick={loadPreview}>
-          <Eye size={15} />{previewLoading ? 'Checking…' : 'Review scope'}
+          {previewLoading ? 'Loading…' : 'Preview'}
         </button>
         <button type="submit" class="primary" disabled={running || demo || !overview.ai}>
           <Sparkles size={15} />{running ? 'Analyzing…' : 'Analyze'}
@@ -555,12 +539,9 @@
       </div>
 
       {#if !overview.ai}
-        <p class="rail-hint">Set <code>OPENAI_API_KEY</code> on the server to run AI reports.</p>
+        <p class="rail-hint">Set <code>OPENAI_API_KEY</code> on the server to analyze.</p>
       {:else}
-        <p class="rail-hint">
-          Analyze sends aggregated summaries and selected sensor context to OpenAI as one billable
-          request. Checking scope and opening charts stay local.
-        </p>
+        <p class="rail-hint">Analyze sends summaries to OpenAI (billable).</p>
       {/if}
 
       {#if previewError}<p role="alert">{previewError}</p>{/if}
@@ -580,58 +561,26 @@
           />
         </div>
       {:else if preview}
-        <section class="stage-sheet brief" aria-label="Scope review">
-          <header class="brief-head">
-            <h2>Scope review</h2>
-            <span>
-              {formatDuration(preview.durationSecs)} across {preview.sensors.length}
-              {preview.sensors.length === 1 ? 'sensor' : 'sensors'}
-            </span>
-          </header>
-
-          <dl class="brief-facts">
-            <div>
-              <dt>Summary payload</dt>
-              <dd>
-                {(preview.payloadBytes / 1024).toFixed(1)} KB ({preview.evidenceCount} evidence items)
-              </dd>
-            </div>
-            <div>
-              <dt>Model</dt>
-              <dd>{preview.model} ({preview.effort} reasoning)</dd>
-            </div>
-            <div>
-              <dt>History</dt>
-              <dd>{preview.willSave ? 'Saves automatically' : 'Temporary result'}</dd>
-            </div>
-          </dl>
-
+        <section class="stage-sheet brief" aria-label="Scope preview">
+          <h2>
+            {formatDuration(preview.durationSecs)}, {preview.sensors.length}
+            {preview.sensors.length === 1 ? 'sensor' : 'sensors'}
+          </h2>
           {#if preview.missingSensors?.length}
             <p class="warn-line">
-              <AlertTriangle size={14} /> No readings in focus period for {preview.missingSensors.join(
-                ', ',
-              )}.
+              <AlertTriangle size={14} /> No readings from {preview.missingSensors.join(', ')}
             </p>
           {/if}
-
           <div class="brief-sensors">
             {#each preview.sensors as sr}
               {@const cov = preview.coverage.find((c) => c.sensor === sr.label)}
               <div class="brief-sensor">
-                <div class="brief-sensor-top">
-                  <strong>{sr.name || sr.mac}</strong>
-                  {#if sr.locationType}<span class="loc-tag">{locationLabel(sr.locationType)}</span>{/if}
-                  {#if cov}
-                    <span class="cov-nums">Focus {cov.focus}%, baseline {cov.baseline}%</span>
-                  {/if}
-                </div>
+                <span>{sr.name || sr.mac}</span>
                 {#if cov}
                   <div class="cov-bar" aria-hidden="true">
                     <div style:width={cov.focus + '%'}></div>
                   </div>
-                {/if}
-                {#if sr.description}
-                  <p class="brief-desc">{sr.description}</p>
+                  <span class="cov-nums" title="Share of the period with readings">{cov.focus}%</span>
                 {/if}
               </div>
             {/each}
@@ -639,16 +588,7 @@
         </section>
       {:else}
         <div class="stage-empty">
-          <h2>Ready to inspect</h2>
-          <p>
-            Choose a time range, sensors, and focus on the left. Click <strong>Review scope</strong> to
-            check coverage and sensor context locally, or click <strong>Analyze</strong> to run a report.
-          </p>
-          <p>
-            Want to inspect raw patterns without calling OpenAI? Open the
-            <button type="button" class="link inline" onclick={() => (tab = 'charts')}>Charts</button>
-            tab to browse all 12 local views.
-          </p>
+          <p>No report open</p>
         </div>
       {/if}
     </div>
@@ -660,7 +600,7 @@
         <select aria-label="Chart type" bind:value={chartType}>
           <optgroup label="Trends and patterns">
             <option value="timeseries">Time series</option>
-            <option value="baseline_band">Baseline band</option>
+            <option value="baseline_band">Normal range</option>
             <option value="daily_heatmap">Daily heatmap</option>
             <option value="overnight_cooling">Overnight cooling</option>
             <option value="period_comparison">Period comparison</option>
@@ -681,7 +621,7 @@
           {#each windowOptions as opt}
             <option value={opt.key}>{opt.label}</option>
           {/each}
-          <option value="custom">Custom range</option>
+          <option value="custom">Custom</option>
         </select>
         <select aria-label="Chart metric" bind:value={chartMetric}>
           {#each ['temperature', 'humidity', 'dewPoint', 'pressure', 'acceleration'] as m}
@@ -691,12 +631,11 @@
         {#if chartType === 'scatter'}
           <select aria-label="Scatter vertical metric" bind:value={chartSecondary}>
             {#each ['temperature', 'humidity', 'dewPoint', 'pressure', 'acceleration'] as m}
-              <option value={m}>Vertical: {metricLabels[m as Metric]}</option>
+              <option value={m}>vs {metricLabels[m as Metric].toLowerCase()}</option>
             {/each}
           </select>
         {/if}
       </div>
-      <p class="charts-desc">{vizCatalog.find((v) => v.type === chartType)?.description}</p>
     </div>
 
     {#if sensors.length > 0 && !demo}
@@ -715,7 +654,7 @@
         {/each}
         {#if chartSensors.length > 0}
           <button type="button" class="link small-link" onclick={() => (chartSensors = [])}>
-            Use all sensors
+            All
           </button>
         {/if}
       </div>
@@ -735,10 +674,9 @@
           ? Math.floor(Date.parse(compareTo) / 1000)
           : null}
         {timezone}
-        title={vizCatalog.find((v) => v.type === chartType)?.label ?? ''}
         onOpenExplore={(opts) =>
           onViewExplore({
-            title: vizCatalog.find((v) => v.type === chartType)?.label ?? 'Chart view',
+            title: vizCatalog.find((v) => v.type === chartType)?.label ?? 'Chart',
             ...opts,
             returnTo: 'analysis',
           })}
@@ -749,7 +687,7 @@
         }}
       />
     {:else}
-      <p>Collect live sensor readings to inspect local charts.</p>
+      <p>No readings</p>
     {/if}
   </section>
 {:else if tab === 'history'}
@@ -759,13 +697,12 @@
         <Search size={15} />
         <input
           type="search"
-          placeholder="Search reports or questions"
+          placeholder="Search"
+          aria-label="Search reports"
           bind:value={searchQ}
-          onkeydown={(e) => {
-            if (e.key === 'Enter') {
-              pageOffset = 0
-              void loadHistory()
-            }
+          onchange={() => {
+            pageOffset = 0
+            void loadHistory()
           }}
         />
       </div>
@@ -777,7 +714,7 @@
           void loadHistory()
         }}
       >
-        <option value="">All focuses</option>
+        <option value="">Any focus</option>
         {#each analysisObjectives as o}<option value={o.id}>{o.label}</option>{/each}
       </select>
       <select
@@ -788,10 +725,10 @@
           void loadHistory()
         }}
       >
-        <option value="">Any importance</option>
-        <option value="unusual">Has unusual findings</option>
-        <option value="noteworthy">Has noteworthy findings</option>
-        <option value="positive">Has positive findings</option>
+        <option value="">Any finding</option>
+        <option value="unusual">Unusual</option>
+        <option value="noteworthy">Noteworthy</option>
+        <option value="positive">Positive</option>
       </select>
       <select
         aria-label="Filter by sensor"
@@ -804,39 +741,23 @@
         <option value="">All sensors</option>
         {#each sensors as s}<option value={s.mac}>{label(s)}</option>{/each}
       </select>
-      <button
-        type="button"
-        class="secondary"
-        onclick={() => {
-          pageOffset = 0
-          void loadHistory()
-        }}
-      >
-        Filter
-      </button>
     </div>
 
     {#if historyError}<p role="alert">{historyError}</p>{/if}
     {#if historyLoading && !historyList}
-      <p role="status">Loading saved reports…</p>
+      <p role="status">Loading…</p>
     {:else if !historyList?.items.length}
       <div class="stage-empty">
-        <h2>No saved reports yet</h2>
-        <p>Reports run while signed in appear here so you can reopen or compare them locally.</p>
+        <p>No saved reports</p>
       </div>
     {:else}
       <div class="ledger panel">
         {#each historyList.items as item (item.id)}
           <article class="ledger-row">
             <div class="ledger-meta">
-              <strong>{new Date(item.createdAt * 1000).toLocaleString()}</strong>
-              <span>{objectiveLabel(item.objective)}</span>
-              <span>
-                {stamp(item.focusStart)} to {stamp(item.focusEnd)} ({formatDuration(
-                  item.focusEnd - item.focusStart,
-                )})
-              </span>
-              <span>{item.sensorCount} {item.sensorCount === 1 ? 'sensor' : 'sensors'}</span>
+              <strong>{objectiveLabel(item.objective)}</strong>
+              <span>{stamp(item.createdAt)}</span>
+              <span>{formatDuration(item.focusEnd - item.focusStart)}</span>
               <span class="ledger-counts">
                 {#if item.unusualCount > 0}<b class="unusual">{item.unusualCount} unusual</b>{/if}
                 {#if item.noteworthyCount > 0}<b>{item.noteworthyCount} noteworthy</b>{/if}
@@ -844,10 +765,10 @@
               </span>
             </div>
             <p class="ledger-lead">{item.analysis}</p>
-            {#if item.question}<p class="ledger-q">Question: {item.question}</p>{/if}
+            {#if item.question}<p class="ledger-q">{item.question}</p>{/if}
             <div class="ledger-actions">
               <button type="button" class="secondary small-btn" onclick={() => openSavedReport(item.id)}>
-                Open report
+                Open
               </button>
               <button
                 type="button"
@@ -887,7 +808,7 @@
             Previous
           </button>
           <span>
-            Showing {pageOffset + 1} to {Math.min(historyList.total, pageOffset + pageLimit)} of
+            {pageOffset + 1}–{Math.min(historyList.total, pageOffset + pageLimit)} of
             {historyList.total}
           </span>
           <button
@@ -907,51 +828,35 @@
   </section>
 {:else}
   <section class="compare-wrap stack" aria-label="Compare saved reports">
-    <div class="panel compare-controls stack">
-      <div class="two-cols">
-        <label>
-          First report
-          <select bind:value={compareA}>
-            <option value="">Choose earlier or reference report</option>
-            {#each historyList?.items ?? [] as item}
-              <option value={item.id}>
-                {new Date(item.createdAt * 1000).toLocaleString()} ({objectiveLabel(item.objective)})
-              </option>
-            {/each}
-          </select>
-        </label>
-        <label>
-          Second report
-          <select bind:value={compareB}>
-            <option value="">Choose later or target report</option>
-            {#each historyList?.items ?? [] as item}
-              <option value={item.id}>
-                {new Date(item.createdAt * 1000).toLocaleString()} ({objectiveLabel(item.objective)})
-              </option>
-            {/each}
-          </select>
-        </label>
-      </div>
-      <div class="row">
-        <button
-          type="button"
-          class="primary"
-          disabled={!compareA || !compareB || compareA === compareB || compareLoading}
-          onclick={runLocalCompare}
+    <div class="compare-controls">
+      {#each [0, 1] as n}
+        <select
+          aria-label={n ? 'Second report' : 'First report'}
+          bind:value={() => (n ? compareB : compareA), (id) => (n ? (compareB = id) : (compareA = id))}
+          onchange={() => {
+            comparison = null
+            void runLocalCompare()
+          }}
         >
-          {compareLoading ? 'Comparing…' : 'Compare locally'}
+          <option value="">Choose a report</option>
+          {#each historyList?.items ?? [] as item}
+            <option value={item.id} disabled={item.id === (n ? compareA : compareB)}>
+              {objectiveLabel(item.objective)}, {stamp(item.createdAt)}
+            </option>
+          {/each}
+        </select>
+      {/each}
+      {#if comparison && overview.ai}
+        <button type="button" class="secondary" disabled={aiDiffLoading} onclick={runAIDiffAnalysis}>
+          <Sparkles size={14} />{aiDiffLoading ? 'Summarizing…' : 'Summarize with AI'}
         </button>
-        {#if comparison && overview.ai}
-          <button type="button" class="secondary" disabled={aiDiffLoading} onclick={runAIDiffAnalysis}>
-            <Sparkles size={14} />{aiDiffLoading ? 'Summarizing…' : 'Summarize differences with AI'}
-          </button>
-        {/if}
-      </div>
-      {#if compareError}<p role="alert">{compareError}</p>{/if}
+      {/if}
     </div>
+    {#if compareError}<p role="alert">{compareError}</p>{/if}
+    {#if compareLoading}<p role="status">Loading…</p>{/if}
 
     {#if comparison}
-      {#if comparison.warnings.length}
+      {#if comparison.warnings?.length}
         <div class="warn-box">
           {#each comparison.warnings as w}
             <p><AlertTriangle size={14} /> {w}</p>
@@ -961,53 +866,45 @@
 
       <div class="two-cols compare-summaries">
         <div class="panel summary-col">
-          <h3>First report ({new Date(comparison.reportA.createdAt * 1000).toLocaleDateString()})</h3>
+          <h3>{stamp(comparison.reportA.createdAt)}</h3>
           <p>{comparison.reportA.analysis}</p>
         </div>
         <div class="panel summary-col">
-          <h3>Second report ({new Date(comparison.reportB.createdAt * 1000).toLocaleDateString()})</h3>
+          <h3>{stamp(comparison.reportB.createdAt)}</h3>
           <p>{comparison.reportB.analysis}</p>
         </div>
       </div>
 
-      {#if comparison.sharedSensors.length}
+      {#if comparison.sharedSensors?.length}
         <div class="panel cmp-scroll">
           <table class="cmp-table">
             <thead>
               <tr>
                 <th>Sensor</th>
-                <th>Temp (first)</th>
-                <th>Temp (second)</th>
-                <th>Temp change</th>
-                <th>Humidity change</th>
-                <th>Overnight change</th>
-                <th>Events per day</th>
-                <th>Coverage</th>
+                <th>Temperature</th>
+                <th>Humidity</th>
+                <th>Overnight</th>
+                <th>Events a day</th>
               </tr>
             </thead>
             <tbody>
               {#each comparison.sharedSensors as s}
                 <tr>
                   <td><strong>{s.label}</strong></td>
-                  <td>{s.tempMeanA != null ? `${s.tempMeanA.toFixed(1)} °C` : 'Unavailable'}</td>
-                  <td>{s.tempMeanB != null ? `${s.tempMeanB.toFixed(1)} °C` : 'Unavailable'}</td>
                   <td>
-                    {s.tempMeanDelta != null
-                      ? `${s.tempMeanDelta > 0 ? '+' : ''}${s.tempMeanDelta.toFixed(2)} °C`
-                      : 'Unavailable'}
+                    {s.tempMeanB != null ? `${s.tempMeanB.toFixed(1)} °C` : '—'}
+                    <small>{signed(s.tempMeanDelta, 1, '°C')}</small>
                   </td>
                   <td>
-                    {s.humMeanDelta != null
-                      ? `${s.humMeanDelta > 0 ? '+' : ''}${s.humMeanDelta.toFixed(1)} pp`
-                      : 'Unavailable'}
+                    {s.humMeanB != null ? `${s.humMeanB.toFixed(1)} %` : '—'}
+                    <small>{signed(s.humMeanDelta, 1, '%')}</small>
                   </td>
                   <td>
                     {s.overnightA != null && s.overnightB != null
-                      ? `${s.overnightA.toFixed(1)} °C, then ${s.overnightB.toFixed(1)} °C`
-                      : 'Unavailable'}
+                      ? `${s.overnightA.toFixed(1)} → ${s.overnightB.toFixed(1)} °C`
+                      : '—'}
                   </td>
-                  <td>{s.eventsPerDayA.toFixed(1)}, then {s.eventsPerDayB.toFixed(1)}</td>
-                  <td>{s.coverageA}%, then {s.coverageB}%</td>
+                  <td>{s.eventsPerDayA.toFixed(1)} → {s.eventsPerDayB.toFixed(1)}</td>
                 </tr>
               {/each}
             </tbody>
@@ -1015,16 +912,16 @@
         </div>
       {/if}
 
-      {#if comparison.findingDiffs.length}
+      {#if comparison.findingDiffs?.length}
         <div class="panel diff-panel">
-          <h3>Finding changes</h3>
+          <h3>Findings</h3>
           <ul>
             {#each comparison.findingDiffs as fd}
               <li>
-                <span class="status-word">{fd.status.replaceAll('_', ' ')}</span>
+                <span class="status-word">{compareStatus[fd.status] ?? fd.status}</span>
                 <strong>{fd.titleB || fd.titleA}</strong>
                 {#if fd.titleA && fd.titleB && fd.titleA !== fd.titleB}
-                  <small>Previously: {fd.titleA}</small>
+                  <small>was {fd.titleA}</small>
                 {/if}
               </li>
             {/each}
@@ -1034,7 +931,7 @@
 
       {#if aiDiffResult}
         <div class="panel ai-diff-box">
-          <h3>AI difference summary</h3>
+          <h3>AI summary</h3>
           <p class="diff-lead">{aiDiffResult.analysis}</p>
           {#each aiDiffResult.findings as f}
             <p><strong>{f.title}.</strong> {f.evidence}</p>
@@ -1047,40 +944,6 @@
 {/if}
 
 <style>
-  .analysis-head {
-    align-items: flex-end;
-    padding-bottom: 0;
-  }
-  .view-tabs {
-    display: flex;
-    gap: clamp(14px, 2vw, 26px);
-    margin-top: 8px;
-    flex-wrap: wrap;
-  }
-  .view-tabs button {
-    min-height: 40px;
-    padding: 0 2px 10px;
-    font:
-      560 15px 'Manrope Variable',
-      sans-serif;
-    letter-spacing: -0.02em;
-    color: var(--muted);
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-  }
-  .view-tabs button:hover {
-    color: var(--ink);
-  }
-  .view-tabs button[aria-selected='true'] {
-    color: var(--ink);
-    border-color: var(--accent);
-  }
-  .zone-note {
-    font-size: 12px;
-    color: var(--muted);
-    padding-bottom: 12px;
-  }
-
   /* Two-column editorial notebook */
   .notebook {
     display: grid;
@@ -1133,43 +996,6 @@
     gap: 8px;
     margin-top: 4px;
   }
-  .sensor-list {
-    display: grid;
-    gap: 4px;
-  }
-  .sensor-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border-radius: 5px;
-    font-size: 13px;
-    text-align: left;
-    color: var(--muted);
-    background: transparent;
-    border: 1px solid transparent;
-  }
-  .sensor-row:hover {
-    background: var(--raised);
-    color: var(--ink);
-  }
-  .sensor-row.selected {
-    background: var(--bg);
-    border-color: var(--grid);
-    color: var(--ink);
-  }
-  .sensor-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sensor-row :global(.sensor-check) {
-    color: var(--accent);
-    flex: none;
-  }
-  .sensor-row i,
   .chart-sensors i {
     width: 8px;
     height: 8px;
@@ -1204,11 +1030,6 @@
     font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
-  }
-  .scope-rail label small {
-    float: right;
-    color: var(--muted);
-    font-weight: 400;
   }
   .inline-check {
     flex-direction: row;
@@ -1260,63 +1081,20 @@
     display: grid;
     gap: 18px;
   }
-  .brief-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--grid);
-  }
-  .brief-head span {
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .brief-facts {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px 20px;
-    margin: 0;
-  }
-  .brief-facts dt {
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .brief-facts dd {
-    margin: 3px 0 0;
-    font-size: 14px;
-    color: var(--ink);
-    font-weight: 520;
-  }
   .brief-sensors {
     display: grid;
-    gap: 14px;
-    border-top: 1px solid var(--grid);
-    padding-top: 16px;
+    gap: 12px;
   }
   .brief-sensor {
     display: grid;
-    gap: 6px;
-  }
-  .brief-sensor-top {
-    display: flex;
-    align-items: baseline;
-    gap: 8px 14px;
-    flex-wrap: wrap;
+    grid-template-columns: minmax(0, 1fr) minmax(60px, 2fr) 3.5em;
+    align-items: center;
+    gap: 14px;
     font-size: 13px;
   }
-  .brief-sensor-top strong {
-    color: var(--ink);
-  }
-  .loc-tag {
-    font-size: 12px;
-    color: var(--accent);
-  }
   .cov-nums {
-    margin-left: auto;
-    font-size: 12px;
     color: var(--muted);
+    text-align: right;
   }
   .cov-bar {
     height: 4px;
@@ -1327,11 +1105,6 @@
   .cov-bar div {
     height: 100%;
     background: var(--green);
-  }
-  .brief-desc {
-    font-size: 12px;
-    color: var(--muted);
-    max-width: 64ch;
   }
   .warn-line,
   .warn-box {
@@ -1360,10 +1133,6 @@
     gap: 10px 16px;
     flex-wrap: wrap;
   }
-  .charts-desc {
-    font-size: 13px;
-    color: var(--muted);
-  }
   .charts-selects {
     display: flex;
     gap: 8px;
@@ -1371,7 +1140,7 @@
   }
   .charts-selects select {
     min-height: 38px;
-    padding: 6px 10px;
+    padding-block: 6px;
     font-size: 13px;
   }
   .chart-sensors {
@@ -1463,7 +1232,14 @@
   }
 
   /* Compare */
-  .compare-controls,
+  .compare-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .compare-controls select {
+    flex: 1 1 220px;
+  }
   .summary-col,
   .diff-panel,
   .ai-diff-box {
@@ -1543,20 +1319,15 @@
     }
   }
   @media (max-width: 720px) {
-    .two-cols,
-    .brief-facts {
+    .two-cols {
       grid-template-columns: minmax(0, 1fr);
     }
     .stage-sheet,
     .ledger-row,
-    .compare-controls,
     .summary-col,
     .diff-panel,
     .ai-diff-box {
       padding: 16px 14px;
-    }
-    .zone-note {
-      display: none;
     }
   }
 </style>
