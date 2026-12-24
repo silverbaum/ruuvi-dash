@@ -94,6 +94,8 @@ type EnergyConfig struct {
 	StationID         sql.NullInt64   `json:"station_id"`
 	ResolvedStation   sql.NullInt64   `json:"resolved_station"`
 	ForecastOccupancy string          `json:"forecast_occupancy"`
+	OutdoorSensor     sql.NullString  `json:"outdoor_sensor"`
+	IndoorSensors     sql.NullString  `json:"indoor_sensors"`
 }
 
 type EnergyModel struct {
@@ -124,6 +126,7 @@ type EnergyModel struct {
 	LearnedHigh        sql.NullFloat64 `json:"learned_high"`
 	StationOffsets     string          `json:"station_offsets"`
 	Cooldown           string          `json:"cooldown"`
+	Sensors            string          `json:"sensors"`
 }
 
 type Gateway struct {
@@ -173,14 +176,13 @@ type Sensor struct {
 	Position         int64           `json:"position"`
 	Hidden           bool            `json:"hidden"`
 	Pinned           bool            `json:"pinned"`
-	LocationType     string          `json:"location_type"`
 	Description      string          `json:"description"`
 	TempMin          sql.NullFloat64 `json:"temp_min"`
 	TempMax          sql.NullFloat64 `json:"temp_max"`
 	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
 	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
 	MovementExpected sql.NullBool    `json:"movement_expected"`
-	Role             string          `json:"role"`
+	Pick             string          `json:"pick"`
 }
 
 type SensorActivity struct {

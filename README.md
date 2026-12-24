@@ -60,7 +60,7 @@ The default listener is local. To keep the dashboard private while accepting ext
 - Ruuvi Dash saves every reading by default. To reduce storage, open **Settings → Recording** and choose **On change** or increase the fixed interval.
 - **Settings → Data → Download backup** saves a SQLite snapshot with readings, settings, and the session signing secret. Keep it private.
 - **AI analysis** requires `OPENAI_API_KEY` and the dashboard password. Selecting **Analyze** sends OpenAI the site description, visible sensor names and IDs, fresh readings, and summaries. Raw history stays local.
-- **Settings → Energy** is private by default. Assign sensor roles and import meter history. Optional FMI weather sends your coordinates to FMI and fills gaps in outdoor readings. After the history loads, fit a model and select **Use**, then add stays for the weekly forecast.
+- **Settings → Energy** is private by default. The outdoor and indoor sensors are picked automatically from their names and history, and you can choose them there instead. Import meter history. Optional FMI weather sends your coordinates to FMI and fills gaps in outdoor readings. After the history loads, fit a model and select **Use**, then add stays for the weekly forecast.
 - The [reference](docs/reference.md) explains the energy figures, event rules, and meter file format.
 
 ## Build from source

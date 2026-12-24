@@ -120,17 +120,19 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     })
     expect(pktRes.status).toBe(200)
 
-    // 3. Sign in under Settings, assign sensor roles, and enable Energy with tariff.
+    // 3. Sign in under Settings, name the sensors, and enable Energy with tariff.
     await page.getByRole('link', { name: 'Settings' }).click()
     await page.getByLabel('Password').fill('energy-secret')
     await page.getByRole('button', { name: 'Sign in' }).click()
     const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click()
 
-    await page.getByLabel('Role OUT1').selectOption('outdoor')
-    await page.getByLabel('Role IN1').selectOption('indoor')
+    // Clear names are enough to pick the sensors.
+    await page.getByLabel('Name OUT1').fill('Backyard')
+    await page.getByLabel('Name IN1').fill('Bedroom')
 
-    // One save covers the sensor roles and the energy settings.
+    // One save covers the sensor names and the energy settings.
     await tab('Energy')
+    await expect(page.getByText('Couldn’t tell which sensors to use')).toBeVisible()
     await page.getByLabel('Show energy on Overview').check()
     await page.getByLabel('Margin').fill('0.45')
     await page.getByLabel('Transfer 07–22').fill('4.2')
@@ -144,6 +146,23 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     const save = page.getByRole('button', { name: 'Save changes' })
     await save.click()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    await expect(save).toHaveCount(0)
+    const outdoor = page.getByLabel('Outdoor sensor')
+    const indoor = page.getByLabel('Indoor sensors')
+    await expect(outdoor.locator('option:checked')).toHaveText('Automatic (Backyard)')
+    await expect(indoor.locator('option:checked')).toHaveText('Automatic (Bedroom)')
+
+    // A manual choice replaces the automatic one and can be undone.
+    await indoor.selectOption('choose')
+    await expect(page.getByRole('checkbox', { name: 'Bedroom' })).toBeChecked()
+    await page.getByRole('checkbox', { name: 'Bedroom' }).uncheck()
+    await outdoor.selectOption({ label: 'Bedroom' })
+    await save.click()
+    await expect(save).toHaveCount(0)
+    await expect(outdoor.locator('option:checked')).toHaveText('Bedroom')
+    await indoor.selectOption('auto')
+    await outdoor.selectOption('auto')
+    await save.click()
     await expect(save).toHaveCount(0)
 
     // 4. Overview renders Burn Rate card and Timing Strip populated from stubbed Elering server!

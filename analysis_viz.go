@@ -35,15 +35,14 @@ type vizRequest struct {
 }
 
 type vizSensorMeta struct {
-	Mac          string   `json:"mac"`
-	Name         string   `json:"name"`
-	Label        string   `json:"label"`
-	Position     int64    `json:"position"`
-	LocationType string   `json:"locationType,omitempty"`
-	TempMin      *float64 `json:"tempMin,omitempty"`
-	TempMax      *float64 `json:"tempMax,omitempty"`
-	HumidityMin  *float64 `json:"humidityMin,omitempty"`
-	HumidityMax  *float64 `json:"humidityMax,omitempty"`
+	Mac         string   `json:"mac"`
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	Position    int64    `json:"position"`
+	TempMin     *float64 `json:"tempMin,omitempty"`
+	TempMax     *float64 `json:"tempMax,omitempty"`
+	HumidityMin *float64 `json:"humidityMin,omitempty"`
+	HumidityMax *float64 `json:"humidityMax,omitempty"`
 }
 
 type vizResponse struct {
@@ -219,6 +218,10 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 	if err != nil {
 		return vizResponse{}, err
 	}
+	chosen, _, err := loadSensorSet(ctx, q)
+	if err != nil {
+		return vizResponse{}, err
+	}
 	limit := cfg.Stale
 	if limit <= 0 {
 		limit = 600
@@ -261,7 +264,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 	metas := make([]vizSensorMeta, len(scopeSensors))
 	totalFocusReadings := 0
 	for i, sn := range scopeSensors {
-		refs[i] = makeSensorRef(fmt.Sprintf("s%d", i+1), sn)
+		refs[i] = makeSensorRef(fmt.Sprintf("s%d", i+1), sn, chosen.role(sn.Mac))
 		m := vizSensorMeta{
 			Mac:      sn.Mac,
 			Name:     sn.Name,
@@ -269,7 +272,6 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 			Position: sn.Position,
 		}
 		if isAdmin {
-			m.LocationType = refs[i].LocationType
 			m.TempMin = refs[i].TempMin
 			m.TempMax = refs[i].TempMax
 			m.HumidityMin = refs[i].HumidityMin
@@ -1380,7 +1382,7 @@ func vizRangeDistribution(refs []sensorRef, readingsByMAC map[string][]observati
 	}
 	note := "Percentages share the full selected period as denominator, including uncovered time. Limits reflect current owner-configured expected ranges."
 	if configuredCount == 0 {
-		note = "No expected " + metric + " ranges are configured yet. Configure bounds under Settings → Analysis context."
+		note = "No expected " + metric + " ranges are configured yet. Configure bounds under Settings → Sensors."
 	}
 	return map[string]any{"metric": metric, "rows": rows, "configuredCount": configuredCount}, note
 }

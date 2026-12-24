@@ -259,7 +259,6 @@ type sensorSnapshot struct {
 	ID              string                    `json:"id"`
 	Mac             string                    `json:"mac"`
 	Label           string                    `json:"label"`
-	LocationType    string                    `json:"locationType,omitempty"`
 	Focus           map[string]metricSnapshot `json:"focus"`
 	Baseline        map[string]metricSnapshot `json:"baseline,omitempty"`
 	OvernightMean   *float64                  `json:"overnightMean,omitempty"`
@@ -341,6 +340,10 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	q := s.WithTx(tx)
 
 	scopeSensors, err := loadScopeSensors(ctx, tx, q, scope)
+	if err != nil {
+		return report, err
+	}
+	chosen, _, err := loadSensorSet(ctx, q)
 	if err != nil {
 		return report, err
 	}
@@ -437,7 +440,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	if scope.Question != "" {
 		writer.Write([]string{"owner_question", scope.Question})
 	}
-	writer.Write([]string{"sensor_context", "id", "sensor", "location_type", "description", "temp_min_C", "temp_max_C", "humidity_min_pct", "humidity_max_pct", "movement_expected"})
+	writer.Write([]string{"sensor_context", "id", "sensor", "description", "temp_min_C", "temp_max_C", "humidity_min_pct", "humidity_max_pct", "movement_expected"})
 	writer.Write(append([]string{"latest", "sensor", "at_local"}, metrics...))
 	writer.Write([]string{"coverage", "sensor", "focus_pct", "baseline_pct", "longest_uncovered_focus_seconds", "fresh"})
 	writer.Write([]string{"comparison", "sensor", "metric", "period", "n", "mean", "min", "max", "sd", "trend_per_hour", "delta_mean", "delta_in_baseline_sd", "rise", "from_local", "to_local", "drop", "from_local", "to_local", "covered_seconds", "shift_id", "rise_id", "drop_id"})
@@ -477,7 +480,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 		}
 
 		sid := fmt.Sprintf("s%d", len(activeRefs)+1)
-		ref := makeSensorRef(sid, sn)
+		ref := makeSensorRef(sid, sn, chosen.role(sn.Mac))
 		activeRefs = append(activeRefs, ref)
 		report.sensorByID[sid] = ref
 		report.sensorByMAC[sn.Mac] = ref
@@ -496,7 +499,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 			return strconv.FormatBool(*p)
 		}
 		writer.Write([]string{
-			"sensor_context", ref.ID, ref.Label, ref.LocationType, ref.Description,
+			"sensor_context", ref.ID, ref.Label, ref.Description,
 			fmtOptFloat(ref.TempMin), fmtOptFloat(ref.TempMax),
 			fmtOptFloat(ref.HumidityMin), fmtOptFloat(ref.HumidityMax),
 			fmtOptBool(ref.MovementExpected),
@@ -523,7 +526,6 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 			ID:             ref.ID,
 			Mac:            ref.Mac,
 			Label:          ref.Label,
-			LocationType:   ref.LocationType,
 			Focus:          map[string]metricSnapshot{},
 			Baseline:       map[string]metricSnapshot{},
 			EventCounts:    map[string]int{},
@@ -918,7 +920,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	pairs, totalPairs := computeCrossSensorPairs(activeRefs, focusGrids, baseGrids, overnights, focusSeconds, len(scope.Sensors) > 0, 16)
 	if len(pairs) > 0 {
 		writer.Write([]string{"cross_sensor_meta", "shown_pairs", strconv.Itoa(len(pairs)), "total_pairs", strconv.Itoa(totalPairs)})
-		writer.Write([]string{"cross_sensor", "evidence_id", "sensor_a", "sensor_b", "metric", "mean_diff_a_minus_b", "diff_sd", "baseline_mean_diff", "overnight_diff_C", "shared_nights", "correlation", "change_correlation", "lag_minutes_b_after_a", "lag_correlation", "overlap_pct", "indoor_outdoor"})
+		writer.Write([]string{"cross_sensor", "evidence_id", "sensor_a", "sensor_b", "metric", "mean_diff_a_minus_b", "diff_sd", "baseline_mean_diff", "overnight_diff_C", "shared_nights", "correlation", "change_correlation", "lag_minutes_b_after_a", "lag_correlation", "overlap_pct"})
 		for _, p := range pairs {
 			unit := "C"
 			if p.Metric == "humidity" {
@@ -950,7 +952,6 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 				fmtOptPtr(p.ChangeCorrelation),
 				lagMin, fmtOptPtr(p.BestLagCorrelation),
 				strconv.FormatFloat(p.OverlapPct, 'f', 1, 64),
-				strconv.FormatBool(p.IndoorOutdoor),
 			})
 		}
 	}

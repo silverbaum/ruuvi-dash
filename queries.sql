@@ -57,8 +57,8 @@ SELECT EXISTS (
 DELETE FROM readings WHERE id=? AND provisional;
 
 -- name: EditSensor :execrows
-UPDATE sensors SET name=?, position=?, hidden=?, pinned=?, role=?,
-    location_type=?, description=?, temp_min=?, temp_max=?,
+UPDATE sensors SET name=?, position=?, hidden=?, pinned=?, pick=?,
+    description=?, temp_min=?, temp_max=?,
     humidity_min=?, humidity_max=?, movement_expected=? WHERE mac=?;
 
 -- name: GetSensor :one
@@ -131,8 +131,8 @@ WHERE NOT r.invalidated
       WHERE ars.report_id = r.id AND (s.mac IS NULL OR s.hidden)
   );
 
--- name: CountOutdoorSensors :one
-SELECT CAST(count(*) AS INTEGER) FROM sensors WHERE role = 'outdoor';
+-- name: SetPick :execrows
+UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden;
 
 -- name: EnergyConfig :one
 SELECT * FROM energy_config WHERE id = 1;
@@ -142,7 +142,11 @@ UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, fo
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
-    manual_targets=?, planned_stays=?, station_id=?, resolved_station=? WHERE id = 1;
+    manual_targets=?, planned_stays=?, station_id=?, resolved_station=?,
+    outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
+
+-- name: SetChosenSensors :exec
+UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
 
 -- name: SetResolvedStation :execrows
 UPDATE energy_config SET resolved_station=?
@@ -262,8 +266,8 @@ INSERT INTO energy_models(
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
     solar_gain_kw_per_kwm2, occ_kw,
     residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
-    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: DeactivateEnergyModels :exec

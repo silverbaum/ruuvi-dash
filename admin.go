@@ -230,8 +230,6 @@ type sensorConfig struct {
 	Position         int64             `json:"position"`
 	Hidden           bool              `json:"hidden"`
 	Pinned           bool              `json:"pinned"`
-	Role             optField[string]  `json:"role"`
-	LocationType     optField[string]  `json:"location_type"`
 	Description      optField[string]  `json:"description"`
 	TempMin          optField[float64] `json:"temp_min"`
 	TempMax          optField[float64] `json:"temp_max"`
@@ -247,8 +245,6 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 		Position:         s.Position,
 		Hidden:           s.Hidden,
 		Pinned:           s.Pinned,
-		Role:             optField[string]{Set: true, Valid: true, Value: s.Role},
-		LocationType:     optField[string]{Set: true, Valid: true, Value: s.LocationType},
 		Description:      optField[string]{Set: true, Valid: true, Value: s.Description},
 		TempMin:          optField[float64]{Set: true, Valid: s.TempMin.Valid, Value: s.TempMin.Float64},
 		TempMax:          optField[float64]{Set: true, Valid: s.TempMax.Valid, Value: s.TempMax.Float64},
@@ -437,17 +433,6 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		locType := cur.LocationType
-		if s.LocationType.Set {
-			if s.LocationType.Valid {
-				locType = strings.TrimSpace(s.LocationType.Value)
-			} else {
-				locType = ""
-			}
-		}
-		if utf8.RuneCountInString(locType) > 64 {
-			return problem{400, "Location type must be at most 64 characters"}
-		}
 		desc := cur.Description
 		if s.Description.Set {
 			if s.Description.Valid {
@@ -489,23 +474,15 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if s.MovementExpected.Set {
 			moveExp = sql.NullBool{Bool: s.MovementExpected.Value, Valid: s.MovementExpected.Valid}
 		}
-		role := cur.Role
-		if s.Role.Set {
-			if s.Role.Valid {
-				role = strings.TrimSpace(s.Role.Value)
-			} else {
-				role = ""
-			}
-		}
-		switch role {
-		case "", "outdoor", "indoor":
-		default:
-			return problem{400, "Invalid sensor role"}
+		// A new name or a hidden sensor needs a fresh automatic pick.
+		name, pick := strings.TrimSpace(s.Name), cur.Pick
+		if name != cur.Name || s.Hidden {
+			pick = pickUndecided
 		}
 		n, err := q.EditSensor(ctx, db.EditSensorParams{
-			Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned, Role: role,
-			LocationType: locType, Description: desc,
-			TempMin: tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
+			Mac: s.Mac, Name: name, Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned, Pick: pick,
+			Description: desc,
+			TempMin:     tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
 			MovementExpected: moveExp,
 		})
 		if err != nil {
@@ -515,16 +492,10 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 			return problem{400, "Unknown sensor"}
 		}
 	}
-	outdoorCount, err := q.CountOutdoorSensors(ctx)
-	if err != nil {
-		return err
-	}
-	if outdoorCount > 1 {
-		return problem{400, "Only one sensor can have the outdoor role"}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	a.updatePicks(ctx)
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})
 }
@@ -547,6 +518,9 @@ func (a *app) forget(w http.ResponseWriter, r *http.Request) error {
 	}
 	if n == 0 {
 		return problem{409, "Only known sensors with no retained readings can be forgotten"}
+	}
+	if err := forgetChosenSensor(ctx, q, x.Mac); err != nil {
+		return err
 	}
 	if err := q.InvalidateReportsForSensor(ctx, x.Mac); err != nil {
 		return err
