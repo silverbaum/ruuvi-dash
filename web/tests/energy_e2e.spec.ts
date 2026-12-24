@@ -235,7 +235,12 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
         '1.1.2026 00:00,1.1.2026 01:00,"10,5","4,20"\n' +
         '1.1.2026 01:00,1.1.2026 02:00,"9,5","3,80"\n',
     )
-    await page.getByLabel('Meter file').setInputFiles(uploadPath)
+    const example = await page.getByLabel('Example meter file').innerText()
+    await page
+      .getByLabel('Meter file', { exact: true })
+      .setInputFiles({ name: 'example.csv', mimeType: 'text/csv', buffer: Buffer.from(example) })
+    await expect(page.locator('.preview-box')).toContainText('Rows2')
+    await page.getByLabel('Meter file', { exact: true }).setInputFiles(uploadPath)
     await expect(page.locator('.preview-box')).toBeVisible()
     await expect(page.locator('.preview-box span').filter({ hasText: /^Rows/ })).toHaveText(/^Rows\s*2$/)
     await page.getByRole('button', { name: 'Import', exact: true }).click()

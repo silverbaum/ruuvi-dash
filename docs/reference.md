@@ -21,9 +21,9 @@ A correlation shows that two things change together, not that one causes the oth
 One row per 15-minute or hourly interval. The header row must be within the first 25 rows. Column order doesn't matter and names are matched without regard to case.
 
 ```csv
-Alkuaika;Kulutus (kWh)
-5.1.2026 0:00;1,42
-5.1.2026 1:00;1,38
+Alkuaika;Kulutus (kWh);Spot (c/kWh)
+5.1.2026 0:00;3,21;12,5
+5.1.2026 1:00;2,94;8,0
 ```
 
 - **Start time (required)**: Header such as `Start`, `Start time`, `Alkuaika`, `Aika`, `Time`, `Timestamp`, `Date` or `Pvm`. Values like `2026-01-05T00:00:00Z` or `2026-01-05 00:00+02:00` are exact. Without an offset, `2026-01-05 00:00` or `5.1.2026 0:00` is read as Finnish local time. The repeated October hour must appear twice, in order.

@@ -423,7 +423,10 @@
 
   <section class="panel settings" data-group="meter">
     <h2>Meter data</h2>
-    <p>CSV or XLSX with start time and kWh, one row per hour or 15 minutes</p>
+    <p>CSV or XLSX, one row per hour or 15 minutes. The spot price is optional.</p>
+    <pre aria-label="Example meter file">Alkuaika;Kulutus (kWh);Spot (c/kWh)
+5.1.2026 0:00;3,21;12,5
+5.1.2026 1:00;2,94;8,0</pre>
     <div class="line">
       <input
         type="file"
@@ -689,6 +692,19 @@
   }
   p {
     font-size: 13px;
+  }
+  pre {
+    max-width: 100%;
+    margin: 0;
+    padding: 10px 12px;
+    overflow-x: auto;
+    background: var(--bg);
+    border-radius: 6px;
+    font:
+      12px/1.6 ui-monospace,
+      'SFMono-Regular',
+      Menlo,
+      monospace;
   }
   .late {
     color: var(--danger);
