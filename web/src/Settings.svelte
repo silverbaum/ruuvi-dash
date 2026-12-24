@@ -23,7 +23,6 @@
     busy = $state(false)
   const tabs = [
     ['sensors', 'Sensors'],
-    ['recording', 'Recording'],
     ['gateways', 'Gateways'],
     ['ai', 'AI'],
     ['energy', 'Energy'],
@@ -470,16 +469,8 @@
           </label>
         </div>
       </section>
-    </div>
-
-    <div
-      id="settings-recording"
-      data-tab="recording"
-      role="tabpanel"
-      aria-label="Recording"
-      hidden={tab !== 'recording'}
-    >
-      <section class="panel settings">
+      <section class="panel settings recording" aria-label="Recording">
+        <h2>Recording</h2>
         <div class="fields">
           <label>
             Save a reading
@@ -751,6 +742,10 @@
   }
   .heading {
     flex-wrap: nowrap;
+  }
+  .recording h2 {
+    margin-bottom: 14px;
+    font-size: 16px;
   }
   .tabs {
     overflow-x: auto;

@@ -256,23 +256,25 @@
   <div class="workspace">
     <div class="panel timeline" bind:this={timelinePanel}>
       <div class="heading-row">
-        <div class="selection">
-          {#if cursor != null}
-            <strong>{stamp(cursor)}</strong>
-            {#if selected && hover == null}<span>
-                {label(selected.sensor)} · {eventLabels[selected.kind]} · {describe(selected)}
-              </span>{/if}
-            {#if pinned != null && (selected ? getTrack(tracks, selected.sensor)?.frames.length : hasPlayback)}
-              <button class="link" onclick={() => playbackPanel?.scrollIntoView({ block: 'start' })}>
-                Go to playback
-              </button>
+        {#if cursor != null || reference}
+          <div class="selection">
+            {#if cursor != null}
+              <strong>{stamp(cursor)}</strong>
+              {#if selected && hover == null}<span>
+                  {label(selected.sensor)} · {eventLabels[selected.kind]} · {describe(selected)}
+                </span>{/if}
+              {#if pinned != null && (selected ? getTrack(tracks, selected.sensor)?.frames.length : hasPlayback)}
+                <button class="link" onclick={() => playbackPanel?.scrollIntoView({ block: 'start' })}>
+                  Go to playback
+                </button>
+              {/if}
+              {#if pinned != null}<button class="link" onclick={clearMarker}>Clear marker</button>{/if}
+            {:else if reference && hasBaseline}
+              <span class="earlier">{stamp(reference.start)} – {stamp(reference.end)}</span>
+            {:else if reference}<span>No readings to compare with</span>
             {/if}
-            {#if pinned != null}<button class="link" onclick={clearMarker}>Clear marker</button>{/if}
-          {:else if reference && hasBaseline}
-            <span class="earlier">{stamp(reference.start)} – {stamp(reference.end)}</span>
-          {:else if reference}<span>No readings to compare with</span>
-          {/if}
-        </div>
+          </div>
+        {/if}
         <div class="timeline-actions">
           {#if onAnalyzeRange && canAnalyze}
             <button
@@ -433,6 +435,8 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+    margin-left: auto;
+    min-height: 32px;
   }
   .range-btn {
     min-height: 32px;
@@ -542,6 +546,11 @@
   @media (max-width: 720px) {
     .timeline {
       padding: 15px 12px;
+    }
+    .timeline-actions {
+      order: -1;
+      flex: 1 1 100%;
+      justify-content: space-between;
     }
     .markers {
       margin-inline: 44px 10px;
