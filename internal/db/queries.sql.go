@@ -86,23 +86,33 @@ func (q *Queries) ActiveEnergyModel(ctx context.Context) (EnergyModel, error) {
 }
 
 const activity = `-- name: Activity :many
-SELECT mac, "first", "last", samples FROM sensor_activity ORDER BY mac
+SELECT a.mac, a.first, a.last, a.samples, s.gateway
+FROM sensor_activity a JOIN sensors s ON s.mac=a.mac ORDER BY a.mac
 `
 
-func (q *Queries) Activity(ctx context.Context) ([]SensorActivity, error) {
+type ActivityRow struct {
+	Mac     string `json:"mac"`
+	First   int64  `json:"first"`
+	Last    int64  `json:"last"`
+	Samples int64  `json:"samples"`
+	Gateway string `json:"gateway"`
+}
+
+func (q *Queries) Activity(ctx context.Context) ([]ActivityRow, error) {
 	rows, err := q.db.QueryContext(ctx, activity)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SensorActivity{}
+	items := []ActivityRow{}
 	for rows.Next() {
-		var i SensorActivity
+		var i ActivityRow
 		if err := rows.Scan(
 			&i.Mac,
 			&i.First,
 			&i.Last,
 			&i.Samples,
+			&i.Gateway,
 		); err != nil {
 			return nil, err
 		}
@@ -161,6 +171,27 @@ func (q *Queries) AllMeterReadings(ctx context.Context) ([]MeterReading, error) 
 	return items, nil
 }
 
+const assignGateway = `-- name: AssignGateway :exec
+UPDATE sensors SET gateway=?1, gateway_seen=?2
+WHERE sensors.mac=?3 AND (
+    sensors.gateway=?1
+    OR sensors.gateway_seen < ?2 - (SELECT max(stale, 600) FROM config)
+    OR NOT EXISTS (SELECT 1 FROM gateways WHERE gateways.mac=sensors.gateway)
+)
+`
+
+type AssignGatewayParams struct {
+	Gateway string `json:"gateway"`
+	Now     int64  `json:"now"`
+	Mac     string `json:"mac"`
+}
+
+// A sensor heard by several gateways stays with one until that one goes quiet.
+func (q *Queries) AssignGateway(ctx context.Context, arg AssignGatewayParams) error {
+	_, err := q.db.ExecContext(ctx, assignGateway, arg.Gateway, arg.Now, arg.Mac)
+	return err
+}
+
 const clearForecast = `-- name: ClearForecast :exec
 DELETE FROM weather_forecast
 `
@@ -173,7 +204,7 @@ func (q *Queries) ClearForecast(ctx context.Context) error {
 const configure = `-- name: Configure :exec
 UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
     temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
-    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=?,
+    stale=?, inactive_days=?, hide_inactive=?, site=?, model=?, effort=?,
     auto_save_analyses=?, analysis_retention=? WHERE id=1
 `
 
@@ -187,8 +218,8 @@ type ConfigureParams struct {
 	PressureChange        float64 `json:"pressure_change"`
 	AccelerationChange    float64 `json:"acceleration_change"`
 	Stale                 int64   `json:"stale"`
-	InactiveHours         int64   `json:"inactive_hours"`
-	ArchiveDays           int64   `json:"archive_days"`
+	InactiveDays          int64   `json:"inactive_days"`
+	HideInactive          bool    `json:"hide_inactive"`
 	Site                  string  `json:"site"`
 	Model                 string  `json:"model"`
 	Effort                string  `json:"effort"`
@@ -207,8 +238,8 @@ func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 		arg.PressureChange,
 		arg.AccelerationChange,
 		arg.Stale,
-		arg.InactiveHours,
-		arg.ArchiveDays,
+		arg.InactiveDays,
+		arg.HideInactive,
 		arg.Site,
 		arg.Model,
 		arg.Effort,
@@ -556,7 +587,7 @@ func (q *Queries) GatewaySnapshot(ctx context.Context) ([]GatewaySnapshotRow, er
 }
 
 const gateways = `-- name: Gateways :many
-SELECT mac, last_post, last_authorization FROM gateways ORDER BY mac
+SELECT mac, last_post, last_authorization, name FROM gateways ORDER BY mac
 `
 
 func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
@@ -568,7 +599,12 @@ func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
 	items := []Gateway{}
 	for rows.Next() {
 		var i Gateway
-		if err := rows.Scan(&i.Mac, &i.LastPost, &i.LastAuthorization); err != nil {
+		if err := rows.Scan(
+			&i.Mac,
+			&i.LastPost,
+			&i.LastAuthorization,
+			&i.Name,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -658,7 +694,7 @@ func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, er
 }
 
 const getSensor = `-- name: GetSensor :one
-SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, role FROM sensors WHERE mac=?
+SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, role, gateway, gateway_seen FROM sensors WHERE mac=?
 `
 
 func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
@@ -678,6 +714,8 @@ func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
 		&i.HumidityMax,
 		&i.MovementExpected,
 		&i.Role,
+		&i.Gateway,
+		&i.GatewaySeen,
 	)
 	return i, err
 }
@@ -1075,6 +1113,20 @@ func (q *Queries) MeterReadingsStats(ctx context.Context) (MeterReadingsStatsRow
 	return i, err
 }
 
+const nameGateway = `-- name: NameGateway :exec
+UPDATE gateways SET name=? WHERE mac=?
+`
+
+type NameGatewayParams struct {
+	Name string `json:"name"`
+	Mac  string `json:"mac"`
+}
+
+func (q *Queries) NameGateway(ctx context.Context, arg NameGatewayParams) error {
+	_, err := q.db.ExecContext(ctx, nameGateway, arg.Name, arg.Mac)
+	return err
+}
+
 const nearbySample = `-- name: NearbySample :one
 SELECT EXISTS (
     SELECT 1 FROM readings
@@ -1407,7 +1459,7 @@ func (q *Queries) SaveObservation(ctx context.Context, arg SaveObservationParams
 }
 
 const sensors = `-- name: Sensors :many
-SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, role FROM sensors ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, location_type, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, role, gateway, gateway_seen FROM sensors ORDER BY position,mac
 `
 
 func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
@@ -1433,6 +1485,8 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.HumidityMax,
 			&i.MovementExpected,
 			&i.Role,
+			&i.Gateway,
+			&i.GatewaySeen,
 		); err != nil {
 			return nil, err
 		}
@@ -1478,7 +1532,7 @@ func (q *Queries) SetResolvedStation(ctx context.Context, arg SetResolvedStation
 }
 
 const settings = `-- name: Settings :one
-SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_hours, archive_days, last_authorization, record_interval_seconds, record_on_change, max_interval_seconds, temperature_change, humidity_change, pressure_change, acceleration_change, auto_save_analyses, analysis_retention FROM config WHERE id=1
+SELECT id, gateway, last_post, retention, stale, site, model, effort, secret, inactive_days, last_authorization, record_interval_seconds, record_on_change, max_interval_seconds, temperature_change, humidity_change, pressure_change, acceleration_change, auto_save_analyses, analysis_retention, hide_inactive FROM config WHERE id=1
 `
 
 func (q *Queries) Settings(ctx context.Context) (Config, error) {
@@ -1494,8 +1548,7 @@ func (q *Queries) Settings(ctx context.Context) (Config, error) {
 		&i.Model,
 		&i.Effort,
 		&i.Secret,
-		&i.InactiveHours,
-		&i.ArchiveDays,
+		&i.InactiveDays,
 		&i.LastAuthorization,
 		&i.RecordIntervalSeconds,
 		&i.RecordOnChange,
@@ -1506,6 +1559,7 @@ func (q *Queries) Settings(ctx context.Context) (Config, error) {
 		&i.AccelerationChange,
 		&i.AutoSaveAnalyses,
 		&i.AnalysisRetention,
+		&i.HideInactive,
 	)
 	return i, err
 }

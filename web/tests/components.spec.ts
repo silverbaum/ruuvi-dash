@@ -12,8 +12,9 @@ test('analysis disclosure submits once, keeps the password out of headers and re
     ai: true,
     enabled: true,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -102,8 +103,9 @@ test('chart and cards handle missing samples, stale sensors and long labels', as
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -153,8 +155,9 @@ test('3D view loads on demand and supports orbit, reset, sensor changes and live
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -227,8 +230,9 @@ test('clearing a timeline marker preserves acceleration playback', async ({ page
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -284,7 +288,9 @@ test('demo playback keeps its pose, controls and time stable through motion and 
   await page.clock.install({ time: new Date((now - 60) * 1000) })
   await page.clock.pauseAt(new Date(now * 1000))
   await page.route('**/api/overview', (route) =>
-    route.fulfill({ json: { sensors: [], now, stale: 600, inactive_hours: 24, archive_days: 7 } }),
+    route.fulfill({
+      json: { sensors: [], now, stale: 600, inactive_days: 7, hide_inactive: true, gateways: [] },
+    }),
   )
   await page.goto('/explore')
   await page.getByText('View demo').click()

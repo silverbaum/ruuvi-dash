@@ -327,14 +327,20 @@ main {
 .heading p svg {
   margin-right: 3px;
 }
+.heading > div {
+  min-width: 0;
+}
 .tabs {
   display: flex;
   align-items: baseline;
   gap: clamp(14px, 2vw, 26px);
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .tabs button {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   min-height: 42px;
@@ -345,6 +351,9 @@ main {
   white-space: nowrap;
   color: var(--muted);
   border-bottom: 2px solid transparent;
+}
+.tabs button:focus-visible {
+  outline-offset: -2px;
 }
 .tabs button:hover {
   color: var(--ink);

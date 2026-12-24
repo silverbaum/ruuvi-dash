@@ -1,7 +1,16 @@
 <script lang="ts">
   import { flushSync, onMount } from 'svelte'
   import { ArrowDown, ArrowUp, ChevronDown, Download, LogOut, Plus, Save, Trash2 } from '@lucide/svelte'
-  import { api, age, localDate, palette, sensorStatus, nowSeconds, type Schema } from './data'
+  import {
+    api,
+    age,
+    localDate,
+    gatewayName,
+    palette,
+    sensorStatus,
+    nowSeconds,
+    type Schema,
+  } from './data'
   import { locationPresets } from './analysis'
   import EnergySettings from './EnergySettings.svelte'
   let {
@@ -46,11 +55,14 @@
     if (revealing) return
     revealing = true
     setTimeout(() => (revealing = false))
-    const panel = (event.target as HTMLElement).closest<HTMLElement>('[data-tab]')
+    const field = event.target as HTMLElement
+    const panel = field.closest<HTMLElement>('[data-tab]')
+    const section = field.closest('details')
+    if (section) section.open = true
     flushSync(() => (tab = panel!.dataset.tab as Tab))
   }
   let filter = $state('All')
-  const filters = ['All', 'Online', 'Offline', 'Inactive', 'Archived', 'Hidden']
+  const filters = ['All', 'Online', 'Offline', 'Inactive', 'Hidden']
   let activity = $derived(new Map(admin?.activity.map((row) => [row.mac, row])))
   let gatewayMap = $derived(new Map(admin?.gateways.map((row) => [row.mac, row])))
   let rows = $derived(
@@ -66,6 +78,26 @@
   )
   function matches(row: (typeof rows)[number], group: string) {
     return group === 'All' || (group === 'Hidden' ? row.sensor.hidden : row.status === group)
+  }
+  // Drop-downs only help when at least two gateways have sensors.
+  let sections = $derived.by(() => {
+    const shown = rows.filter((row) => matches(row, filter))
+    const known = admin?.settings.gateways ?? []
+    const owner = (row: (typeof rows)[number]) =>
+      known.includes(row.record?.gateway ?? '') ? row.record!.gateway : ''
+    if (new Set(rows.map(owner).filter(Boolean)).size < 2) return [{ mac: '', name: '', rows: shown }]
+    return [...known, '']
+      .map((mac) => ({
+        mac,
+        name: mac ? admin!.settings.gateway_names[mac] || gatewayLabel(mac) : 'No gateway yet',
+        rows: shown.filter((row) => owner(row) === mac),
+      }))
+      .filter((section) => section.rows.length)
+  })
+  // Overview numbers unnamed gateways the same way.
+  function gatewayLabel(mac: string) {
+    const at = admin!.gateways.findIndex((g) => g.mac === mac)
+    return at < 0 ? 'Name' : gatewayName('', at + 1)
   }
   let days = $state(90)
   let target = $state<'readings' | 'reports'>('readings')
@@ -98,12 +130,22 @@
   function sameList(a: string[], b: string[]) {
     return a.length === b.length && a.every((value, index) => value === b[index])
   }
+  function namesFor(gateways: string[], ...sources: Record<string, string>[]) {
+    return Object.fromEntries(
+      gateways.map((mac) => [mac, sources.map((names) => names[mac]).find((n) => n != null) ?? '']),
+    )
+  }
+  function setGateways(gateways: string[]) {
+    const { settings } = admin!
+    settings.gateway_names = namesFor(gateways, settings.gateway_names)
+    settings.gateways = gateways
+  }
   function commitNewGateway() {
     const mac = newGateway.trim().toUpperCase()
     if (!mac) return
     if (mac.length > 128) throw new Error('Invalid gateway MAC')
     if (admin!.settings.gateways.includes(mac)) throw new Error('Gateway already listed')
-    admin!.settings.gateways = [...admin!.settings.gateways, mac].sort()
+    setGateways([...admin!.settings.gateways, mac].sort())
     newGateway = ''
   }
   function addGateway() {
@@ -115,7 +157,7 @@
     }
   }
   function removeGateway(mac: string) {
-    admin!.settings.gateways = admin!.settings.gateways.filter((item) => item !== mac)
+    setGateways(admin!.settings.gateways.filter((item) => item !== mac))
   }
   async function action(work: () => Promise<void>) {
     error = ''
@@ -145,6 +187,8 @@
     const settings = admin.settings
     if (sameList(settings.gateways, savedGateways)) settings.gateways = [...result.settings.gateways]
     savedGateways = [...result.settings.gateways]
+    const current = result.settings.gateway_names
+    settings.gateway_names = namesFor(settings.gateways, settings.gateway_names, current)
     const merge = (list: Schema['SensorConfig'][]) => {
       const known = new Set(list.map((s) => s.mac))
       const incoming = new Set(result.settings.sensors.map((s) => s.mac))
@@ -156,6 +200,7 @@
     savedSettings = {
       ...savedSettings!,
       gateways: savedGateways,
+      gateway_names: namesFor(savedGateways, savedSettings!.gateway_names, current),
       sensors: structuredClone(merge(savedSettings!.sensors)),
     }
     settings.sensors = merge(settings.sensors)
@@ -233,10 +278,10 @@
     await refresh()
     notice = 'Saved'
   }
-  function move(i: number, direction: number) {
+  function move(from: number, to: number) {
     const list = admin!.settings.sensors
-    const [item] = list.splice(i, 1)
-    list.splice(i + direction, 0, item)
+    const [item] = list.splice(from, 1)
+    list.splice(to, 0, item)
   }
   async function prune(confirm: boolean) {
     const before = planned?.before ?? nowSeconds() - days * 86400
@@ -254,6 +299,136 @@
     notice = count.toLocaleString() + ' ' + target + ' deleted'
   }
 </script>
+
+{#snippet sensorList(list: typeof rows)}
+  {#each list as { sensor: s, index: i, record, status }, position (s.mac)}
+    {@const open = editingMac === s.mac}
+    <div class="sensor-item" data-mac={s.mac}>
+      <i class="sensor-dot" style:background={palette[s.position % palette.length]}></i>
+      <input
+        class="name"
+        type="text"
+        aria-label={'Name ' + s.mac}
+        placeholder={s.mac}
+        maxlength="80"
+        bind:value={s.name}
+      />
+      <span class="seen" class:online={status === 'Online'} class:offline={status === 'Offline'}>
+        {#if record}
+          <time
+            datetime={new Date(record.last * 1000).toISOString()}
+            title={new Date(record.last * 1000).toLocaleString()}
+          >
+            {status === 'Online' ? 'Online' : age(record.last, now)}
+          </time>
+        {:else}No data{/if}
+      </span>
+      <select
+        aria-label={'Role ' + s.mac}
+        value={s.role ?? ''}
+        onchange={(e) => (s.role = e.currentTarget.value as '' | 'outdoor' | 'indoor')}
+      >
+        <option value="">No role</option>
+        <option value="indoor">Indoor</option>
+        <option value="outdoor">Outdoor</option>
+      </select>
+      <select
+        aria-label={'Visibility ' + s.mac}
+        value={s.hidden ? 'hidden' : s.pinned ? 'always' : 'active'}
+        onchange={(e) => {
+          s.hidden = e.currentTarget.value === 'hidden'
+          s.pinned = e.currentTarget.value === 'always'
+        }}
+      >
+        <option value="active">Show</option>
+        <option value="always">Always show</option>
+        <option value="hidden">Hide</option>
+      </select>
+      <button
+        type="button"
+        class="icon"
+        aria-label={'Edit ' + s.mac}
+        aria-expanded={open}
+        onclick={() => (editingMac = open ? null : s.mac)}
+      >
+        <ChevronDown size={18} />
+      </button>
+      {#if open}
+        <div class="editor">
+          <label>
+            Location
+            <select aria-label={'Location ' + s.mac} bind:value={s.location_type}>
+              {#each locationPresets as preset}
+                <option value={preset.value}>{preset.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            Movement
+            <select
+              aria-label={'Movement ' + s.mac}
+              value={s.movement_expected == null ? '' : String(s.movement_expected)}
+              onchange={(e) => {
+                const v = e.currentTarget.value
+                s.movement_expected = v ? v === 'true' : null
+              }}
+            >
+              <option value="">Unknown</option>
+              <option value="false">Stays put</option>
+              <option value="true">Moves often</option>
+            </select>
+          </label>
+          {@render range(s, 'temp', 'Normal temperature (°C)', -100, 100, '0.1')}
+          {@render range(s, 'humidity', 'Normal humidity (%)', 0, 100, '1')}
+          <label class="wide">
+            Notes for AI analysis
+            <textarea aria-label={'Notes ' + s.mac} rows="2" maxlength="500" bind:value={s.description}
+            ></textarea>
+          </label>
+          <div class="wide foot">
+            <span>
+              {#if s.name}{s.mac} ·{/if}
+              {(record?.samples ?? 0).toLocaleString()}
+              {record?.samples === 1 ? 'reading' : 'readings'}
+            </span>
+            {#if filter === 'All' && list.length > 1}
+              <button
+                type="button"
+                class="icon"
+                aria-label={'Move ' + s.mac + ' up'}
+                disabled={!position}
+                onclick={() => move(i, list[position - 1].index)}
+              >
+                <ArrowUp size={17} />
+              </button>
+              <button
+                type="button"
+                class="icon"
+                aria-label={'Move ' + s.mac + ' down'}
+                disabled={position === list.length - 1}
+                onclick={() => move(i, list[position + 1].index)}
+              >
+                <ArrowDown size={17} />
+              </button>
+            {/if}
+            {#if !record?.samples}
+              <button
+                type="button"
+                class="link"
+                disabled={busy}
+                onclick={() => action(() => forget(s.mac))}
+              >
+                Forget
+              </button>
+            {:else if !s.hidden}
+              <button type="button" class="link" onclick={() => openHistory(s.mac)}> History </button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/each}
+{/snippet}
 
 <div class="heading">
   {#if overview.csrf}
@@ -326,139 +501,20 @@
             {/each}
           </select>
         {/if}
-        {#each rows.filter( (row) => matches(row, filter) ) as { sensor: s, index: i, record, status } (s.mac)}
-          {@const open = editingMac === s.mac}
-          <div class="sensor-item" data-mac={s.mac}>
-            <i class="sensor-dot" style:background={palette[s.position % palette.length]}></i>
-            <input
-              class="name"
-              type="text"
-              aria-label={'Name ' + s.mac}
-              placeholder={s.mac}
-              maxlength="80"
-              bind:value={s.name}
-            />
-            <span class="seen" class:online={status === 'Online'} class:offline={status === 'Offline'}>
-              {#if record}
-                <time
-                  datetime={new Date(record.last * 1000).toISOString()}
-                  title={new Date(record.last * 1000).toLocaleString()}
-                >
-                  {status === 'Online' ? 'Online' : age(record.last, now)}
-                </time>
-              {:else}No data{/if}
-            </span>
-            <select
-              aria-label={'Role ' + s.mac}
-              value={s.role ?? ''}
-              onchange={(e) => (s.role = e.currentTarget.value as '' | 'outdoor' | 'indoor')}
-            >
-              <option value="">No role</option>
-              <option value="indoor">Indoor</option>
-              <option value="outdoor">Outdoor</option>
-            </select>
-            <select
-              aria-label={'Visibility ' + s.mac}
-              value={s.hidden ? 'hidden' : s.pinned ? 'always' : 'active'}
-              onchange={(e) => {
-                s.hidden = e.currentTarget.value === 'hidden'
-                s.pinned = e.currentTarget.value === 'always'
-              }}
-            >
-              <option value="active">Show if active</option>
-              <option value="always">Always show</option>
-              <option value="hidden">Hide</option>
-            </select>
-            <button
-              type="button"
-              class="icon"
-              aria-label={'Edit ' + s.mac}
-              aria-expanded={open}
-              onclick={() => (editingMac = open ? null : s.mac)}
-            >
-              <ChevronDown size={18} />
-            </button>
-            {#if open}
-              <div class="editor">
-                <label>
-                  Location
-                  <select aria-label={'Location ' + s.mac} bind:value={s.location_type}>
-                    {#each locationPresets as preset}
-                      <option value={preset.value}>{preset.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
-                  Movement
-                  <select
-                    aria-label={'Movement ' + s.mac}
-                    value={s.movement_expected == null ? '' : String(s.movement_expected)}
-                    onchange={(e) => {
-                      const v = e.currentTarget.value
-                      s.movement_expected = v ? v === 'true' : null
-                    }}
-                  >
-                    <option value="">Unknown</option>
-                    <option value="false">Stays put</option>
-                    <option value="true">Moves often</option>
-                  </select>
-                </label>
-                {@render range(s, 'temp', 'Normal temperature (°C)', -100, 100, '0.1')}
-                {@render range(s, 'humidity', 'Normal humidity (%)', 0, 100, '1')}
-                <label class="wide">
-                  Notes for AI analysis
-                  <textarea
-                    aria-label={'Notes ' + s.mac}
-                    rows="2"
-                    maxlength="500"
-                    bind:value={s.description}></textarea>
-                </label>
-                <div class="wide foot">
-                  <span>
-                    {#if s.name}{s.mac} ·{/if}
-                    {(record?.samples ?? 0).toLocaleString()}
-                    {record?.samples === 1 ? 'reading' : 'readings'}
-                  </span>
-                  {#if filter === 'All' && rows.length > 1}
-                    <button
-                      type="button"
-                      class="icon"
-                      aria-label={'Move ' + s.mac + ' up'}
-                      disabled={i === 0}
-                      onclick={() => move(i, -1)}
-                    >
-                      <ArrowUp size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      class="icon"
-                      aria-label={'Move ' + s.mac + ' down'}
-                      disabled={i === rows.length - 1}
-                      onclick={() => move(i, 1)}
-                    >
-                      <ArrowDown size={17} />
-                    </button>
-                  {/if}
-                  {#if !record?.samples}
-                    <button
-                      type="button"
-                      class="link"
-                      disabled={busy}
-                      onclick={() => action(() => forget(s.mac))}
-                    >
-                      Forget
-                    </button>
-                  {:else if !s.hidden}
-                    <button type="button" class="link" onclick={() => openHistory(s.mac)}>
-                      History
-                    </button>
-                  {/if}
-                </div>
-              </div>
-            {/if}
-          </div>
-        {:else}<p>No sensors yet</p>
+        {#each sections as section (section.mac)}
+          {#if section.name}
+            <details class="gateway" open>
+              <summary>
+                <ChevronDown size={18} /><strong>{section.name}</strong>
+                <span>{section.rows.length}</span>
+              </summary>
+              {@render sensorList(section.rows)}
+            </details>
+          {:else}
+            {@render sensorList(section.rows)}
+          {/if}
         {/each}
+        {#if !rows.length}<p>No sensors yet</p>{/if}
       </section>
       <section class="panel settings">
         <div class="fields">
@@ -467,24 +523,18 @@
             <input type="number" min="0" max="31536000" required bind:value={admin.settings.stale} />
           </label>
           <label>
-            <span>Inactive after (hours)<small>Moves to its own tab on Overview</small></span>
+            Inactive after (days)
             <input
               type="number"
-              min={Math.floor(admin.settings.stale / 3600) + 1}
-              max="87599"
+              min={Math.floor(admin.settings.stale / 86400) + 1}
+              max="3650"
               required
-              bind:value={admin.settings.inactive_hours}
+              bind:value={admin.settings.inactive_days}
             />
           </label>
           <label>
-            <span>Archived after (days)<small>Only in Explore and Settings</small></span>
-            <input
-              type="number"
-              min={Math.floor(admin.settings.inactive_hours / 24) + 1}
-              max="3650"
-              required
-              bind:value={admin.settings.archive_days}
-            />
+            Hide inactive sensors on Overview
+            <input type="checkbox" bind:checked={admin.settings.hide_inactive} />
           </label>
         </div>
       </section>
@@ -554,8 +604,16 @@
             {#each admin.settings.gateways as mac (mac)}
               {@const status = gatewayMap.get(mac)}
               <li>
-                <strong>{mac}</strong>
-                <span>
+                <input
+                  class="name"
+                  type="text"
+                  aria-label={'Name gateway ' + mac}
+                  placeholder={gatewayLabel(mac)}
+                  maxlength="80"
+                  bind:value={admin.settings.gateway_names[mac]}
+                />
+                <span class="mac">{mac}</span>
+                <span class="seen">
                   {status?.lastPost ? age(status.lastPost, now) : status ? 'No data' : 'Not saved'}
                   {#if status?.lastAuthorization}· sends authorization{/if}
                 </span>
@@ -870,21 +928,41 @@
     margin: 0;
   }
   .gateways li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) minmax(0, auto) minmax(0, auto) auto;
     align-items: center;
-    flex-wrap: wrap;
     gap: 2px 14px;
     padding: 6px 0;
     border-bottom: 1px solid var(--grid);
   }
-  .gateways strong {
-    font-weight: 540;
-    overflow-wrap: anywhere;
-  }
-  .gateways span {
+  .mac {
     color: var(--muted);
     font-size: 13px;
-    margin-left: auto;
+    overflow-wrap: anywhere;
+  }
+  .gateway summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    border-top: 1px solid var(--grid);
+    cursor: pointer;
+    list-style: none;
+  }
+  .gateway summary::-webkit-details-marker {
+    display: none;
+  }
+  .gateway strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gateway span {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .gateway:not([open]) summary :global(svg) {
+    transform: rotate(-90deg);
   }
   .gateway-add {
     display: flex;
@@ -948,6 +1026,15 @@
     }
   }
   @media (max-width: 560px) {
+    .gateways li {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      padding-bottom: 10px;
+    }
+    .gateways .mac {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      padding-left: 14px;
+    }
     .heading {
       gap: 4px;
     }

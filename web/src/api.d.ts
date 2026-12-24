@@ -1461,6 +1461,8 @@ export interface components {
             hidden: boolean;
             latest: components["schemas"]["Point"] | null;
             pinned: boolean;
+            /** @description ID of the gateway in the overview, or 0 when unknown. */
+            gateway: number;
             /** @enum {string} */
             role?: "" | "outdoor" | "indoor";
         };
@@ -1471,8 +1473,15 @@ export interface components {
             csrf: string;
             ai: boolean;
             now: number;
-            inactive_hours: number;
-            archive_days: number;
+            /** @description Days without readings before a sensor counts as inactive. */
+            inactive_days: number;
+            /** @description Leave inactive sensors out of Overview unless they are pinned. */
+            hide_inactive: boolean;
+            /** @description Gateways with visible sensors. Addresses are left out. */
+            gateways: {
+                id: number;
+                name: string;
+            }[];
         };
         GatewayStatus: {
             mac: string;
@@ -1481,6 +1490,10 @@ export interface components {
         };
         Settings: {
             gateways: string[];
+            /** @description Names by gateway address. When saving, missing addresses keep their name. */
+            gateway_names: {
+                [key: string]: string;
+            };
             retention: number;
             record_on_change: boolean;
             max_interval_seconds: number;
@@ -1499,8 +1512,8 @@ export interface components {
             model: string;
             effort: string;
             sensors: components["schemas"]["SensorConfig"][];
-            inactive_hours: number;
-            archive_days: number;
+            inactive_days: number;
+            hide_inactive: boolean;
             auto_save_analyses?: boolean;
             analysis_retention?: number;
         };
@@ -1838,6 +1851,8 @@ export interface components {
             first: number;
             last: number;
             samples: number;
+            /** @description Address of the gateway that reports the sensor, blank when unknown. */
+            gateway: string;
         };
         GatewayReading: {
             id: string;

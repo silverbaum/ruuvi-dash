@@ -4,7 +4,7 @@ SELECT * FROM config WHERE id=1;
 -- name: Configure :exec
 UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
     temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
-    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=?,
+    stale=?, inactive_days=?, hide_inactive=?, site=?, model=?, effort=?,
     auto_save_analyses=?, analysis_retention=? WHERE id=1;
 
 -- name: Recording :one
@@ -22,10 +22,13 @@ ON CONFLICT(mac) DO UPDATE SET
     last_authorization=excluded.last_authorization;
 
 -- name: Gateways :many
-SELECT mac, last_post, last_authorization FROM gateways ORDER BY mac;
+SELECT mac, last_post, last_authorization, name FROM gateways ORDER BY mac;
 
 -- name: AddGateway :exec
 INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING;
+
+-- name: NameGateway :exec
+UPDATE gateways SET name=? WHERE mac=?;
 
 -- name: DeleteGateway :exec
 DELETE FROM gateways WHERE mac=?;
@@ -33,6 +36,15 @@ DELETE FROM gateways WHERE mac=?;
 -- name: Register :exec
 INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))
 ON CONFLICT(mac) DO NOTHING;
+
+-- name: AssignGateway :exec
+-- A sensor heard by several gateways stays with one until that one goes quiet.
+UPDATE sensors SET gateway=sqlc.arg(gateway), gateway_seen=sqlc.arg(now)
+WHERE sensors.mac=sqlc.arg(mac) AND (
+    sensors.gateway=sqlc.arg(gateway)
+    OR sensors.gateway_seen < sqlc.arg(now) - (SELECT max(stale, 600) FROM config)
+    OR NOT EXISTS (SELECT 1 FROM gateways WHERE gateways.mac=sensors.gateway)
+);
 
 -- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
@@ -82,7 +94,8 @@ SELECT CAST(COALESCE(sum(samples),0) AS INTEGER) AS samples,
 FROM sensor_activity;
 
 -- name: Activity :many
-SELECT * FROM sensor_activity ORDER BY mac;
+SELECT a.mac, a.first, a.last, a.samples, s.gateway
+FROM sensor_activity a JOIN sensors s ON s.mac=a.mac ORDER BY a.mac;
 
 -- name: ForgetSensor :execrows
 DELETE FROM sensors WHERE mac=? AND NOT EXISTS (SELECT 1 FROM readings WHERE readings.mac=sensors.mac);

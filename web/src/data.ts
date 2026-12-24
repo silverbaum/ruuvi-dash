@@ -42,26 +42,23 @@ export function frameTime(t: number) {
   const seconds = String(Math.floor(t % 60)).padStart(2, '0')
   return localDate(t) + ' · ' + localTime(t) + ':' + seconds
 }
-type Lifecycle = Pick<Schema['Overview'], 'stale' | 'inactive_hours' | 'archive_days'>
+type Lifecycle = Pick<Schema['Overview'], 'stale' | 'inactive_days'>
 export function sensorStatus(time: number | undefined, now: number, config: Lifecycle) {
-  if (time == null) return 'Archived'
-  const elapsed = now - time
-  if (elapsed >= config.archive_days * 86400) return 'Archived'
-  if (elapsed >= config.inactive_hours * 3600) return 'Inactive'
-  if (elapsed > config.stale) return 'Offline'
-  return 'Online'
+  if (time == null || now - time >= config.inactive_days * 86400) return 'Inactive'
+  return now - time > config.stale ? 'Offline' : 'Online'
 }
-export function sensorGroups(sensors: Sensor[], now: number, config: Lifecycle) {
-  const recent: Sensor[] = []
-  const inactive: Sensor[] = []
-  for (const sensor of sensors) {
-    if (sensor.hidden) continue
-    const status = sensorStatus(sensor.latest?.time, now, config)
-    if (sensor.pinned || status === 'Online' || status === 'Offline') recent.push(sensor)
-    else if (status === 'Inactive') inactive.push(sensor)
-  }
-  return { recent, inactive }
+export function shownSensors(
+  sensors: Sensor[],
+  now: number,
+  config: Lifecycle & Pick<Schema['Overview'], 'hide_inactive'>,
+) {
+  return sensors.filter(
+    (s) =>
+      !s.hidden &&
+      (s.pinned || !config.hide_inactive || sensorStatus(s.latest?.time, now, config) !== 'Inactive'),
+  )
 }
+export const gatewayName = (name: string | undefined, id: number) => name || 'Gateway ' + id
 export function age(t: number, now: number) {
   const elapsed = Math.max(0, now - t)
   if (elapsed < 60) return 'Just now'
@@ -175,7 +172,16 @@ export function preview(start: number, end: number, metric: Metric, anchor = end
     })
     series[mac] = data
     const role: '' | 'outdoor' | 'indoor' = i === 2 ? 'outdoor' : 'indoor'
-    return { mac, name, position: i, hidden: false, pinned: false, role, latest: data.at(-1)! }
+    return {
+      mac,
+      name,
+      position: i,
+      hidden: false,
+      pinned: false,
+      role,
+      gateway: 0,
+      latest: data.at(-1)!,
+    }
   })
   return { sensors, series }
 }

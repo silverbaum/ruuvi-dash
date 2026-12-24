@@ -260,8 +260,10 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 
 type settings struct {
 	db.ConfigureParams
-	Gateways []string       `json:"gateways"`
-	Sensors  []sensorConfig `json:"sensors"`
+	Gateways []string `json:"gateways"`
+	// Names by gateway address. Missing addresses keep their name.
+	GatewayNames map[string]string `json:"gateway_names"`
+	Sensors      []sensorConfig    `json:"sensors"`
 }
 
 type gatewayStatus struct {
@@ -273,7 +275,7 @@ type gatewayStatus struct {
 func editableConfig(c db.Config) db.ConfigureParams {
 	return db.ConfigureParams{
 		Retention: c.Retention, Stale: c.Stale,
-		InactiveHours: c.InactiveHours, ArchiveDays: c.ArchiveDays,
+		InactiveDays: c.InactiveDays, HideInactive: c.HideInactive,
 		Site: c.Site, Model: c.Model, Effort: c.Effort,
 		RecordIntervalSeconds: c.RecordIntervalSeconds, RecordOnChange: c.RecordOnChange,
 		MaxIntervalSeconds: c.MaxIntervalSeconds, TemperatureChange: c.TemperatureChange,
@@ -319,8 +321,10 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	allowed := make([]string, len(gateways))
 	status := make([]gatewayStatus, len(gateways))
+	names := make(map[string]string, len(gateways))
 	for i, g := range gateways {
 		allowed[i] = g.Mac
+		names[g.Mac] = g.Name
 		var lastAuth *bool
 		if g.LastAuthorization.Valid {
 			v := g.LastAuthorization.Bool
@@ -332,7 +336,7 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	for i, s := range sensors {
 		sensorConfigs[i] = toSensorConfig(s)
 	}
-	cfg := settings{editableConfig(c), allowed, sensorConfigs}
+	cfg := settings{editableConfig(c), allowed, names, sensorConfigs}
 	return respond(w, map[string]any{
 		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
 		"gatewayAuthRequired": a.gatewayAuthorization != "", "reportCount": reportCount,
@@ -361,6 +365,7 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	var x settings
 	x.RecordIntervalSeconds = -1
 	x.AutoSaveAnalyses = currentCfg.AutoSaveAnalyses
+	x.HideInactive = currentCfg.HideInactive
 	x.AnalysisRetention = currentCfg.AnalysisRetention
 	if err := decode(r, &x); err != nil {
 		return err
@@ -383,9 +388,8 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {
 		return problem{400, "Check the settings and try again"}
 	}
-	if x.InactiveHours <= x.Stale/3600 || x.InactiveHours >= 3650*24 ||
-		x.ArchiveDays <= x.InactiveHours/24 || x.ArchiveDays > 3650 {
-		return problem{400, "Choose increasing intervals for offline, inactive and archived sensors"}
+	if x.InactiveDays <= x.Stale/86400 || x.InactiveDays > 3650 {
+		return problem{400, "Sensors must go offline before they turn inactive"}
 	}
 	switch x.Effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
@@ -418,6 +422,19 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	}
 	for _, mac := range gateways {
 		if err = q.AddGateway(ctx, mac); err != nil {
+			return err
+		}
+	}
+	for raw, name := range x.GatewayNames {
+		mac := normalizeGateway(raw)
+		if !wanted[mac] {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if utf8.RuneCountInString(name) > 80 {
+			return problem{400, "Gateway name too long"}
+		}
+		if err = q.NameGateway(ctx, db.NameGatewayParams{Name: name, Mac: mac}); err != nil {
 			return err
 		}
 	}

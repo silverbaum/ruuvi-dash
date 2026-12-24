@@ -232,6 +232,11 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 	return respond(w, result)
 }
 
+type overviewGateway struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 func (a *app) overview(w http.ResponseWriter, r *http.Request) error {
 	sensors, err := a.list(r.Context(), false)
 	if err != nil {
@@ -241,8 +246,26 @@ func (a *app) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	known, err := a.Gateways(r.Context())
+	if err != nil {
+		return err
+	}
+	// List only gateways with visible sensors, so hidden ones leave no trace.
+	gateways := []overviewGateway{}
+	for i, g := range known {
+		used := false
+		for j := range sensors {
+			if sensors[j].gatewayMac == g.Mac {
+				sensors[j].Gateway = i + 1
+				used = true
+			}
+		}
+		if used {
+			gateways = append(gateways, overviewGateway{ID: i + 1, Name: g.Name})
+		}
+	}
 	return respond(w, map[string]any{
-		"inactive_hours": c.InactiveHours, "archive_days": c.ArchiveDays,
+		"inactive_days": c.InactiveDays, "hide_inactive": c.HideInactive, "gateways": gateways,
 		"sensors": sensors, "stale": c.Stale, "now": time.Now().Unix(),
 		"enabled": a.password != "", "csrf": a.session(r), "ai": a.apiKey != "" && a.password != "",
 	})

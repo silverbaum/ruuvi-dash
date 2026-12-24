@@ -19,7 +19,8 @@
     api,
     label,
     preview,
-    sensorGroups,
+    shownSensors,
+    gatewayName,
     palette,
     nowSeconds,
     type Schema,
@@ -75,17 +76,19 @@
   let sparks = $state<Series>({})
   let data = $derived(demo ? preview(now - 86400, now, 'temperature') : null)
   let allSensors = $derived(data?.sensors ?? overview?.sensors ?? [])
-  let groups = $derived(
-    overview ? sensorGroups(allSensors, now, overview) : { recent: [], inactive: [] },
-  )
-  let inactive = $state(false)
-  let available = $state.raw<Set<string>>(new Set())
-  let showingInactive = $derived(page === 0 && inactive && groups.inactive.length > 0)
-  let sensors = $derived(showingInactive ? groups.inactive : groups.recent)
-  let directory = $derived(page === 1 ? allSensors.filter((s) => available.has(s.mac)) : sensors)
-  $effect(() => {
-    if (!groups.inactive.length) inactive = false
+  let shown = $derived(overview ? shownSensors(allSensors, now, overview) : [])
+  // Tabs only help when at least two gateways have something to show.
+  let gateways = $derived.by(() => {
+    const used = demo
+      ? []
+      : (overview?.gateways ?? []).filter((g) => shown.some((s) => s.gateway === g.id))
+    return used.length > 1 ? [{ id: 0, name: 'All' }, ...used] : []
   })
+  let picked = $state(0)
+  let gateway = $derived(gateways.some((g) => g.id === picked) ? picked : 0)
+  let available = $state.raw<Set<string>>(new Set())
+  let sensors = $derived(page || !gateway ? shown : shown.filter((s) => s.gateway === gateway))
+  let directory = $derived(page === 1 ? allSensors.filter((s) => available.has(s.mac)) : sensors)
   let sessionChannel: BroadcastChannel | undefined
   let resetting = false
   function resetSession() {
@@ -106,18 +109,25 @@
     resetSession()
   }
   function switchTab(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const last = gateways.length - 1
+    const at = gateways.findIndex((g) => g.id === gateway)
+    const next = {
+      ArrowLeft: at ? at - 1 : last,
+      ArrowRight: at === last ? 0 : at + 1,
+      Home: 0,
+      End: last,
+    }[event.key]
+    if (next == null) return
     event.preventDefault()
-    inactive = event.key === 'End' || (event.key !== 'Home' && !inactive)
+    picked = gateways[next].id
     const tabs = event.currentTarget as HTMLElement
-    tabs.querySelectorAll('button')[Number(inactive)].focus()
+    tabs.querySelectorAll('button')[next].focus()
   }
   let end = $derived(demo ? now : (overview?.now ?? now))
   function go(index: number, mac = '') {
     if (index === 2 && !signedIn) {
       index = 3
     }
-    if (index === 0) inactive = false
     if (index !== 1) deepLink = null
     focus = mac
     page = index
@@ -379,29 +389,21 @@
     {:else}
       <div class="heading">
         <div>
-          {#if !page && groups.inactive.length}
+          {#if !page && gateways.length}
             <h1 class="sr-only">Overview</h1>
-            <div class="tabs" role="tablist" tabindex="-1" aria-label="Overview" onkeydown={switchTab}>
-              <button
-                role="tab"
-                id="recent"
-                aria-controls="overview-panel"
-                tabindex={showingInactive ? -1 : 0}
-                aria-selected={!showingInactive}
-                onclick={() => (inactive = false)}
-              >
-                Live
-              </button>
-              <button
-                role="tab"
-                id="inactive"
-                aria-controls="overview-panel"
-                tabindex={showingInactive ? 0 : -1}
-                aria-selected={showingInactive}
-                onclick={() => (inactive = true)}
-              >
-                Inactive <span>{groups.inactive.length}</span>
-              </button>
+            <div class="tabs" role="tablist" tabindex="-1" aria-label="Gateways" onkeydown={switchTab}>
+              {#each gateways as g (g.id)}
+                <button
+                  role="tab"
+                  id={'gateway-' + g.id}
+                  aria-controls="overview-panel"
+                  tabindex={g.id === gateway ? 0 : -1}
+                  aria-selected={g.id === gateway}
+                  onclick={() => (picked = g.id)}
+                >
+                  {gatewayName(g.name, g.id)}
+                </button>
+              {/each}
             </div>
           {:else}
             <h1>{allPages[page].name}</h1>
@@ -421,7 +423,7 @@
             </p>
           {/if}
         </div>
-        {#if !page && !showingInactive && overview?.enabled && overview.ai && !demo}<Analysis
+        {#if !page && !gateway && overview?.enabled && overview.ai && !demo}<Analysis
             csrf={overview.csrf}
             bind:insight={overviewInsight}
             bind:open={overviewAnalysisOpen}
@@ -449,12 +451,8 @@
       {:else}
         <div
           id="overview-panel"
-          role={!page && groups.inactive.length ? 'tabpanel' : undefined}
-          aria-labelledby={!page && groups.inactive.length
-            ? showingInactive
-              ? 'inactive'
-              : 'recent'
-            : undefined}
+          role={!page && gateways.length ? 'tabpanel' : undefined}
+          aria-labelledby={!page && gateways.length ? 'gateway-' + gateway : undefined}
         >
           {#if !page && !sensors.length}
             <div class="empty panel">
@@ -481,7 +479,6 @@
               {sparks}
               sensors={page === 1 ? allSensors : sensors}
               bind:available
-              inactive={showingInactive}
               {focus}
               {demo}
               {end}
@@ -493,7 +490,7 @@
             />
             {#if !page}
               <Acceleration {sensors} {now} stale={overview.stale} />
-              {#if !showingInactive && activeEnergy}
+              {#if !gateway && activeEnergy}
                 <div class="panel electricity">
                   <BurnRate energy={activeEnergy} />
                   <EnergyForecast energy={activeEnergy} />

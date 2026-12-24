@@ -49,7 +49,7 @@ The gateway can post decoded JSON to `/request` over HTTP or HTTPS from any IP, 
 2. Enter the endpoint, for example `http://<server-ip>:5000/request` or `https://dashboard.example.com/request`. For an existing HTTP gateway, keep its port mapping and forward the POST directly without a redirect.
 3. Enable **decoded JSON** and save. Sensors appear in **Overview** when the first readings arrive.
 
-Ruuvi Dash pairs the first valid gateway if the allowed list is empty. Set `RUUVIDASH_GATEWAY` before first startup or manage the list in **Settings → Gateways**. A MAC address alone cannot authenticate a sender.
+Ruuvi Dash pairs the first valid gateway if the allowed list is empty. Set `RUUVIDASH_GATEWAY` before first startup or manage and name gateways in **Settings → Gateways**. With two or more, Overview gets a tab for each. A MAC address alone cannot authenticate a sender.
 
 Leave `RUUVIDASH_GATEWAY_AUTHORIZATION` blank if the gateway sends no credential. When configured, the full `Authorization` header must match exactly, for example `Bearer your-token`. Use HTTPS to protect readings and credentials.
 

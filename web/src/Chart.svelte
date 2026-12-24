@@ -34,7 +34,6 @@
   let {
     sensors,
     available = $bindable(),
-    inactive,
     sparks,
     explore,
     demo,
@@ -47,7 +46,6 @@
   }: {
     sensors: Sensor[]
     available: Set<string>
-    inactive: boolean
     sparks: Series
     explore: boolean
     demo: boolean
@@ -103,19 +101,6 @@
   let duration = $derived(finish - start)
   let displayed = $derived(explore ? sensors.filter((s) => available.has(s.mac)) : sensors)
   let active = $derived(displayed.filter((s) => !muted.includes(s.mac)))
-  let wasInactive = false
-  let previousHours = 24
-  $effect(() => {
-    if (wasInactive === inactive) return
-    wasInactive = inactive
-    if (inactive) {
-      previousHours = hours
-      hours = sensors.some((s) => s.latest && end - s.latest.time >= 7 * 86400) ? 720 : 168
-    } else if (!explore) {
-      hours = previousHours
-    }
-    muted = []
-  })
   const ranges = [1, 6, 24, 168, 720]
   const rangeName = (h: number) => (h <= 24 ? h + 'h' : h / 24 + 'd')
   let lastDeepLink: ExploreDeepLink | null = null

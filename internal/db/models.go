@@ -56,8 +56,7 @@ type Config struct {
 	Model                 string       `json:"model"`
 	Effort                string       `json:"effort"`
 	Secret                []byte       `json:"secret"`
-	InactiveHours         int64        `json:"inactive_hours"`
-	ArchiveDays           int64        `json:"archive_days"`
+	InactiveDays          int64        `json:"inactive_days"`
 	LastAuthorization     sql.NullBool `json:"last_authorization"`
 	RecordIntervalSeconds int64        `json:"record_interval_seconds"`
 	RecordOnChange        bool         `json:"record_on_change"`
@@ -68,6 +67,7 @@ type Config struct {
 	AccelerationChange    float64      `json:"acceleration_change"`
 	AutoSaveAnalyses      bool         `json:"auto_save_analyses"`
 	AnalysisRetention     int64        `json:"analysis_retention"`
+	HideInactive          bool         `json:"hide_inactive"`
 }
 
 type EnergyConfig struct {
@@ -130,6 +130,7 @@ type Gateway struct {
 	Mac               string       `json:"mac"`
 	LastPost          int64        `json:"last_post"`
 	LastAuthorization sql.NullBool `json:"last_authorization"`
+	Name              string       `json:"name"`
 }
 
 type MeterImport struct {
@@ -181,6 +182,8 @@ type Sensor struct {
 	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
 	MovementExpected sql.NullBool    `json:"movement_expected"`
 	Role             string          `json:"role"`
+	Gateway          string          `json:"gateway"`
+	GatewaySeen      int64           `json:"gateway_seen"`
 }
 
 type SensorActivity struct {

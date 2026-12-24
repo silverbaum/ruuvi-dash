@@ -2,6 +2,14 @@
 
 How the numbers in Ruuvi Dash are worked out, and what a meter file must contain.
 
+## Gateways and inactive sensors
+
+When at least two gateways have sensors to show, Overview has a tab for each gateway and Settings groups sensors by gateway. Name gateways under **Settings → Gateways**. Unnamed ones are numbered. Names are as public as sensor names, and addresses appear only in Settings.
+
+A sensor belongs to the gateway that reports it. If several gateways hear the same sensor, it stays with one until that gateway has missed it for the offline time (at least 10 minutes). After an upgrade with several gateways, sensors are assigned as their next readings arrive.
+
+A sensor is offline after the time set under **Settings → Sensors**, and inactive after 7 days by default. **Hide inactive sensors on Overview** leaves those out, except ones set to **Always show**. Explore always keeps their history.
+
 ## Events in Explore
 
 - **Temperature drop**: at least 2 °C within 10 minutes.

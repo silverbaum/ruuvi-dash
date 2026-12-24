@@ -1496,7 +1496,8 @@
           "position",
           "hidden",
           "latest",
-          "pinned"
+          "pinned",
+          "gateway"
         ],
         "properties": {
           "mac": {
@@ -1522,6 +1523,10 @@
           "pinned": {
             "type": "boolean"
           },
+          "gateway": {
+            "type": "integer",
+            "description": "ID of the gateway in the overview, or 0 when unknown."
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -1541,8 +1546,9 @@
           "csrf",
           "ai",
           "now",
-          "inactive_hours",
-          "archive_days"
+          "inactive_days",
+          "hide_inactive",
+          "gateways"
         ],
         "properties": {
           "sensors": {
@@ -1566,11 +1572,32 @@
           "now": {
             "type": "integer"
           },
-          "inactive_hours": {
-            "type": "integer"
+          "inactive_days": {
+            "type": "integer",
+            "description": "Days without readings before a sensor counts as inactive."
           },
-          "archive_days": {
-            "type": "integer"
+          "hide_inactive": {
+            "type": "boolean",
+            "description": "Leave inactive sensors out of Overview unless they are pinned."
+          },
+          "gateways": {
+            "type": "array",
+            "description": "Gateways with visible sensors. Addresses are left out.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -1598,6 +1625,7 @@
         "type": "object",
         "required": [
           "gateways",
+          "gateway_names",
           "retention",
           "record_interval_seconds",
           "record_on_change",
@@ -1611,14 +1639,22 @@
           "model",
           "effort",
           "sensors",
-          "inactive_hours",
-          "archive_days"
+          "inactive_days",
+          "hide_inactive"
         ],
         "properties": {
           "gateways": {
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "gateway_names": {
+            "type": "object",
+            "description": "Names by gateway address. When saving, missing addresses keep their name.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 80
             }
           },
           "retention": {
@@ -1676,11 +1712,11 @@
               "$ref": "#/components/schemas/SensorConfig"
             }
           },
-          "inactive_hours": {
+          "inactive_days": {
             "type": "integer"
           },
-          "archive_days": {
-            "type": "integer"
+          "hide_inactive": {
+            "type": "boolean"
           },
           "auto_save_analyses": {
             "type": "boolean"
@@ -3048,7 +3084,8 @@
           "mac",
           "first",
           "last",
-          "samples"
+          "samples",
+          "gateway"
         ],
         "properties": {
           "mac": {
@@ -3062,6 +3099,10 @@
           },
           "samples": {
             "type": "integer"
+          },
+          "gateway": {
+            "type": "string",
+            "description": "Address of the gateway that reports the sensor, blank when unknown."
           }
         }
       },
