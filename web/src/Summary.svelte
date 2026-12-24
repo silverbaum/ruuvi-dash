@@ -2,6 +2,7 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { format, label, palette, units, type Sensor, type Metric, type Schema } from './data'
+  import { stamp } from './explore'
   type Range = Omit<Schema['Distribution'], 'sd'> | null | undefined
   let {
     active,
@@ -22,9 +23,35 @@
     const text = format(Math.abs(v - old), metric)
     return Number(text) === 0 ? '±0' : (v > old ? '+' : '−') + text
   }
+
+  const tipWidth = 236
+  let section = $state<HTMLElement>()
+  let tip = $state<{ mac: string; left: number; top: number; below: boolean }>()
+  let shown = $derived(active.find((s) => s.mac === tip?.mac))
+  function show(s: Sensor, row: Element) {
+    const box = section!.getBoundingClientRect()
+    const pin = row.querySelector('.pin')!.getBoundingClientRect()
+    const below = pin.y < (previous(s) ? 320 : 210)
+    tip = {
+      mac: s.mac,
+      left: Math.max(0, Math.min(box.width - tipWidth, pin.x + pin.width / 2 - box.x - tipWidth / 2)),
+      top: below ? pin.bottom - box.y + 8 : pin.y - box.y - 8,
+      below,
+    }
+  }
+  const hide = (s: Sensor) => {
+    if (tip?.mac === s.mac) tip = undefined
+  }
 </script>
 
-<section class="summary" aria-label="Range summary">
+<svelte:window
+  onkeydown={(e) => e.key === 'Escape' && (tip = undefined)}
+  onpointerdown={(e) => {
+    if (!(e.target as Element).closest('.track')) tip = undefined
+  }}
+/>
+
+<section class="summary" aria-label="Range summary" bind:this={section}>
   <div class="panel table-wrap">
     <table>
       <thead>
@@ -46,22 +73,29 @@
           {@const st = summary(s)}
           {@const old = previous(s)}
           {#if st}
-            <tr style:--series={palette[s.position % palette.length]}>
+            <tr
+              style:--series={palette[s.position % palette.length]}
+              onpointerenter={(e) => e.pointerType === 'mouse' && show(s, e.currentTarget)}
+              onpointerleave={(e) => e.pointerType === 'mouse' && hide(s)}
+            >
               <th scope="row"><i></i>{label(s)}</th>
               <td class="axis-cell">
-                <div class="track" aria-hidden="true">
-                  <div
-                    class="spread"
-                    style:left={100 - y(st.low) + '%'}
-                    style:right={y(st.high) + '%'}
-                  ></div>
-                  <div class="pin" style:left={100 - y(st.mean) + '%'}></div>
-                </div>
+                <button
+                  type="button"
+                  class="track"
+                  aria-label={'Highs and lows, ' + label(s)}
+                  aria-describedby={shown === s ? 'summary-tip' : undefined}
+                  onfocus={(e) => show(s, e.currentTarget)}
+                  onclick={(e) => show(s, e.currentTarget)}
+                  onblur={() => hide(s)}
+                >
+                  <span class="spread" style:left={100 - y(st.low) + '%'} style:right={y(st.high) + '%'}
+                  ></span>
+                  <span class="pin" style:left={100 - y(st.mean) + '%'}></span>
+                </button>
               </td>
               {#each [[st.low, old?.low], [st.mean, old?.mean], [st.high, old?.high]] as [v, before]}<td>
-                  {format(v!, metric)}{#if before !== undefined}<small
-                      title="Change from the earlier period"
-                    >
+                  {format(v!, metric)}{#if before !== undefined}<small>
                       {change(v!, before)}
                     </small>{/if}
                 </td>{/each}
@@ -71,11 +105,95 @@
       </tbody>
     </table>
   </div>
+  {#if tip && shown && summary(shown)}
+    <div
+      id="summary-tip"
+      class="tip"
+      role="tooltip"
+      style:left={tip.left + 'px'}
+      style:top={tip.top + 'px'}
+      style:translate={tip.below ? '0' : '0 -100%'}
+      style:width={tipWidth + 'px'}
+    >
+      <strong>
+        <i style:background={palette[shown.position % palette.length]}></i>{label(shown)}
+      </strong>
+      {@render values(summary(shown))}
+      {#if previous(shown)}
+        <strong class="earlier">Earlier period</strong>
+        {@render values(previous(shown))}
+      {/if}
+    </div>
+  {/if}
 </section>
+
+{#snippet values(r: Range)}
+  {#if r}
+    <dl>
+      <dt>Max</dt>
+      <dd>{format(r.high, metric)} {units[metric]}</dd>
+      <dd class="when">{stamp(r.highTime)}</dd>
+      <dt>Avg</dt>
+      <dd>{format(r.mean, metric)} {units[metric]}</dd>
+      <dt>Min</dt>
+      <dd>{format(r.low, metric)} {units[metric]}</dd>
+      <dd class="when">{stamp(r.lowTime)}</dd>
+    </dl>
+  {/if}
+{/snippet}
 
 <style>
   .summary {
+    position: relative;
     margin-top: 24px;
+  }
+  .tip {
+    position: absolute;
+    z-index: 3;
+    padding: 12px 14px;
+    pointer-events: none;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 6px 26px #0003;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .tip i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 7px;
+    border-radius: 50%;
+  }
+  .tip strong {
+    display: block;
+    font-weight: 560;
+  }
+  .tip .earlier {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid var(--grid);
+    color: var(--muted);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    gap: 4px 10px;
+    margin: 7px 0 0;
+  }
+  dt {
+    grid-column: 1;
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+    white-space: nowrap;
+  }
+  .when {
+    color: var(--muted);
+    text-align: right;
   }
   .scale {
     display: flex;
@@ -139,6 +257,13 @@
     padding-inline: 24px;
   }
   .track {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    cursor: default;
     height: 14px;
     position: relative;
     background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
@@ -149,6 +274,11 @@
     inset: 0;
     background: linear-gradient(to right, var(--line) 1px, transparent 1px) left center/20% 100%;
     border-right: 1px solid var(--line);
+  }
+  .track:after {
+    content: '';
+    position: absolute;
+    inset: -14px 0;
   }
   .spread,
   .pin {

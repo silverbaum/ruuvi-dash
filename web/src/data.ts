@@ -105,9 +105,13 @@ export function nearest(values: Bucket[], target: number, tolerance: number) {
 export function stats(values: Bucket[]) {
   if (!values.length) return null
   const count = values.reduce((n, v) => n + v.count, 0)
+  const low = values.reduce((a, b) => (b.low < a.low ? b : a))
+  const high = values.reduce((a, b) => (b.high > a.high ? b : a))
   return {
-    low: Math.min(...values.map((v) => v.low)),
-    high: Math.max(...values.map((v) => v.high)),
+    low: low.low,
+    lowTime: low.time,
+    high: high.high,
+    highTime: high.time,
     mean: values.reduce((n, v) => n + v.count * v.mean, 0) / count,
     count,
   }

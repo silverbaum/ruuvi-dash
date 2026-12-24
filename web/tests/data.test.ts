@@ -4,7 +4,14 @@ import { age, nearest, stats, spark, sensorStatus, sensorGroups, preview } from 
 const a = { time: 1, temperature: 10, mean: 10, humidity: 20, pressure: 99, low: 3, high: 15, count: 3 }
 const b = { ...a, time: 1000, temperature: 30, mean: 30, low: 30, high: 30, count: 1 }
 test('bucket weights and extremes survive aggregation', () => {
-  assert.deepEqual(stats([a, b]), { low: 3, high: 30, mean: 15, count: 4 })
+  assert.deepEqual(stats([a, b]), {
+    low: 3,
+    lowTime: a.time,
+    high: 30,
+    highTime: b.time,
+    mean: 15,
+    count: 4,
+  })
   assert.equal(stats([]), null)
 })
 test('tooltip lookup excludes gaps and selects the nearest sample', () => {

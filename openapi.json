@@ -2971,8 +2971,10 @@
         "required": [
           "count",
           "low",
+          "lowTime",
           "mean",
           "high",
+          "highTime",
           "sd"
         ],
         "properties": {
@@ -2982,11 +2984,19 @@
           "low": {
             "type": "number"
           },
+          "lowTime": {
+            "type": "integer",
+            "description": "When the value was first measured, in Unix seconds."
+          },
           "mean": {
             "type": "number"
           },
           "high": {
             "type": "number"
+          },
+          "highTime": {
+            "type": "integer",
+            "description": "When the value was first measured, in Unix seconds."
           },
           "sd": {
             "type": "number"

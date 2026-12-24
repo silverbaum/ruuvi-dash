@@ -1816,8 +1816,12 @@ export interface components {
         Distribution: {
             count: number;
             low: number;
+            /** @description When the value was first measured, in Unix seconds. */
+            lowTime: number;
             mean: number;
             high: number;
+            /** @description When the value was first measured, in Unix seconds. */
+            highTime: number;
             sd: number;
         };
         Timeline: {

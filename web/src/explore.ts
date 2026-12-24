@@ -91,10 +91,14 @@ export function demoTracks(period: Period, anchor: number) {
     for (const metric of metrics) {
       const vs = samples.map((p) => p[metric]!)
       const mean = vs.reduce((a, b) => a + b, 0) / vs.length
+      const low = Math.min(...vs)
+      const high = Math.max(...vs)
       stats[metric] = {
         count: vs.length,
-        low: Math.min(...vs),
-        high: Math.max(...vs),
+        low,
+        lowTime: samples[vs.indexOf(low)].time,
+        high,
+        highTime: samples[vs.indexOf(high)].time,
         mean,
         sd: Math.sqrt(vs.reduce((sum, v) => sum + (v - mean) ** 2, 0) / vs.length),
       }
