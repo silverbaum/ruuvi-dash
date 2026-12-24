@@ -252,7 +252,7 @@ func stillFits(c pickCandidate, station map[int64]float64, now int64) bool {
 func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64) map[string]string {
 	picks := make(map[string]string, len(candidates))
 	kinds := make(map[string]string, len(candidates))
-	outdoor, lostOutdoor := "", false
+	outdoor := ""
 	moved := map[string]bool{}
 	for _, c := range candidates {
 		kinds[c.mac] = nameKind(c.name)
@@ -260,16 +260,12 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 		if !stillFits(c, station, now) {
 			picks[c.mac] = pickUndecided
 			moved[c.mac] = true
-			lostOutdoor = lostOutdoor || c.pick == pickOutdoor
 		} else if c.pick == pickOutdoor {
 			outdoor = c.mac
 		}
 	}
 	data := make(map[string]temperatureTraits, len(candidates))
 	for _, c := range candidates {
-		if lostOutdoor && picks[c.mac] == pickOther && kinds[c.mac] != pickOther {
-			picks[c.mac] = pickUndecided
-		}
 		from := now - pickWindow
 		if moved[c.mac] {
 			from = now - pickRecent
@@ -277,11 +273,12 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 		data[c.mac] = traits(c.hours, from)
 	}
 
+	// A sensor left out earlier may step in when there is no outdoor sensor.
 	if outdoor == "" {
 		best, bestNamed := math.Inf(1), false
 		for _, c := range candidates {
 			t, kind := data[c.mac], kinds[c.mac]
-			if picks[c.mac] != pickUndecided || t.hours == 0 || kind == pickOther || kind == pickIndoor {
+			if picks[c.mac] == pickIndoor || t.hours == 0 || kind == pickOther || kind == pickIndoor {
 				continue
 			}
 			// A sensor may only return after its latest readings fit again.
@@ -370,11 +367,14 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	var candidates []pickCandidate
-	settled := true
+	settled, outdoor, spare := true, false, false
 	for _, sn := range sensors {
 		if !sn.Hidden {
 			candidates = append(candidates, pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick})
 			settled = settled && sn.Pick != pickUndecided
+			outdoor = outdoor || sn.Pick == pickOutdoor
+			kind := nameKind(sn.Name)
+			spare = spare || sn.Pick == pickOther && kind != pickOther && kind != pickIndoor
 		}
 	}
 	load := func(window int64) (map[int64]float64, error) {
@@ -395,7 +395,7 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		}
 		return station, nil
 	}
-	if settled {
+	if settled && (outdoor || !spare) {
 		station, err := load(pickRecent)
 		if err != nil {
 			return false, err

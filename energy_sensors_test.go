@@ -174,6 +174,42 @@ func TestAutomaticSensorsEndToEnd(t *testing.T) {
 	}
 }
 
+// Two outdoor sensors: the spare steps in when the picked one goes away.
+func TestSpareOutdoorSensorTakesOver(t *testing.T) {
+	for name, change := range map[string]string{
+		"hidden":    "UPDATE sensors SET hidden=TRUE, pick='' WHERE mac='A'",
+		"renamed":   "UPDATE sensors SET name='Pakastin', pick='' WHERE mac='A'",
+		"forgotten": "DELETE FROM readings WHERE mac='A'; DELETE FROM sensors WHERE mac='A'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := isolated(t)
+			now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+			a.nowFn = func() time.Time { return time.Unix(now, 0) }
+			post(t, a, fmt.Sprintf(`{"data":{"gw_mac":"GW","tags":{
+				"A":{"id":"A","temperature":-12,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+				"B":{"id":"B","temperature":-11,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+				"C":{"id":"C","temperature":5,"humidity":40,"pressure":101300,"timestamp":%[1]d}}}}`, now-60), 200)
+			_, err := a.Exec("UPDATE sensors SET name=CASE mac WHEN 'A' THEN 'Piha' WHEN 'B' THEN 'Yard' ELSE 'Fridge' END")
+			check(t, err)
+			expect := func(want string) {
+				t.Helper()
+				_, err := a.refreshPicks(t.Context())
+				check(t, err)
+				outdoor, _, err := a.roleMACs(t.Context())
+				check(t, err)
+				if got := strings.Join(outdoor, ","); got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			}
+			expect("A")
+			_, err = a.Exec(change)
+			check(t, err)
+			expect("B")
+			expect("B")
+		})
+	}
+}
+
 func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 	for name, tc := range map[string]struct{ sensors, outdoor, indoor, model string }{
 		"both":        {`('OUT','x','outdoor','','',0),('B','x','indoor','','',0),('A','x','indoor','','',1)`, "OUT", `["B","A"]`, "OUT|B"},
