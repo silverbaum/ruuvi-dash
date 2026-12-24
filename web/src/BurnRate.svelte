@@ -1,7 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { Zap, AlertTriangle } from '@lucide/svelte'
+  import { Zap, AlertTriangle, Info } from '@lucide/svelte'
+  import EnergyInfo from './EnergyInfo.svelte'
   import {
     formatCents,
     formatEurPerHour,
@@ -13,6 +14,7 @@
 
   let { energy }: { energy: EnergySnapshot } = $props()
 
+  let explain = $state(false)
   let burn = $derived(energy.burn)
   let rough = $derived(
     !energy.demo && (burn?.uncalibrated || !energy.model || energy.model.kind === 'seed'),
@@ -49,7 +51,20 @@
         <span class="burn-unavailable">{burn?.message || 'No estimate'}</span>
       {/if}
     </div>
-    {#if rough}<span class="badge">Rough estimate</span>{/if}
+    <div class="burn-side">
+      {#if rough}<span class="badge">Rough estimate</span>{/if}
+      <button
+        type="button"
+        class="icon"
+        aria-label="About these estimates"
+        title="About these estimates"
+        aria-expanded={explain}
+        aria-controls={explain ? 'energy-info' : undefined}
+        onclick={() => (explain = !explain)}
+      >
+        <Info size={18} />
+      </button>
+    </div>
   </div>
 
   <div class="burn-context">
@@ -86,6 +101,7 @@
     {/if}
   </div>
   {#if energy.forecastError}<p class="note">{energy.forecastError}</p>{/if}
+  {#if explain}<EnergyInfo />{/if}
 </section>
 
 <style>
@@ -115,8 +131,17 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 10px 16px;
+  }
+  .burn-side {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+    margin: -8px -8px -8px 0;
+  }
+  .icon[aria-expanded='true'] {
+    color: var(--accent);
   }
   .burn-primary {
     display: flex;

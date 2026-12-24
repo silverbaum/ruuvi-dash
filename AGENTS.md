@@ -17,7 +17,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 - explore.go scans visible readings in measurement order for events, full-range statistics, aligned chart buckets and sampled playback frames. Keep actual acceleration vectors for playback and detect events before averaging.
 - analysis.go, analysis_events.go, analysis_history.go, analysis_report.go, analysis_scope.go, analysis_stats.go and analysis_viz.go compute summaries, scoped reports and comparative windows and call the Responses API.
 - energy.go owns energy settings, spot-price feeds, FMI forecasts, polling and the API handlers. meter.go validates and imports CSV/XLSX exports; model.go fits thermal models and builds snapshots; calibration.go, observations.go, outlook.go and timing.go provide station offsets, observed temperatures, projections and timing advice. testdata/elering.json, testdata/porssisahko.json and testdata/fmi.xml capture upstream shapes.
-- web/src contains the four views, live refresh, charts, energy panels, analysis visualizations and shared styles. Settings.svelte holds the Sensors (with recording), Gateways, AI, Energy and Data tabs behind one Save button; EnergySettings.svelte fills the Energy tab. docs/reference.md explains the figures, event rules and meter file format. Keep UI text short and put explanations there. web/tests covers data helpers and browser behavior; web/src/api.d.ts mirrors openapi.json.
+- web/src contains the four views, live refresh, charts, energy panels, analysis visualizations and shared styles. Settings.svelte holds the Sensors (with recording), Gateways, AI, Energy and Data tabs behind one Save button; EnergySettings.svelte fills the Energy tab. docs/reference.md explains the figures, event rules and meter file format. Keep UI text short and put explanations there; the info button in the Overview power panel (EnergyInfo.svelte) is the one longer explanation in the UI. web/tests covers data helpers and browser behavior; web/src/api.d.ts mirrors openapi.json.
 
 ## Invariants
 
@@ -50,7 +50,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 
 ## Energy forecast assumptions
 
-- Two constants in outlook.go set how wide the forecast ranges are. docs/reference.md quotes both, so change them together. The dashboard does not measure its own forecast error, by design: keep these as documented estimates rather than adding forecast archiving or training.
+- Two constants in outlook.go set how wide the forecast ranges are. docs/reference.md and web/src/EnergyInfo.svelte quote both, so change them together. The dashboard does not measure its own forecast error, by design: keep these as documented estimates rather than adding forecast archiving or training.
 - The model's share of the range comes from a replay with observed weather, and the combined range has no measured coverage, so the UI calls it a scenario range and claims no odds. Without fitted bands there is no 7-day outlook. A metered day shows its total without a range.
 - `weatherErrorC` is the 80% error of a daily mean outdoor forecast: 2.5 + 0.7 × (lead days − 1) °C, so ±2.5 °C tomorrow and ±6 °C six days ahead. It sits between two references:
   - FMI reports about 90% of next-day temperature forecasts within ±2.5 °C nationally and 80–85% in its least accurate region. The constant uses the lower figure so it holds anywhere FMI forecasts. FMI publishes no figures for longer leads and no archive of its past point forecasts.
