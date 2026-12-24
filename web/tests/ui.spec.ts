@@ -295,6 +295,9 @@ test('temporary sensors in Overview, Explore and Settings', async ({ page, reque
   await page.screenshot({ path: info.outputPath('inactive.png'), fullPage: true })
   await cards.click()
   await expect(page.locator('tbody tr')).toContainText('Travel')
+  // Without a marker, the timeline starts with its buttons and keeps no empty row.
+  await expect(page.locator('.timeline .selection')).toHaveCount(0)
+  expect((await page.locator('.timeline .heading-row').boundingBox())!.height).toBeLessThan(45)
   await page.getByText('24h', { exact: true }).click()
   await expect(page.locator('.legend')).not.toContainText('Travel')
   await expect(page.locator('.legend')).not.toContainText('Shed')
