@@ -170,7 +170,6 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   const interval = page.getByLabel(/^Every \(seconds\)/)
   await expect(page.getByText('Save changes')).toHaveCount(0)
   await page.getByLabel('Name AA').fill('Office')
-  await tab('Recording')
   await expect(interval).toHaveValue('0')
   await interval.fill('60')
   await tab('Gateways')
@@ -202,7 +201,7 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await page.screenshot({ path: info.outputPath('admin.png'), fullPage: true })
   await page.reload()
   await expect(page.getByLabel('Name AA')).toHaveValue('Office')
-  for (const name of ['Gateways', 'AI', 'Energy', 'Data', 'Sensors', 'Recording']) {
+  for (const name of ['Gateways', 'AI', 'Energy', 'Data', 'Sensors']) {
     await tab(name)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   }
@@ -375,8 +374,7 @@ test('change-based recording keeps the live value and saves threshold crossings'
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click()
-  await tab('Recording')
-  const recording = page.getByRole('tabpanel', { name: 'Recording', exact: true })
+  const recording = page.getByRole('region', { name: 'Recording', exact: true })
   const mode = recording.getByLabel('Save a reading')
   await mode.selectOption({ label: 'On change' })
   const maximum = recording.getByLabel('At least every (seconds)')
@@ -392,7 +390,8 @@ test('change-based recording keeps the live value and saves threshold crossings'
     await recording.getByLabel(label).fill(value)
   }
   await maximum.fill('0')
-  await tab('Sensors')
+  await tab('Gateways')
+  await expect(recording).toBeHidden()
   await page.getByText('Save changes').click()
   await expect(recording).toBeVisible()
   expect(await maximum.evaluate((el) => el.matches(':invalid'))).toBe(true)
@@ -401,7 +400,6 @@ test('change-based recording keeps the live value and saves threshold crossings'
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 320, height: 844 })
   await page.reload()
-  await tab('Recording')
   await expect(maximum).toHaveValue('120')
   for (const [label, , value] of thresholds) await expect(recording.getByLabel(label)).toHaveValue(value)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
@@ -427,10 +425,8 @@ test('change-based recording keeps the live value and saves threshold crossings'
     expect(result.status()).toBe(200)
     expect((await result.json()).data.ChangeTest.temperature).toBe(temperature)
   }
-  await tab('Sensors')
   await page.getByLabel('Edit ChangeTest').click()
   await expect(page.locator('.sensor-item[data-mac="ChangeTest"]')).toContainText('3 readings')
-  await tab('Recording')
   await maximum.fill('')
   await mode.selectOption({ label: 'Fixed interval' })
   await expect(recording.getByLabel(/^Every/)).toHaveValue('0')
