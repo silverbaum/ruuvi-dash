@@ -136,7 +136,7 @@ func TestSensorMetadataValidationPersistenceAndPrivacy(t *testing.T) {
 			s.Sensors[0].HumidityMax = optField[float64]{Set: true, Valid: true, Value: 50}
 		},
 		func(s *settings) {
-			s.Sensors[0].Description = optField[string]{Set: true, Valid: true, Value: strings.Repeat("a", 501)}
+			s.Sensors[0].Description = optField[string]{Set: true, Valid: true, Value: strings.Repeat("a", 601)}
 		},
 	}
 	for idx, mutate := range badCases {

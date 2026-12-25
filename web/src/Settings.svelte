@@ -363,7 +363,7 @@
           {@render range(s, 'humidity', 'Normal humidity (%)', 0, 100, '1')}
           <label class="wide">
             Notes for AI analysis
-            <textarea aria-label={'Notes ' + s.mac} rows="2" maxlength="500" bind:value={s.description}
+            <textarea aria-label={'Notes ' + s.mac} rows="2" maxlength="600" bind:value={s.description}
             ></textarea>
           </label>
           <div class="wide foot">

@@ -70,6 +70,23 @@ func TestGuessPicks(t *testing.T) {
 		}
 		return h
 	}
+	// days keeps the readings from some of the 30 days, the oldest first.
+	days := func(h map[int64]float64, from, to int64) map[int64]float64 {
+		out := map[int64]float64{}
+		for k, v := range h {
+			if d := (k - (now - pickWindow)) / 86400; d >= from && d < to {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	flat := func(v float64) map[int64]float64 {
+		h := map[int64]float64{}
+		for k := now - pickWindow; k < now; k += 3600 {
+			h[k] = v
+		}
+		return h
+	}
 	first := func(v float64) map[int64]float64 { return map[int64]float64{now - 3600: v} }
 	for name, tc := range map[string]struct {
 		in      []pickCandidate
@@ -88,6 +105,15 @@ func TestGuessPicks(t *testing.T) {
 		"the spare takes over":                 {[]pickCandidate{saved(c("a", "Outside", last(winter["outdoor"], winter["room"])), pickOutdoor), saved(c("b", "Yard", winter["outdoor"]), pickOther)}, nil, "other outdoor"},
 		"an indoor sensor taken outside":       {[]pickCandidate{saved(c("b", "Tag", last(winter["room"], winter["outdoor"])), pickIndoor)}, nil, "?"},
 		"an empty home at 6 °C keeps its pick": {[]pickCandidate{saved(c("b", "Bedroom", last(winter["room"], map[int64]float64{now - 3600: 6})), pickIndoor)}, nil, "indoor"},
+		"a live spare replaces a silent one":   {[]pickCandidate{saved(c("a", "Piha", nil), pickOutdoor), saved(c("b", "Yard", first(-5)), pickOther)}, nil, "other outdoor"},
+		"a silent one stays without a spare":   {[]pickCandidate{saved(c("a", "Piha", nil), pickOutdoor), saved(c("b", "Fridge", first(4)), pickOther)}, nil, "outdoor other"},
+		"a silent spare replaces nothing":      {[]pickCandidate{saved(c("a", "Piha", days(winter["outdoor"], 0, 26)), pickOutdoor), saved(c("b", "Yard", days(winter["outdoor"], 0, 25)), pickOther)}, nil, "outdoor other"},
+		"a short silence changes nothing":      {[]pickCandidate{saved(c("a", "Piha", days(winter["outdoor"], 0, 28)), pickOutdoor), saved(c("b", "Yard", winter["outdoor"]), pickOther)}, nil, "outdoor other"},
+		"a live one is picked first":           {[]pickCandidate{c("a", "Piha", days(winter["outdoor"], 0, 20)), c("b", "Yard", winter["garage"])}, nil, "other outdoor"},
+		"cold days before the sensor came":     {[]pickCandidate{c("a", "", days(flat(21), 23, 30))}, days(flat(-5), 9, 16), "?"},
+		"four shared cold days":                {[]pickCandidate{c("a", "", days(flat(21), 12, 30))}, days(flat(-5), 6, 16), "?"},
+		"five shared cold days":                {[]pickCandidate{c("a", "", days(flat(21), 11, 30))}, days(flat(-5), 6, 16), "indoor"},
+		"warm days then five cold ones":        {[]pickCandidate{c("a", "", last(flat(21), flat(9)))}, days(flat(-5), 26, 30), "?"},
 	} {
 		got := guessPicks(tc.in, tc.station, now)
 		var parts []string
@@ -210,8 +236,45 @@ func TestSpareOutdoorSensorTakesOver(t *testing.T) {
 	}
 }
 
+// A flat battery leaves the saved pick in place, so only silence reveals it.
+func TestSilentOutdoorSensorIsReplaced(t *testing.T) {
+	a := isolated(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+	a.nowFn = func() time.Time { return time.Unix(now, 0) }
+	send := func(macs string) {
+		t.Helper()
+		var tags []string
+		for _, mac := range strings.Fields(macs) {
+			tags = append(tags, fmt.Sprintf(`"%[1]s":{"id":"%[1]s","temperature":-12,"humidity":80,"pressure":101300,"timestamp":%[2]d}`, mac, now-60))
+		}
+		post(t, a, `{"data":{"gw_mac":"GW","tags":{`+strings.Join(tags, ",")+`}}}`, 200)
+	}
+	expect := func(want string) {
+		t.Helper()
+		_, err := a.refreshPicks(t.Context())
+		check(t, err)
+		outdoor, _, err := a.roleMACs(t.Context())
+		check(t, err)
+		if got := strings.Join(outdoor, ","); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	send("A B")
+	_, err := a.Exec("UPDATE sensors SET name=CASE mac WHEN 'A' THEN 'Piha' ELSE 'Yard' END")
+	check(t, err)
+	expect("A")
+	now += 2 * 86400
+	send("B")
+	expect("A")
+	now += 2 * 86400
+	send("B")
+	expect("B")
+	send("A B")
+	expect("B")
+}
+
 func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
-	longDesc := strings.Repeat("x", 495)
+	longDesc, longPlace := strings.Repeat("ä", 500), strings.Repeat("y", 64)
 	for name, tc := range map[string]struct{ sensors, outdoor, indoor, model string }{
 		"both":         {`('OUT','x','outdoor','','',0),('B','x','indoor','','',0),('A','x','indoor','','',1)`, "OUT", `["B","A"]`, "OUT|B"},
 		"indoor only":  {`('B','x','indoor','','',0)`, "", `["B"]`, "|B"},
@@ -236,11 +299,12 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 				('N2','Bedroom 2','','bedroom','',0),
 				('N3','Tag','','freezer','',0),
 				('N4','Tag','','other','',0),
-				('N5','Tag','','garage',?,0);
-				INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k) VALUES(1,'fit',1,1),(2,'seed',1,1);`, longDesc)
+				('N5','Tag','','bedroom',?,0),
+				('N6','Tag','',?,?,0);
+				INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k) VALUES(1,'fit',1,1),(2,'seed',1,1);`, longDesc, longPlace, longDesc)
 			check(t, err)
 			check(t, conn.Close())
-			a := boot(t, path, "")
+			a := boot(t, path, "secret")
 			cfg, err := a.EnergyConfig(t.Context())
 			check(t, err)
 			text := func(v sql.NullString) string {
@@ -264,13 +328,26 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 				"N2": "",
 				"N3": "Location: freezer.",
 				"N4": "",
-				"N5": longDesc,
+				"N5": "Location: bedroom. " + longDesc,
+				"N6": "Location: " + longPlace + ". " + longDesc,
 			} {
 				s, err := a.GetSensor(t.Context(), mac)
 				check(t, err)
 				if s.Description != want {
 					t.Errorf("%s: got note %q, want %q", mac, s.Description, want)
 				}
+			}
+			// The longest note must survive a save from the settings page.
+			c, csrf := signIn(t, a)
+			var admin struct{ Settings settings }
+			check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &admin))
+			raw, err := json.Marshal(admin.Settings)
+			check(t, err)
+			call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+			s, err := a.GetSensor(t.Context(), "N6")
+			check(t, err)
+			if s.Description != "Location: "+longPlace+". "+longDesc {
+				t.Errorf("the note changed on save: %q", s.Description)
 			}
 		})
 	}

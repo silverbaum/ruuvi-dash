@@ -686,7 +686,7 @@ func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, er
 }
 
 const getSensor = `-- name: GetSensor :one
-SELECT mac, name, position, hidden, pinned, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick FROM sensors WHERE mac=?
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors WHERE mac=?
 `
 
 func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
@@ -698,7 +698,6 @@ func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
 		&i.Position,
 		&i.Hidden,
 		&i.Pinned,
-		&i.Description,
 		&i.TempMin,
 		&i.TempMax,
 		&i.HumidityMin,
@@ -707,6 +706,7 @@ func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
 		&i.Gateway,
 		&i.GatewaySeen,
 		&i.Pick,
+		&i.Description,
 	)
 	return i, err
 }
@@ -1457,7 +1457,7 @@ func (q *Queries) SaveObservation(ctx context.Context, arg SaveObservationParams
 }
 
 const sensors = `-- name: Sensors :many
-SELECT mac, name, position, hidden, pinned, description, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick FROM sensors ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors ORDER BY position,mac
 `
 
 func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
@@ -1475,7 +1475,6 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.Position,
 			&i.Hidden,
 			&i.Pinned,
-			&i.Description,
 			&i.TempMin,
 			&i.TempMax,
 			&i.HumidityMin,
@@ -1484,6 +1483,7 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.Gateway,
 			&i.GatewaySeen,
 			&i.Pick,
+			&i.Description,
 		); err != nil {
 			return nil, err
 		}

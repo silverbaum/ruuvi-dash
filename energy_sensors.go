@@ -27,6 +27,7 @@ const (
 	pickOther      = "other"
 	nameSheltered  = "sheltered" // may be outdoors or glazed, only the readings can tell
 	coldDay        = 5.0
+	minColdDays    = 5
 	maxOutdoorDiff = 6.0
 )
 
@@ -228,6 +229,16 @@ func stationDiffs(hours, station map[int64]float64, from int64) []float64 {
 	return out
 }
 
+// silent reports no readings in the last three days, as with a flat battery.
+func (c pickCandidate) silent(now int64) bool {
+	for h := range c.hours {
+		if h >= now-pickRecent {
+			return false
+		}
+	}
+	return true
+}
+
 // stillFits checks a saved pick against the last three days only, so a moved
 // sensor is noticed while ordinary weather and empty homes change nothing.
 func stillFits(c pickCandidate, station map[int64]float64, now int64) bool {
@@ -252,7 +263,7 @@ func stillFits(c pickCandidate, station map[int64]float64, now int64) bool {
 func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64) map[string]string {
 	picks := make(map[string]string, len(candidates))
 	kinds := make(map[string]string, len(candidates))
-	outdoor := ""
+	outdoor, silent := "", ""
 	moved := map[string]bool{}
 	for _, c := range candidates {
 		kinds[c.mac] = nameKind(c.name)
@@ -260,6 +271,8 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 		if !stillFits(c, station, now) {
 			picks[c.mac] = pickUndecided
 			moved[c.mac] = true
+		} else if c.pick == pickOutdoor && c.silent(now) {
+			silent = c.mac
 		} else if c.pick == pickOutdoor {
 			outdoor = c.mac
 		}
@@ -274,11 +287,16 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 	}
 
 	// A sensor left out earlier may step in when there is no outdoor sensor.
+	// A silent one only gives way to a sensor that still reports.
 	if outdoor == "" {
-		best, bestNamed := math.Inf(1), false
+		best, bestNamed, bestLive := math.Inf(1), false, false
 		for _, c := range candidates {
 			t, kind := data[c.mac], kinds[c.mac]
 			if picks[c.mac] == pickIndoor || t.hours == 0 || kind == pickOther || kind == pickIndoor {
+				continue
+			}
+			live := !c.silent(now)
+			if c.mac == silent || silent != "" && !live {
 				continue
 			}
 			// A sensor may only return after its latest readings fit again.
@@ -304,9 +322,21 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 				}
 				score = t.median
 			}
-			if named && !bestNamed || named == bestNamed && score < best {
-				outdoor, best, bestNamed = c.mac, score, named
+			better := score < best
+			if named != bestNamed {
+				better = named
 			}
+			if live != bestLive {
+				better = live
+			}
+			if better {
+				outdoor, best, bestNamed, bestLive = c.mac, score, named, live
+			}
+		}
+		if outdoor == "" {
+			outdoor = silent
+		} else if silent != "" {
+			picks[silent] = pickOther
 		}
 		if outdoor != "" {
 			picks[outdoor] = pickOutdoor
@@ -317,17 +347,18 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 	if outdoor == "" {
 		reference = traits(station, now-pickWindow).days
 	}
-	cold := 0
-	for _, v := range reference {
-		if v < coldDay {
-			cold++
-		}
-	}
 	for _, c := range candidates {
 		if picks[c.mac] != pickUndecided {
 			continue
 		}
 		t := data[c.mac]
+		// Only days with readings from both sides show how it behaves in the cold.
+		var cold []float64
+		for d, v := range reference {
+			if own, ok := t.days[d]; ok && v < coldDay {
+				cold = append(cold, own)
+			}
+		}
 		follows := 0.0
 		if t.enough() {
 			follows = t.follows(reference)
@@ -346,9 +377,9 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 			}
 		case !t.enough() || len(reference) < minPickDays:
 		// Rooms and unheated spaces look alike in warm weather.
-		case cold >= 5 && t.median > 15 && t.median < 28 && t.p99 < 40 && follows < 0.25 && t.dayChange < 0.8:
+		case len(cold) >= minColdDays && medianFloat(cold) > 15 && t.median > 15 && t.median < 28 && t.p99 < 40 && follows < 0.25 && t.dayChange < 0.8:
 			picks[c.mac] = pickIndoor
-		case t.median < 7 || t.p99 >= 45 || cold >= 5 && follows > 0.5:
+		case t.median < 7 || t.p99 >= 45 || len(cold) >= minColdDays && follows > 0.5:
 			picks[c.mac] = pickOther
 		}
 	}
@@ -367,12 +398,11 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	var candidates []pickCandidate
-	settled, outdoor, spare := true, false, false
+	settled, spare := true, false
 	for _, sn := range sensors {
 		if !sn.Hidden {
 			candidates = append(candidates, pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick})
 			settled = settled && sn.Pick != pickUndecided
-			outdoor = outdoor || sn.Pick == pickOutdoor
 			kind := nameKind(sn.Name)
 			spare = spare || sn.Pick == pickOther && kind != pickOther && kind != pickIndoor
 		}
@@ -395,12 +425,13 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		}
 		return station, nil
 	}
-	if settled && (outdoor || !spare) {
+	if settled {
 		station, err := load(pickRecent)
 		if err != nil {
 			return false, err
 		}
-		if !slices.ContainsFunc(candidates, func(c pickCandidate) bool { return !stillFits(c, station, now) }) {
+		outdoor := slices.ContainsFunc(candidates, func(c pickCandidate) bool { return c.pick == pickOutdoor && !c.silent(now) })
+		if (outdoor || !spare) && !slices.ContainsFunc(candidates, func(c pickCandidate) bool { return !stillFits(c, station, now) }) {
 			return false, nil
 		}
 	}

@@ -177,7 +177,6 @@ type Sensor struct {
 	Position         int64           `json:"position"`
 	Hidden           bool            `json:"hidden"`
 	Pinned           bool            `json:"pinned"`
-	Description      string          `json:"description"`
 	TempMin          sql.NullFloat64 `json:"temp_min"`
 	TempMax          sql.NullFloat64 `json:"temp_max"`
 	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
@@ -186,6 +185,7 @@ type Sensor struct {
 	Gateway          string          `json:"gateway"`
 	GatewaySeen      int64           `json:"gateway_seen"`
 	Pick             string          `json:"pick"`
+	Description      string          `json:"description"`
 }
 
 type SensorActivity struct {

@@ -458,8 +458,8 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 				desc = ""
 			}
 		}
-		if utf8.RuneCountInString(desc) > 500 {
-			return problem{400, "Sensor description must be at most 500 characters"}
+		if utf8.RuneCountInString(desc) > 600 {
+			return problem{400, "Sensor description must be at most 600 characters"}
 		}
 		tempMin, err := resolveNullFloat(s.TempMin, cur.TempMin)
 		if err != nil {
