@@ -1137,10 +1137,10 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return problem{400, "Night transfer rate must be a non-negative finite number"}
 	}
 	if !isFinite(body.ComfortFloor) || !isFinite(body.FrostFloor) || body.ComfortFloor < -20 || body.ComfortFloor > 40 || body.FrostFloor < -20 || body.FrostFloor > 40 {
-		return problem{400, "Temperature floors must be between -20 and 40 °C"}
+		return problem{400, "Minimum temperatures must be between -20 and 40 °C"}
 	}
 	if body.FrostFloor > body.ComfortFloor {
-		return problem{400, "Frost floor cannot exceed comfort floor"}
+		return problem{400, "Absolute minimum cannot be above the comfort minimum"}
 	}
 	if body.MaxHeatKW != nil && (!isFinite(*body.MaxHeatKW) || *body.MaxHeatKW <= 0 || *body.MaxHeatKW > 1000) {
 		return problem{400, "Maximum heating power must be positive"}

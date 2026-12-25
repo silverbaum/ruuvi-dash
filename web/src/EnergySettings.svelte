@@ -383,15 +383,15 @@
         </div>
       {/if}
       <label>
-        <span>Lowest at peak prices (°C)<small>How cool it may get with heating off</small></span>
+        <span>Comfort minimum (°C)<small>Lowest indoor temperature while heating is paused</small></span>
         <input type="number" step="0.5" min="-20" max="40" required bind:value={cfg.comfort_floor} />
       </label>
       <label>
-        <span>Never below (°C)<small>Protects pipes</small></span>
+        <span>Absolute minimum (°C)<small>Protects pipes. Advice never goes below it.</small></span>
         <input type="number" step="0.5" min="-20" max="40" required bind:value={cfg.frost_floor} />
       </label>
       <label>
-        <span>Heater power (kW)<small>Needed for pre-heat advice</small></span>
+        <span>Heater power (kW)<small>The most your heaters can deliver</small></span>
         <input
           type="number"
           step="any"
