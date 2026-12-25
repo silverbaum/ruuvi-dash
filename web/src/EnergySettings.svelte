@@ -58,7 +58,7 @@
   function modelText(m: Schema['EnergyModelSummary']) {
     if (m.kind === 'seed') return 'Not fitted to your home'
     const miss = m.forecastWeekly ?? m.weeklyCVRMSE
-    return `${m.days} days${miss == null ? '' : `, typically ${miss < 1 ? 'under 1' : miss.toFixed(0)}% off per week`}`
+    return `${m.days} days${miss == null ? '' : ` · CV(RMSE) ${miss.toFixed(1)}% weekly`}`
   }
 
   let displayedReport = $derived(fitResult?.ok ? fitResult : (data?.activeReport ?? null))
@@ -233,18 +233,38 @@
 
   function modelFacts(m: Schema['EnergyModelSummary']) {
     const facts: [string, string][] = [
-      ['Always on', `${m.baseKW.toFixed(2)} kW`],
-      ['Heat loss', `${m.uaKWPerK.toFixed(3)} kW/°C`],
+      ['Base load', `${m.baseKW.toFixed(2)} kW`],
+      ['Heat loss, UA', `${(m.uaKWPerK * 1000).toFixed(0)} W/K`],
     ]
     if (m.kneeC != null && m.uaColdKWPerK != null)
-      facts.push([`Below ${m.kneeC} °C`, `${m.uaColdKWPerK.toFixed(3)} kW/°C`])
-    if (m.solarGainKWPerKWM2 > 0) facts.push(['Sun', `${m.solarGainKWPerKWM2.toFixed(2)} kW per kW/m²`])
-    if (m.occKW > 0) facts.push(['When home', `+${m.occKW.toFixed(2)} kW`])
-    if (m.capacityKWhPerK != null) facts.push(['Heat storage', `${m.capacityKWhPerK.toFixed(1)} kWh/°C`])
-    if (m.tauHours != null) facts.push(['Cools down in', `${m.tauHours.toFixed(0)} h`])
-    if (m.lagHours > 0) facts.push(['Lag', `${m.lagHours} h`])
-    if (m.forecastDaily != null) facts.push(['Off per day', `${m.forecastDaily.toFixed(0)}%`])
+      facts.push([`UA below ${m.kneeC} °C`, `${(m.uaColdKWPerK * 1000).toFixed(0)} W/K`])
+    if (m.capacityKWhPerK != null)
+      facts.push(['Heat capacity, C', `${m.capacityKWhPerK.toFixed(1)} kWh/K`])
+    if (m.tauHours != null) facts.push(['Time constant, τ', `${m.tauHours.toFixed(0)} h`])
+    const measured = displayedReport?.tauCheck?.empiricalTauHours
+    if (measured != null) facts.push(['τ from cool-downs', `${measured.toFixed(0)} h`])
+    if (m.lagHours > 0) facts.push(['Outdoor lag', `${m.lagHours} h`])
+    if (m.solarGainKWPerKWM2 > 0) facts.push(['Solar aperture', `${m.solarGainKWPerKWM2.toFixed(2)} m²`])
+    if (m.occKW > 0) facts.push(['Occupancy load', `${m.occKW.toFixed(2)} kW`])
+    return facts
+  }
+
+  // Errors on the held-out test days, daily and weekly.
+  function modelErrors(m: Schema['EnergyModelSummary']) {
+    const pct = (v: number | null | undefined, sign = '') =>
+      v == null ? '—' : `${sign}${v.toFixed(1)}%`
+    return [
+      ['CV(RMSE), forecast', pct(m.forecastDaily), pct(m.forecastWeekly)],
+      ['CV(RMSE), measured temps', pct(m.cvRMSE), pct(m.weeklyCVRMSE)],
+      ['80% forecast error', pct(m.dailyBandPct, '±'), pct(m.weeklyBandPct, '±')],
+    ].filter(([, day, week]) => day !== '—' || week !== '—')
+  }
+
+  function fitFacts(m: Schema['EnergyModelSummary']) {
+    const facts: [string, string][] = []
     if (m.r2 != null) facts.push(['R²', m.r2.toFixed(2)])
+    if (m.residualSDKWhDay != null)
+      facts.push(['Residual SD, σ', `${m.residualSDKWhDay.toFixed(1)} kWh/d`])
     return facts
   }
 
@@ -641,21 +661,36 @@
     {/if}
     {#if displayedReport?.tauCheck?.warning}<p class="late">{displayedReport.tauCheck.warning}</p>{/if}
     {#if displayedReport?.candidate && scatterMeta}
+      {@const errors = modelErrors(displayedReport.candidate)}
       <details class="eval-panel" open={!!fitResult?.ok}>
         <summary>Details</summary>
         <div class="facts">
           {#each modelFacts(displayedReport.candidate) as [name, value]}
             <span>{name}<b>{value}</b></span>
           {/each}
-          {#if displayedReport.tauCheck?.empiricalTauHours != null}
-            <span>
-              Measured cool-down<b>{displayedReport.tauCheck.empiricalTauHours.toFixed(0)} h</b>
-            </span>
-          {/if}
+        </div>
+        {#if errors.length}
+          <h3>Error on test days</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th></th><th>Daily</th><th>Weekly</th></tr></thead>
+              <tbody>
+                {#each errors as [name, day, week]}
+                  <tr><td>{name}</td><td>{day}</td><td>{week}</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+        <h3>Fit on all days</h3>
+        <div class="facts">
+          {#each fitFacts(displayedReport.candidate) as [name, value]}
+            <span>{name}<b>{value}</b></span>
+          {/each}
         </div>
         <div class="eval-charts">
           <figure>
-            <figcaption>Actual and predicted kWh a day</figcaption>
+            <figcaption>Actual vs predicted, kWh/d</figcaption>
             <svg
               viewBox="0 0 280 180"
               class="eval-svg"
@@ -691,7 +726,7 @@
           </figure>
 
           <figure>
-            <figcaption>Difference in kWh a day</figcaption>
+            <figcaption>Residuals, kWh/d (dashed: ±3σ)</figcaption>
             <svg viewBox="0 0 280 180" class="eval-svg" role="img" aria-label="Daily model residuals">
               <line x1="34" y1="84" x2="266" y2="84" stroke="var(--line)" />
               <line x1="34" y1="14" x2="34" y2="154" stroke="var(--line)" />
@@ -747,11 +782,11 @@
         </div>
 
         {#if flaggedPoints.length > 0}
-          <h3>Unusual days</h3>
+          <h3>Outliers, |z| &gt; 3</h3>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Date</th><th>Actual</th><th>Predicted</th><th>Difference</th></tr>
+                <tr><th>Date</th><th>Actual</th><th>Predicted</th><th>Residual</th><th>z</th></tr>
               </thead>
               <tbody>
                 {#each flaggedPoints as pt (pt.date)}
@@ -760,6 +795,7 @@
                     <td>{pt.actualKWh.toFixed(1)} kWh</td>
                     <td>{pt.predictedKWh.toFixed(1)} kWh</td>
                     <td>{pt.residualKWh >= 0 ? '+' : ''}{pt.residualKWh.toFixed(1)} kWh</td>
+                    <td>{pt.zScore.toFixed(1)}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -902,6 +938,9 @@
   h3 {
     margin-top: 16px;
     font-size: 14px;
+  }
+  h3 + .facts {
+    margin-top: 8px;
   }
   .eval-charts {
     display: grid;
