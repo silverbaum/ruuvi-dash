@@ -1,18 +1,35 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { age, nearest, stats, spark, sensorStatus, shownSensors, preview } from '../src/data.ts'
+import {
+  age,
+  frameTime,
+  gatewayName,
+  nearest,
+  stats,
+  spark,
+  sensorStatus,
+  shownSensors,
+  preview,
+} from '../src/data.ts'
 const a = { time: 1, temperature: 10, mean: 10, humidity: 20, pressure: 99, low: 3, high: 15, count: 3 }
 const b = { ...a, time: 1000, temperature: 30, mean: 30, low: 30, high: 30, count: 1 }
 test('bucket weights and extremes survive aggregation', () => {
-  assert.deepEqual(stats([a, b]), {
+  const tie = { ...b, time: 2000, low: 3, high: 30 }
+  assert.deepEqual(stats([a, b, tie]), {
     low: 3,
     lowTime: a.time,
     high: 30,
     highTime: b.time,
-    mean: 15,
-    count: 4,
+    mean: 18,
+    count: 5,
   })
   assert.equal(stats([]), null)
+})
+test('gatewayName and frameTime format labels cleanly', () => {
+  assert.equal(gatewayName('Cabin', 2), 'Cabin')
+  assert.equal(gatewayName('', 2), 'Gateway 2')
+  assert.equal(gatewayName(undefined, 1), 'Gateway 1')
+  assert.match(frameTime(1700000045), / · \d{2}:\d{2}:05$/)
 })
 test('tooltip lookup excludes gaps and selects the nearest sample', () => {
   assert.equal(nearest([a, b], 500, 5), undefined)

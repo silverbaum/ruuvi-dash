@@ -171,7 +171,9 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await expect(save).toHaveCount(0)
     await expect(outdoor.locator('option:checked')).toHaveText('Bedroom')
     await indoor.selectOption('auto')
+    await expect(indoor.locator('option:checked')).toHaveText('Automatic')
     await outdoor.selectOption('auto')
+    await expect(indoor.locator('option:checked')).toHaveText('Automatic (Bedroom)')
     await save.click()
     await expect(save).toHaveCount(0)
 
@@ -275,6 +277,50 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await page.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(page.getByText('Imported 8 kWh')).toBeVisible()
     await expect(page.locator('[data-group=meter] .rows li')).toHaveCount(1)
+
+    // 7b. Forgetting a manually chosen sensor clears it in Energy Settings immediately.
+    const oldRes = await fetch(appURL + '/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: {
+          gw_mac: 'GW-ENERGY',
+          tags: {
+            OLD_OUT: {
+              id: 'OLD_OUT',
+              temperature: -14,
+              humidity: 80,
+              pressure: 101300,
+              timestamp: nowSec - 10 * 86400,
+            },
+          },
+        },
+      }),
+    })
+    expect(oldRes.status).toBe(200)
+    await page.reload()
+    await tab('Energy')
+    await expect(outdoor.locator('option[value="OLD_OUT"]')).toHaveCount(1)
+    await outdoor.selectOption('OLD_OUT')
+    await save.click()
+    await expect(save).toHaveCount(0)
+    await tab('Data')
+    await page.getByLabel('Older than (days)').fill('1')
+    await page.getByRole('button', { name: 'Delete…' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page.getByText('1 readings deleted')).toBeVisible()
+    await tab('Sensors')
+    await page.getByLabel('Edit OLD_OUT').click()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Forget' }).click()
+    await expect(page.getByText('Sensor forgotten')).toBeVisible()
+    await tab('Energy')
+    await expect(outdoor.locator('option[value="OLD_OUT"]')).toHaveCount(0)
+    await expect(outdoor.locator('option:checked')).toHaveText('Automatic (Backyard)')
+    await expect(save).toHaveCount(0)
+    await page.getByLabel('Margin').fill('0.5')
+    await save.click()
+    await expect(save).toHaveCount(0)
 
     // 8. Feed-down error banner appears when upstream feed fails.
     feedDown = true

@@ -217,7 +217,7 @@
   async function forget(mac: string) {
     if (!window.confirm('Forget ' + mac + '? Its name and settings are deleted.')) return
     await api('/api/admin/forget', { mac }, overview.csrf)
-    await Promise.all([refreshDiagnostics(), refresh()])
+    await Promise.all([refreshDiagnostics(), energy?.refreshSensors(), refresh()])
     notice = 'Sensor forgotten'
   }
   async function login() {

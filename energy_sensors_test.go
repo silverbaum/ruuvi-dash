@@ -211,10 +211,12 @@ func TestSpareOutdoorSensorTakesOver(t *testing.T) {
 }
 
 func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
+	longDesc := strings.Repeat("x", 495)
 	for name, tc := range map[string]struct{ sensors, outdoor, indoor, model string }{
-		"both":        {`('OUT','x','outdoor','','',0),('B','x','indoor','','',0),('A','x','indoor','','',1)`, "OUT", `["B","A"]`, "OUT|B"},
-		"indoor only": {`('B','x','indoor','','',0)`, "", `["B"]`, "|B"},
-		"none":        {`('B','x','','','',0)`, "auto", "auto", ""},
+		"both":         {`('OUT','x','outdoor','','',0),('B','x','indoor','','',0),('A','x','indoor','','',1)`, "OUT", `["B","A"]`, "OUT|B"},
+		"indoor only":  {`('B','x','indoor','','',0)`, "", `["B"]`, "|B"},
+		"outdoor only": {`('OUT','x','outdoor','','',0)`, "OUT", "auto", "OUT|"},
+		"none":         {`('B','x','','','',0)`, "auto", "auto", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "old.db")
@@ -229,9 +231,13 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 				check(t, err)
 			}
 			_, err = conn.Exec(`PRAGMA user_version=13;
-				INSERT INTO sensors(mac,name,role,location_type,description,hidden) VALUES` + tc.sensors + `,
-				('N1','Tag','','living_room','By the sofa.',0),('N2','Bedroom 2','','bedroom','',0),('N3','Tag','','freezer','',0);
-				INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k) VALUES(1,'fit',1,1),(2,'seed',1,1);`)
+				INSERT INTO sensors(mac,name,role,location_type,description,hidden) VALUES`+tc.sensors+`,
+				('N1','Tag','','living_room','By the sofa.',0),
+				('N2','Bedroom 2','','bedroom','',0),
+				('N3','Tag','','freezer','',0),
+				('N4','Tag','','other','',0),
+				('N5','Tag','','garage',?,0);
+				INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k) VALUES(1,'fit',1,1),(2,'seed',1,1);`, longDesc)
 			check(t, err)
 			check(t, conn.Close())
 			a := boot(t, path, "")
@@ -253,7 +259,13 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 					t.Fatalf("%s model has sensors %q", m.Kind, m.Sensors)
 				}
 			}
-			for mac, want := range map[string]string{"N1": "Location: living room. By the sofa.", "N2": "", "N3": "Location: freezer."} {
+			for mac, want := range map[string]string{
+				"N1": "Location: living room. By the sofa.",
+				"N2": "",
+				"N3": "Location: freezer.",
+				"N4": "",
+				"N5": longDesc,
+			} {
 				s, err := a.GetSensor(t.Context(), mac)
 				check(t, err)
 				if s.Description != want {
@@ -262,4 +274,173 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSensorSetKeyAndSensorsChanged(t *testing.T) {
+	if got := (sensorSet{outdoor: "OUT", indoor: []string{"B", "A"}}).key(); got != "OUT|A B" {
+		t.Fatalf("got %q, want %q", got, "OUT|A B")
+	}
+	if got := (sensorSet{indoor: []string{"IN"}}).key(); got != "|IN" {
+		t.Fatalf("got %q, want %q", got, "|IN")
+	}
+	if got := (sensorSet{outdoor: "OUT"}).key(); got != "OUT|" {
+		t.Fatalf("got %q, want %q", got, "OUT|")
+	}
+
+	a := isolated(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+	a.nowFn = func() time.Time { return time.Unix(now, 0) }
+	post(t, a, fmt.Sprintf(`{"data":{"gw_mac":"GW","tags":{
+		"OUT":{"id":"OUT","temperature":-10,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+		"IN1":{"id":"IN1","temperature":21,"humidity":40,"pressure":101300,"timestamp":%[1]d},
+		"IN2":{"id":"IN2","temperature":20,"humidity":40,"pressure":101300,"timestamp":%[1]d}}}}`, now-60), 200)
+	_, err := a.Exec(`UPDATE sensors SET name=CASE mac WHEN 'OUT' THEN 'Outside' WHEN 'IN1' THEN 'Bedroom' ELSE 'Living room' END`)
+	check(t, err)
+	_, err = a.refreshPicks(t.Context())
+	check(t, err)
+
+	c, csrf := signIn(t, a)
+	sensorsChanged := func() bool {
+		t.Helper()
+		var res adminEnergyResponse
+		check(t, json.Unmarshal(call(t, a, "GET", "/api/admin/energy", "", 200, c, "").Body.Bytes(), &res))
+		return res.SensorsChanged
+	}
+	// Seed model never flags sensorsChanged.
+	if sensorsChanged() {
+		t.Fatal("seed model should not flag sensorsChanged")
+	}
+
+	// Insert an active fitted model matching the current automatic sensors.
+	_, err = a.Exec(`UPDATE energy_models SET active=FALSE;
+		INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k,days,active,sensors)
+		VALUES(1,'fit',0.4,0.12,30,TRUE,'OUT|IN1 IN2')`)
+	check(t, err)
+	if sensorsChanged() {
+		t.Fatal("matching fitted model should not flag sensorsChanged")
+	}
+
+	// Switching manual indoor sensors flags sensorsChanged.
+	energyBody := func(choice string) string {
+		return `{"enabled":true,"public_visible":false,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5` + choice + `}`
+	}
+	call(t, a, "POST", "/api/admin/energy", energyBody(`,"indoor_sensors":["IN1"]`), 200, c, csrf)
+	if !sensorsChanged() {
+		t.Fatal("changing indoor sensors should flag sensorsChanged")
+	}
+	// Restoring automatic sensors clears sensorsChanged again.
+	call(t, a, "POST", "/api/admin/energy", energyBody(`,"indoor_sensors":null`), 200, c, csrf)
+	if sensorsChanged() {
+		t.Fatal("restoring original sensors should clear sensorsChanged")
+	}
+	// Hiding one of the fitted sensors flags sensorsChanged.
+	var adm struct{ Settings settings }
+	check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &adm))
+	for i := range adm.Settings.Sensors {
+		if adm.Settings.Sensors[i].Mac == "IN2" {
+			adm.Settings.Sensors[i].Hidden = true
+		}
+	}
+	raw, _ := json.Marshal(adm.Settings)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+	if !sensorsChanged() {
+		t.Fatal("hiding a fitted sensor should flag sensorsChanged")
+	}
+}
+
+func TestForgetSensorUpdatesPicksImmediately(t *testing.T) {
+	a := isolated(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+	a.nowFn = func() time.Time { return time.Unix(now, 0) }
+	post(t, a, fmt.Sprintf(`{"data":{"gw_mac":"GW","tags":{
+		"A":{"id":"A","temperature":-12,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+		"B":{"id":"B","temperature":-11,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+		"C":{"id":"C","temperature":21,"humidity":40,"pressure":101300,"timestamp":%[1]d},
+		"D":{"id":"D","temperature":20,"humidity":40,"pressure":101300,"timestamp":%[1]d}}}}`, now-60), 200)
+	c, csrf := signIn(t, a)
+	var adm struct{ Settings settings }
+	check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &adm))
+	names := map[string]string{"A": "Piha", "B": "Yard", "C": "Bedroom", "D": "Living room"}
+	for i := range adm.Settings.Sensors {
+		adm.Settings.Sensors[i].Name = names[adm.Settings.Sensors[i].Mac]
+	}
+	raw, _ := json.Marshal(adm.Settings)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+
+	out, _, err := a.roleMACs(t.Context())
+	check(t, err)
+	if strings.Join(out, ",") != "A" {
+		t.Fatalf("got outdoor %v, want [A]", out)
+	}
+
+	// Forgetting the picked outdoor sensor via HTTP immediately promotes the spare.
+	_, err = a.Exec("DELETE FROM readings WHERE mac='A'")
+	check(t, err)
+	call(t, a, "POST", "/api/admin/forget", `{"mac":"A"}`, 200, c, csrf)
+	out, _, err = a.roleMACs(t.Context())
+	check(t, err)
+	if strings.Join(out, ",") != "B" {
+		t.Fatalf("spare outdoor sensor did not take over on forget: got %v, want [B]", out)
+	}
+
+	// Forgetting one of two manually chosen indoor sensors keeps the remaining one,
+	// and forgetting the last returns indoor selection to automatic.
+	energyBody := `{"enabled":true,"public_visible":false,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5,"indoor_sensors":["C","D"]}`
+	call(t, a, "POST", "/api/admin/energy", energyBody, 200, c, csrf)
+	_, err = a.Exec("DELETE FROM readings WHERE mac='C'")
+	check(t, err)
+	call(t, a, "POST", "/api/admin/forget", `{"mac":"C"}`, 200, c, csrf)
+	cfg, err := a.EnergyConfig(t.Context())
+	check(t, err)
+	if !cfg.IndoorSensors.Valid || cfg.IndoorSensors.String != `["D"]` {
+		t.Fatalf("expected remaining manual indoor sensor [D], got %+v", cfg.IndoorSensors)
+	}
+}
+
+func TestChosenSensorsAndManualChoices(t *testing.T) {
+	a := isolated(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, helsinkiLoc).Unix()
+	a.nowFn = func() time.Time { return time.Unix(now, 0) }
+	post(t, a, fmt.Sprintf(`{"data":{"gw_mac":"GW","tags":{
+		"OUT":{"id":"OUT","temperature":-10,"humidity":80,"pressure":101300,"timestamp":%[1]d},
+		"IN":{"id":"IN","temperature":21,"humidity":40,"pressure":101300,"timestamp":%[1]d}}}}`, now-60), 200)
+	_, err := a.Exec(`UPDATE sensors SET name=CASE mac WHEN 'OUT' THEN 'Outside' ELSE 'Bedroom' END`)
+	check(t, err)
+	changed, err := a.refreshPicks(t.Context())
+	check(t, err)
+	if !changed {
+		t.Fatal("initial refreshPicks should report changed")
+	}
+	// Settled sensors that still fit take the fast path with no changes.
+	changed, err = a.refreshPicks(t.Context())
+	check(t, err)
+	if changed {
+		t.Fatal("settled refreshPicks should report unchanged")
+	}
+
+	c, csrf := signIn(t, a)
+	energy := func(choice string) {
+		t.Helper()
+		call(t, a, "POST", "/api/admin/energy", `{"enabled":true,"public_visible":false,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5`+choice+`}`, 200, c, csrf)
+	}
+	want := func(outdoor, indoor string) {
+		t.Helper()
+		out, in, err := a.roleMACs(t.Context())
+		check(t, err)
+		if strings.Join(out, ",") != outdoor || strings.Join(in, ",") != indoor {
+			t.Fatalf("got %v and %v, want %q and %q", out, in, outdoor, indoor)
+		}
+	}
+
+	// Explicit blank outdoor ("") uses no outdoor sensor (FMI stand-in), and empty indoor ([]) uses none.
+	energy(`,"outdoor_sensor":"","indoor_sensors":[]`)
+	want("", "")
+
+	// Manual indoor picking the auto-picked outdoor sensor never double-counts it as outdoor.
+	energy(`,"outdoor_sensor":null,"indoor_sensors":["OUT"]`)
+	want("", "OUT")
+
+	// Manual outdoor picking the auto-picked indoor sensor never double-counts it as indoor.
+	energy(`,"outdoor_sensor":"IN","indoor_sensors":null`)
+	want("IN", "")
 }

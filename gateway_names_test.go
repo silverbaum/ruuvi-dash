@@ -54,10 +54,16 @@ func TestSensorsFollowTheirGateway(t *testing.T) {
 	expect("B", "HOME")
 	send("cabin", at+1201, "B")
 	expect("B", "CABIN")
-	// A sensor whose gateway was removed moves at once.
-	_, err := a.Exec("DELETE FROM gateways WHERE mac='CABIN'")
+	// A sensor stays with its gateway even when the recording interval skips storing a row.
+	_, err := a.Exec("UPDATE config SET record_interval_seconds=3600")
 	check(t, err)
-	send("home", at+1202, "C")
+	send("home", at+1800, "A")
+	send("cabin", at+2399, "A")
+	expect("A", "HOME")
+	// A sensor whose gateway was removed moves at once.
+	_, err = a.Exec("DELETE FROM gateways WHERE mac='CABIN'")
+	check(t, err)
+	send("home", at+2400, "C")
 	expect("C", "HOME")
 }
 
@@ -123,6 +129,66 @@ func TestGatewayNames(t *testing.T) {
 	}
 	admin.Settings.GatewayNames["11:22"] = strings.Repeat("ä", 81)
 	save(400)
+
+	// Lowercase MAC keys normalize, clearing resets the name, and removing a gateway clears its overview ID.
+	load()
+	admin.Settings.Sensors[1].Hidden = false
+	admin.Settings.Gateways = []string{"11:22", "aa:bb"}
+	admin.Settings.GatewayNames = map[string]string{"11:22": "   ", "aa:bb": "Sauna"}
+	save(200)
+	load()
+	if admin.Settings.GatewayNames["11:22"] != "" || admin.Settings.GatewayNames["AA:BB"] != "Sauna" {
+		t.Fatalf("unexpected normalized/cleared gateway names: %+v", admin.Settings.GatewayNames)
+	}
+	var ov struct {
+		Gateways []overviewGateway
+		Sensors  []sensor
+	}
+	check(t, json.Unmarshal(call(t, a, "GET", "/api/overview", "", 200, nil, "").Body.Bytes(), &ov))
+	if len(ov.Gateways) != 1 || ov.Gateways[0].ID != 1 || ov.Gateways[0].Name != "" {
+		t.Fatalf("unexpected overview gateways: %+v", ov.Gateways)
+	}
+	if len(ov.Sensors) != 2 || ov.Sensors[0].Gateway != 1 || ov.Sensors[1].Gateway != 0 {
+		t.Fatalf("removed gateway should yield sensor gateway 0: %+v", ov.Sensors)
+	}
+}
+
+func TestInactiveSettingsValidation(t *testing.T) {
+	a := isolated(t)
+	c, csrf := signIn(t, a)
+	var adm struct{ Settings settings }
+	check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &adm))
+
+	// InactiveDays must be strictly greater than Stale/86400 and at most 3650.
+	bad := adm.Settings
+	bad.Stale = 86400
+	bad.InactiveDays = 1
+	raw, _ := json.Marshal(bad)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
+
+	bad.InactiveDays = 3651
+	raw, _ = json.Marshal(bad)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
+
+	// Valid update toggles hide_inactive to false, and omitting hide_inactive preserves it.
+	good := adm.Settings
+	good.Stale = 86400
+	good.InactiveDays = 2
+	good.HideInactive = false
+	raw, _ = json.Marshal(good)
+	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+
+	var asMap map[string]any
+	check(t, json.Unmarshal(raw, &asMap))
+	delete(asMap, "hide_inactive")
+	omitted, _ := json.Marshal(asMap)
+	call(t, a, "POST", "/api/admin/settings", string(omitted), 200, c, csrf)
+
+	cfg, err := a.Settings(t.Context())
+	check(t, err)
+	if cfg.InactiveDays != 2 || cfg.HideInactive {
+		t.Fatalf("expected inactive_days=2 hide_inactive=false, got %+v", cfg)
+	}
 }
 
 func TestGatewayMigrationAssignsExistingSensors(t *testing.T) {

@@ -81,14 +81,16 @@
   }
 
   const nameOf = (s: Schema['EnergySensor']) => (s.name || s.mac) + (s.hidden ? ' (hidden)' : '')
-  const picked = (kind: string) =>
+  const picked = (kind: string, exclude: (mac: string) => boolean = () => false) =>
     (data?.sensors ?? [])
-      .filter((s) => s.pick === kind)
+      .filter((s) => !s.hidden && s.pick === kind && !exclude(s.mac))
       .map((s) => s.name || s.mac)
       .join(', ')
   let fmi = $derived(cfg?.forecast_source === 'fmi')
-  let autoOutdoor = $derived(picked('outdoor') || (fmi ? 'FMI' : ''))
-  let autoIndoor = $derived(picked('indoor'))
+  let autoOutdoor = $derived(
+    picked('outdoor', (mac) => Boolean(cfg?.indoor_sensors?.includes(mac))) || (fmi ? 'FMI' : ''),
+  )
+  let autoIndoor = $derived(picked('indoor', (mac) => mac === cfg?.outdoor_sensor))
   let unsure = $derived(
     cfg && (cfg.outdoor_sensor == null || cfg.indoor_sensors == null)
       ? data!.sensors.filter((s) => !s.hidden && !s.pick).map((s) => s.name || s.mac)
@@ -99,12 +101,30 @@
     cfg!.indoor_sensors = (on ? [...rest, mac] : rest).sort()
   }
 
-  // Names and automatic picks change when the sensor list is saved.
+  // Names, automatic picks and forgotten sensors change from the Sensors tab.
   export async function refreshSensors() {
     if (!data) return
     const res = await api<Schema['AdminEnergy']>('/api/admin/energy')
+    const known = new Set(res.sensors.map((s) => s.mac))
     data.sensors = res.sensors
     data.sensorsChanged = res.sensorsChanged
+    data.config.outdoor_sensor = res.config.outdoor_sensor
+    data.config.indoor_sensors = res.config.indoor_sensors
+    if (cfg) {
+      if (cfg.outdoor_sensor && !known.has(cfg.outdoor_sensor)) {
+        cfg.outdoor_sensor = res.config.outdoor_sensor
+      }
+      if (cfg.indoor_sensors?.some((mac) => !known.has(mac))) {
+        const remaining = cfg.indoor_sensors.filter((mac) => known.has(mac))
+        cfg.indoor_sensors = remaining.length ? remaining : res.config.indoor_sensors
+      }
+    }
+    if (savedCfg) {
+      const saved = JSON.parse(savedCfg) as Schema['EnergyConfig']
+      saved.outdoor_sensor = res.config.outdoor_sensor
+      saved.indoor_sensors = res.config.indoor_sensors
+      savedCfg = JSON.stringify(saved)
+    }
   }
 
   onMount(() => {

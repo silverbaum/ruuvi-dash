@@ -545,6 +545,7 @@ func (a *app) forget(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	a.updatePicks(ctx)
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})
 }
