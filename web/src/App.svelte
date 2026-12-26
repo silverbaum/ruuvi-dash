@@ -155,28 +155,27 @@
     go(2)
   }
   let queue = Promise.resolve()
-  let queued = false
+  let queued: Promise<void> | undefined
   function refresh() {
-    if (queued) return queue
-    queued = true
-    queue = queue.then(async () => {
-      queued = false
-      try {
-        const snapshot = api<Schema['EnergySnapshot']>('/api/energy').catch(() => null)
-        const ov = await api<Schema['Overview']>('/api/overview')
-        if (resetting) return
-        if (signedIn && ov.csrf !== overview?.csrf) return resetSession()
-        if (Boolean(ov.csrf) !== signedIn) energy = null
-        overview = ov
-        now = overview.now
-        const en = await snapshot
-        if (en && !resetting) energy = ov.csrf || en.publicVisible ? en : null
-        error = ''
-      } catch (e) {
-        error = (e as Error).message
-      }
+    if (queued) return queued
+    queued = queue.then(async () => {
+      queued = undefined
+      const snapshot = api<Schema['EnergySnapshot']>('/api/energy').catch(() => null)
+      const ov = await api<Schema['Overview']>('/api/overview')
+      if (resetting) return
+      if (signedIn && ov.csrf !== overview?.csrf) return resetSession()
+      if (Boolean(ov.csrf) !== signedIn) energy = null
+      overview = ov
+      now = overview.now
+      const en = await snapshot
+      if (en && !resetting) energy = ov.csrf || en.publicVisible ? en : null
+      error = ''
     })
-    return queue
+    // Keep the queue running after failure while callers can still await the original result.
+    queue = queued.catch((e) => {
+      error = e.message
+    })
+    return queued
   }
   $effect(() => {
     const next = overview

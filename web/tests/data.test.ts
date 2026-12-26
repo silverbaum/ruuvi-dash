@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   age,
+  api,
   frameTime,
   gatewayName,
   nearest,
@@ -72,4 +73,40 @@ test('dashboard requests stay on the same origin and reject redirects', async (t
   await dashboardFetch('/api/login', { method: 'POST' })
   assert.equal(mock.mock.calls[0].arguments[1]?.mode, 'same-origin')
   assert.equal(mock.mock.calls[0].arguments[1]?.redirect, 'error')
+})
+
+test('failed sign-in explains the cause and the next step', async (t) => {
+  let reply: () => Promise<Response>
+  t.mock.method(globalThis, 'fetch', () => reply())
+  const fails = async (next: typeof reply, message: RegExp) => {
+    reply = next
+    await assert.rejects(api('/api/login', { password: 'x' }), { message })
+  }
+  await fails(() => Promise.reject(new TypeError('Failed to fetch')), /^Can’t reach .* try again\.$/)
+  await fails(async () => new Response('<html>Bad gateway</html>', { status: 502 }), /server problem/)
+  await fails(
+    async () => Response.json({ message: 'Unable to complete request' }, { status: 500 }),
+    /server logs/,
+  )
+  await fails(
+    async () => Response.json({ message: 'From the server' }, { status: 401 }),
+    /^From the server$/,
+  )
+  await fails(async () => new Response('', { status: 403 }), /Reload the page/)
+  const denied = () =>
+    Promise.resolve(Response.json({ message: 'Cross-origin request denied' }, { status: 403 }))
+  await fails(denied, /preserve the Host header/)
+  for (const status of [400, 413])
+    await fails(async () => new Response('', { status }), /Re-enter only your password/)
+  await fails(async () => new Response('<html>Portal</html>'), /unexpected reply/)
+
+  // Other requests keep their own errors.
+  reply = denied
+  await assert.rejects(api('/api/logout', {}), { message: 'Cross-origin request denied' })
+  for (const status of [400, 500]) {
+    reply = async () => Response.json({ message: 'From the server' }, { status })
+    await assert.rejects(api('/api/admin'), { message: 'From the server' })
+  }
+  reply = () => Promise.reject(new TypeError('Failed to fetch'))
+  await assert.rejects(api('/api/admin'), { message: 'Failed to fetch' })
 })

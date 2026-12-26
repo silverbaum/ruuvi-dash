@@ -51,7 +51,7 @@ func (a *app) secureRequest(r *http.Request) bool {
 func (a *app) passwordRoute(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		if !a.secureRequest(r) {
-			return problem{403, "Use HTTPS or localhost to sign in"}
+			return problem{403, "Passwords need a secure connection. Open the dashboard over HTTPS or on localhost and try again."}
 		}
 		return h(w, r)
 	}
@@ -99,8 +99,13 @@ func (a *app) checkPassword(w http.ResponseWriter, r *http.Request, password str
 		until = limiter.global.reset
 	}
 	if now.Before(until) {
-		w.Header().Set("Retry-After", strconv.Itoa(int((until.Sub(now)+time.Second-1)/time.Second)))
-		return problem{429, "Too many sign-in attempts. Try again later."}
+		seconds := strconv.Itoa(int((until.Sub(now) + time.Second - 1) / time.Second))
+		w.Header().Set("Retry-After", seconds)
+		unit := " seconds"
+		if seconds == "1" {
+			unit = " second"
+		}
+		return problem{429, "Too many sign-in attempts. Wait " + seconds + unit + ", then try again."}
 	}
 	if a.passwordOK(password) {
 		delete(limiter.byPeer, ip)
@@ -121,5 +126,5 @@ func (a *app) checkPassword(w http.ResponseWriter, r *http.Request, password str
 	}
 	limiter.byPeer[ip] = failures
 	log.Printf("Password verification failed for peer %s", ip)
-	return unauthorized
+	return wrongPassword
 }

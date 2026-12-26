@@ -29,6 +29,7 @@ const cookieName = "__Host-ruuvidash-admin"
 const lifetime = 90 * 24 * time.Hour
 
 var unauthorized = problem{401, "Sign in again or check your password"}
+var wrongPassword = problem{401, "Incorrect password. Check it and try again."}
 
 func newApp(s *store, password string) (*app, error) {
 	cfg, err := s.Settings(context.Background())
@@ -162,10 +163,10 @@ func setCookie(w http.ResponseWriter, value string, age int) {
 
 func (a *app) login(w http.ResponseWriter, r *http.Request) error {
 	if a.password == "" {
-		return problem{404, "Administration disabled"}
+		return problem{404, "Sign-in is turned off. Set RUUVIDASH_PASSWORD on the server, then restart it."}
 	}
 	if r.Header.Get("X-Ruuvi-Login") != "1" {
-		return problem{403, "Missing login header"}
+		return problem{403, "The sign-in request was incomplete. Reload the page and try again."}
 	}
 	var body struct{ Password string }
 	if err := decode(r, &body); err != nil {
