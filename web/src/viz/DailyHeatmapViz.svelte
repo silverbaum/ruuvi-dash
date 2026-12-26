@@ -62,9 +62,9 @@
   }
 
   const modes = [
-    { id: 'value', label: 'Absolute' },
-    { id: 'mean_diff', label: 'vs Mean' },
-    { id: 'median_diff', label: 'vs Median' },
+    { id: 'value', label: 'Values' },
+    { id: 'mean_diff', label: 'Vs average' },
+    { id: 'median_diff', label: 'Vs median' },
     { id: 'range_outside', label: 'Outside range' },
     { id: 'events', label: 'Events' },
   ]
@@ -72,35 +72,34 @@
 
 <div class="heat-wrap">
   <div class="heat-bar">
-    <div class="heat-modes" role="group" aria-label="Heatmap display mode">
+    <select
+      class="mode"
+      aria-label="Heatmap mode"
+      value={mode}
+      onchange={(e) => onModeChange?.(e.currentTarget.value)}
+    >
       {#each modes as m}
-        {#if m.id !== 'range_outside' || data.hasRange}
-          <button type="button" class:active={mode === m.id} onclick={() => onModeChange?.(m.id)}>
-            {m.label}
-          </button>
-        {/if}
+        {#if m.id !== 'range_outside' || data.hasRange}<option value={m.id}>{m.label}</option>{/if}
       {/each}
-    </div>
+    </select>
     <div class="heat-readout">
       {#if hovered}
         <strong>{hovered.date} · {String(hovered.hour).padStart(2, '0')}:00</strong>
         {#if hovered.cell}
-          <span>{formatCell(hovered.cell)} · {hovered.cell.coveredPct}% covered</span>
+          <span>{formatCell(hovered.cell)}</span>
         {:else}
-          <span>No supported readings</span>
+          <span>No readings</span>
         {/if}
-      {:else}
-        <span>Click any cell to open that day in Explore</span>
       {/if}
     </div>
   </div>
 
   {#if !dates.length}
-    <p class="viz-empty">No daily heatmap data available for this range.</p>
+    <p class="viz-empty">No readings</p>
   {:else}
     <div class="heat-scroll">
       <div class="heat-grid" style:--cols="24">
-        <div class="heat-corner">Date</div>
+        <div class="heat-corner"></div>
         {#each Array(24) as _, h}
           <div class="heat-hour">{h % 3 === 0 ? String(h).padStart(2, '0') : ''}</div>
         {/each}
@@ -158,23 +157,10 @@
     flex-wrap: wrap;
     font-size: 12px;
   }
-  .heat-modes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    background: var(--bg);
-    padding: 3px;
-    border-radius: 6px;
-  }
-  .heat-modes button {
-    padding: 4px 9px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .heat-modes button.active {
-    background: var(--tint);
-    color: var(--accent);
+  .mode {
+    min-height: 36px;
+    padding-block: 5px;
+    font-size: 13px;
   }
   .heat-readout {
     color: var(--muted);

@@ -10,14 +10,12 @@
     selected,
     choose,
     omitted,
-    gap,
   }: {
     events: Incident[]
     filter: string
     selected: Incident | null
     choose: (e: Incident) => void
     omitted: number
-    gap: number
   } = $props()
   const icons = {
     cooling: ThermometerSnowflake,
@@ -32,21 +30,11 @@
   <header>
     <h2>Events <span>{events.length}</span></h2>
     <select aria-label="Filter events" bind:value={filter}>
-      <option value="">All types</option>
+      <option value="">All</option>
       {#each Object.entries(eventLabels) as [key, title]}<option value={key}>{title}</option>{/each}
     </select>
   </header>
-  <details>
-    <summary>Detection rules</summary>
-    <p>
-      Within 10 min, temperature falls 2 °C or humidity rises 10 percentage points. A change of 25°
-      between near-rest readings suggests rotation. Acceleration outside 0.8–1.2 g suggests motion.
-    </p>
-    <p>
-      Gaps exceed {gap} seconds without readings. Repeat changes within 5 min are grouped by type and tag.
-    </p>
-  </details>
-  {#if omitted}<p>{omitted} earlier events omitted. Narrow the range to see them.</p>{/if}
+  {#if omitted}<p>{omitted} earlier events not shown</p>{/if}
   <div class="feed">
     {#each events as event}
       {@const Icon = icons[event.kind]}
@@ -62,7 +50,7 @@
           <small>{stamp(event.time)}</small>
         </span>
       </button>
-    {:else}<p>No matching events in this range.</p>
+    {:else}<p>None</p>
     {/each}
   </div>
 </section>
@@ -90,27 +78,20 @@
     font-size: 13px;
     max-width: 145px;
     min-height: 36px;
-    padding: 4px 8px;
+    padding-block: 4px;
     field-sizing: content;
   }
-  details,
   p,
   small,
   button span {
     font-size: 12px;
     color: var(--muted);
   }
-  details {
-    margin: 8px 0 12px;
-  }
-  summary {
-    color: var(--accent);
-    cursor: pointer;
-  }
   p {
     margin-block: 8px;
   }
   .feed {
+    margin-top: 10px;
     overflow-y: auto;
     flex: 1 1 0;
     min-height: 155px;

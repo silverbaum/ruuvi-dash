@@ -28,17 +28,15 @@
     <strong>{data.labelA ?? 'Sensor A'} → {data.labelB ?? 'Sensor B'}</strong>
     {#if !data.suppressed && data.bestLagMinutes != null && data.bestLagR != null}
       <span class="badge-strong">
-        Strongest supported delay: {data.bestLagMinutes > 0 ? '+' : ''}{data.bestLagMinutes} min (r = {data.bestLagR.toFixed(
-          2,
-        )})
+        {Math.abs(data.bestLagMinutes)} min {data.bestLagMinutes < 0 ? 'earlier' : 'later'}
       </span>
     {:else}
-      <span class="badge-muted">No clear delay supported above lag 0</span>
+      <span class="badge-muted">No clear delay</span>
     {/if}
   </div>
 
   {#if !lags.length}
-    <p class="viz-empty">Insufficient aligned data to evaluate candidate delays.</p>
+    <p class="viz-empty">{data.labelB ? 'Not enough readings' : 'Choose two sensors'}</p>
   {:else}
     <div class="lag-bars" role="img" aria-label="Cross-correlation across time delays">
       <div class="zero-line"></div>
@@ -73,11 +71,10 @@
       <span>{lags[0]?.minutes ?? 0} min</span>
       <span>
         {#if hovered}
-          Lag {hovered.minutes > 0 ? '+' : ''}{hovered.minutes} min:
-          <strong>{hovered.r != null ? `r = ${hovered.r.toFixed(2)}` : 'Unavailable'}</strong>
-          ({hovered.samples} pairs)
+          {hovered.minutes > 0 ? '+' : ''}{hovered.minutes} min:
+          <strong>{hovered.r != null ? hovered.r.toFixed(2) : '—'}</strong>
         {:else}
-          0 min (simultaneous)
+          Correlation by delay
         {/if}
       </span>
       <span>+{lags.at(-1)?.minutes ?? 0} min</span>

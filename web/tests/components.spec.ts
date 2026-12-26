@@ -12,8 +12,9 @@ test('analysis disclosure submits once, keeps the password out of headers and re
     ai: true,
     enabled: true,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -61,7 +62,7 @@ test('analysis disclosure submits once, keeps the password out of headers and re
   await expect(input).toHaveCSS('font-size', '16px')
   expect((await input.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await page.getByLabel('Analysis window').selectOption('hour')
-  await expect(page.getByText(/same hour on the previous/)).toBeVisible()
+  await expect(page.getByText(/^Compared with .*hour/)).toBeVisible()
   await input.fill('ä☀')
   expect(count).toBe(0)
   const pending = page.waitForRequest('**/analyze?window=hour&timezone=*')
@@ -79,13 +80,12 @@ test('analysis disclosure submits once, keeps the password out of headers and re
   await expect(page.getByText(/Some baseline/)).toBeVisible()
   await page.getByText('Stable temperature').click()
   await expect(page.getByText(/Temperature stayed/)).toBeVisible()
-  await expect(page.getByText('Suggested check')).toHaveCount(1)
+  await expect(page.locator('.evidence').getByText('Try', { exact: true })).toHaveCount(1)
   await page.getByText('Data coverage').click()
-  await expect(page.getByText('Baseline 62%')).toBeVisible()
-  await expect(page.getByText('Stale at analysis time')).toBeVisible()
+  await expect(page.locator('.coverage li')).toContainText('Offline')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
   await page.setViewportSize({ width: 1280, height: 900 })
-  await expect(page.getByText('Selected period 98.5%')).toBeVisible()
+  await expect(page.getByText('98.5%')).toBeVisible()
   await page.getByLabel('Analysis window').selectOption('month')
   await expect(page.locator('.result')).toHaveCount(0)
   await expect(input).toHaveValue('')
@@ -103,8 +103,9 @@ test('chart and cards handle missing samples, stale sensors and long labels', as
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -118,8 +119,8 @@ test('chart and cards handle missing samples, stale sensors and long labels', as
   const first = page.locator('.acceleration li').first()
   await expect(first.locator('.axis span')).toHaveText(['0.000', '—', '-1.250'])
   await expect(first.locator('.total b')).toHaveText('—')
-  await expect(page.getByText('3 of 4 sensors online')).toBeVisible()
-  await expect(page.getByText('No readings in this range')).toBeVisible()
+  await expect(page.locator('.card.offline')).toHaveCount(1)
+  await expect(page.getByText('No readings', { exact: true })).toBeVisible()
   await page.getByLabel('Metric').selectOption('pressure')
   await expect(page.locator('.lines path')).toHaveCount(4)
   async function checkWidths() {
@@ -154,8 +155,9 @@ test('3D view loads on demand and supports orbit, reset, sensor changes and live
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -194,9 +196,9 @@ test('3D view loads on demand and supports orbit, reset, sensor changes and live
   await expect(orbit).not.toHaveAttribute('aria-valuetext', initial!)
   await page.getByLabel('Reset camera').click()
   await page.getByRole('button', { name: 'Vector', exact: true }).click()
-  await expect(viewer).toContainText('gold arrow')
+  await expect(viewer).toContainText('Includes gravity')
   await viewer.screenshot({ path: info.outputPath('vector.png') })
-  await page.getByRole('button', { name: 'Tag tilt' }).click()
+  await page.getByRole('button', { name: 'Tilt', exact: true }).click()
   for (const width of [320, 390, 768, 1024]) {
     await page.setViewportSize({ width, height: 900 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
@@ -214,8 +216,8 @@ test('3D view loads on demand and supports orbit, reset, sensor changes and live
   Object.assign(sample.sensors[0].latest, { accelZ: 2, acceleration: 2 })
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect(viewer).toContainText('2.000 g')
-  await expect(page.getByRole('button', { name: 'Tag tilt' })).toBeDisabled()
-  await expect(viewer).toContainText('Tilt is unavailable')
+  await expect(page.getByRole('button', { name: 'Tilt', exact: true })).toBeDisabled()
+  await expect(viewer).toContainText('No tilt this far from 1 g')
   await toggle.click()
   await expect(viewer).toHaveCount(0)
 })
@@ -228,8 +230,9 @@ test('clearing a timeline marker preserves acceleration playback', async ({ page
     ai: false,
     enabled: false,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -240,12 +243,12 @@ test('clearing a timeline marker preserves acceleration playback', async ({ page
   await page.goto('/explore')
   const player = page.getByRole('region', { name: 'Acceleration playback' })
   const slider = player.getByLabel('Historical frame')
-  const latest = player.getByRole('button', { name: 'Latest frame' })
+  const latest = player.getByRole('button', { name: 'Latest' })
   const clear = page.getByRole('button', { name: 'Clear marker' })
   const markers = page.locator('.lane .cursor')
   const event = page
     .getByRole('region', { name: 'Detected events' })
-    .getByRole('button', { name: /Orientation change.*Bedroom/ })
+    .getByRole('button', { name: /Turned.*Bedroom/ })
   await expect(latest).toBeDisabled()
   await player.getByRole('button', { name: '3D view' }).click()
   await event.click()
@@ -285,13 +288,15 @@ test('demo playback keeps its pose, controls and time stable through motion and 
   await page.clock.install({ time: new Date((now - 60) * 1000) })
   await page.clock.pauseAt(new Date(now * 1000))
   await page.route('**/api/overview', (route) =>
-    route.fulfill({ json: { sensors: [], now, stale: 600, inactive_hours: 24, archive_days: 7 } }),
+    route.fulfill({
+      json: { sensors: [], now, stale: 600, inactive_days: 7, hide_inactive: true, gateways: [] },
+    }),
   )
   await page.goto('/explore')
   await page.getByText('View demo').click()
   const player = page.getByRole('region', { name: 'Acceleration playback' })
   await player.getByRole('button', { name: '3D view' }).click()
-  const tilt = player.getByRole('button', { name: 'Tag tilt' })
+  const tilt = player.getByRole('button', { name: 'Tilt', exact: true })
   await expect(tilt).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   const slider = player.getByLabel('Historical frame')
@@ -305,7 +310,7 @@ test('demo playback keeps its pose, controls and time stable through motion and 
       const box = (selector: string) => region.querySelector(selector)!.getBoundingClientRect()
       return [
         box('.player-title strong').x,
-        box('.player-title small').x,
+        box('.player-title button').x,
         box('.viewer').top - box('.player').top,
         box('.viewer').height,
         box('.values span + span').x,
@@ -341,7 +346,7 @@ test('demo playback keeps its pose, controls and time stable through motion and 
   await expect(slider).toHaveValue('48')
   await expect(tilt).toHaveAttribute('aria-pressed', 'true')
   expect(await face.getAttribute('transform')).toBe(reliable)
-  await expect(player.getByText(/Last reliable pose/)).toBeVisible()
+  await expect(player.getByText(/Last known pose/)).toBeVisible()
   await expect(player.locator('.numbers')).toContainText('1.309 g')
   await expect(player.locator('.numbers')).toContainText('—')
   expect(await geometry()).toEqual(initial)
@@ -356,12 +361,11 @@ test('demo playback keeps its pose, controls and time stable through motion and 
   await page.clock.runFor(60)
   await expect(slider).toHaveValue('110')
   expect(await stamp.innerText()).toBe(before)
-  await expect(player.getByText(/Nearest frame/)).toBeHidden()
   expect(await geometry()).toEqual(initial)
   await page.clock.runFor(50)
   await expect(slider).toHaveValue('111')
   expect(await stamp.innerText()).toBe(next)
-  await player.getByText('Latest frame').click()
+  await player.getByText('Latest', { exact: true }).click()
   await expect(slider).toHaveValue('192')
   await expect(stamp).not.toHaveText(latest)
   for (const width of [320, 390]) {
@@ -409,7 +413,7 @@ test('logout clears overview analysis across tabs and back navigation', async ({
   await page.goto('/settings')
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByText('Sign out')).toBeVisible()
+  await expect(page.getByLabel('Sign out')).toBeVisible()
   const second = await context.newPage()
   for (const tab of [page, second]) {
     await tab.goto('/')
@@ -418,8 +422,8 @@ test('logout clears overview analysis across tabs and back navigation', async ({
     await expect(tab.getByText('Private analysis result')).toBeVisible()
   }
   await page.getByRole('link', { name: 'Settings' }).click()
-  await page.getByText('Sign out').click()
-  await expect(page.getByText('Admin sign in')).toBeVisible()
+  await page.getByLabel('Sign out').click()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await expect(second.getByText('Private analysis result')).toHaveCount(0)
   await page.goBack()
   for (const tab of [page, second]) {

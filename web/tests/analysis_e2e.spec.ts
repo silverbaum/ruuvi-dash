@@ -15,8 +15,9 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
     ai: true,
     enabled: true,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: 'csrf-token',
     now,
   }
@@ -52,7 +53,6 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
         name: 'Living room',
         label: 'Living room',
         position: 0,
-        locationType: 'living_room',
       },
       {
         id: 's2',
@@ -60,7 +60,6 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
         name: 'Bedroom',
         label: 'Bedroom',
         position: 1,
-        locationType: 'bedroom',
       },
     ],
     coverage: [
@@ -304,10 +303,10 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
   await page.goto('/explore')
   await page.getByRole('button', { name: 'Analyze range' }).click()
   await expect(page.getByRole('region', { name: 'Analyze range selection' })).toBeVisible()
-  await page.getByRole('button', { name: 'Review & analyze' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
 
   await expect(page.getByRole('heading', { name: 'Analysis', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Scope review' })).toBeVisible()
+  await expect(page.getByLabel('Scope preview')).toBeVisible()
   expect(previewCalls).toBeGreaterThanOrEqual(1)
   expect(analyzeCalls).toBe(0)
 
@@ -319,14 +318,14 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
   expect(analyzeCalls).toBe(1)
 
   // 3. Expand inline finding visualization (local, 0 extra AI requests!).
-  await page.getByRole('button', { name: 'Show chart' }).click()
+  await page.getByRole('button', { name: 'Chart', exact: true }).click()
   await expect(page.getByText('Bedroom overnight cooling curves')).toBeVisible()
   expect(vizCalls).toBeGreaterThanOrEqual(1)
   expect(analyzeCalls).toBe(1)
 
   // 4. View in Explore -> Back to analysis restores report without triggering another AI request!
-  await page.getByRole('button', { name: /View in Explore/ }).click()
-  await expect(page.getByText(/Investigating finding:/)).toBeVisible()
+  await page.getByLabel('Analysis report').getByRole('button', { name: 'Explore' }).first().click()
+  await expect(page.getByText('Faster overnight cooling in Bedroom')).toBeVisible()
   await page.getByRole('button', { name: 'Back to analysis' }).click()
   await expect(page.getByText('Faster overnight cooling in Bedroom')).toBeVisible()
   expect(analyzeCalls).toBe(1)
@@ -339,8 +338,7 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
   await page.getByRole('tab', { name: 'Compare' }).click()
   await page.getByLabel('First report').selectOption('rep-0')
   await page.getByLabel('Second report').selectOption('rep-1')
-  await page.getByRole('button', { name: 'Compare locally' }).click()
-  await expect(page.getByText('Finding changes')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Findings' })).toBeVisible()
   expect(analyzeCalls).toBe(1)
 
   // 6. Responsive widths check (320px, 390px, 768px) with zero horizontal overflow.
@@ -359,8 +357,9 @@ test('Analysis page and nav link are hidden from logged-out visitors', async ({ 
     ai: true,
     enabled: true,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: '',
     now,
   }
@@ -384,9 +383,7 @@ test('Analysis page and nav link are hidden from logged-out visitors', async ({ 
   await expect(page.getByRole('tab', { name: 'Charts' })).toHaveCount(0)
 })
 
-test('Settings analysis context editor stays collapsed by default and saves sensor metadata', async ({
-  page,
-}) => {
+test('Settings sensor editor stays collapsed by default and saves sensor metadata', async ({ page }) => {
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   let savedPayload: { sensors?: Schema['SensorConfig'][] } = {}
@@ -395,8 +392,9 @@ test('Settings analysis context editor stays collapsed by default and saves sens
     ai: true,
     enabled: true,
     stale: 600,
-    inactive_hours: 24,
-    archive_days: 7,
+    inactive_days: 7,
+    hide_inactive: true,
+    gateways: [],
     csrf: 'csrf-token',
     now,
   }
@@ -408,9 +406,10 @@ test('Settings analysis context editor stays collapsed by default and saves sens
     reportCount: 2,
     gatewayAuthRequired: false,
     gateways: [{ mac: 'GW', lastPost: now - 10, lastAuthorization: false }],
-    activity: [{ mac, first: now - 86400, last: now - 10, samples: 120 }],
+    activity: [{ mac, first: now - 86400, last: now - 10, samples: 120, gateway: 'GW' }],
     settings: {
       gateways: ['GW'],
+      gateway_names: { GW: '' },
       retention: 365,
       record_interval_seconds: 0,
       record_on_change: false,
@@ -420,8 +419,8 @@ test('Settings analysis context editor stays collapsed by default and saves sens
       pressure_change: 0.05,
       acceleration_change: 0.2,
       stale: 600,
-      inactive_hours: 24,
-      archive_days: 7,
+      inactive_days: 7,
+      hide_inactive: true,
       site: 'Test home',
       model: 'gpt-5.6-luna',
       effort: 'low',
@@ -434,7 +433,6 @@ test('Settings analysis context editor stays collapsed by default and saves sens
           position: 0,
           hidden: false,
           pinned: false,
-          location_type: '',
           description: '',
           temp_min: null,
           temp_max: null,
@@ -455,26 +453,23 @@ test('Settings analysis context editor stays collapsed by default and saves sens
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/settings')
-  const editBtn = page.getByRole('button', { name: 'Edit analysis context for ' + mac })
-  await expect(editBtn).toBeVisible()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await editBtn.click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await dialog.getByLabel('Location type ' + mac).selectOption('bedroom')
-  await dialog.getByLabel('Movement expected ' + mac).selectOption('false')
-  await dialog.getByLabel('Description ' + mac).fill('Upstairs north-facing bedroom.')
-  await dialog.getByLabel('Minimum expected temperature ' + mac).fill('18')
-  await dialog.getByLabel('Maximum expected temperature ' + mac).fill('23')
-  await dialog.getByLabel('Maximum expected humidity ' + mac).fill('60')
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByText(/Bedroom, 18 to 23 °C/)).toBeVisible()
+  const edit = page.getByRole('button', { name: 'Edit ' + mac })
+  await expect(edit).toHaveAttribute('aria-expanded', 'false')
+  const editor = page.locator('.editor')
+  await expect(editor).toHaveCount(0)
+  await edit.click()
+  await expect(edit).toHaveAttribute('aria-expanded', 'true')
+  await editor.getByLabel('Movement ' + mac).selectOption('false')
+  await editor.getByLabel('Notes ' + mac).fill('Upstairs north-facing bedroom.')
+  await editor.getByLabel('Minimum temperature ' + mac).fill('18')
+  await editor.getByLabel('Maximum temperature ' + mac).fill('23')
+  await editor.getByLabel('Maximum humidity ' + mac).fill('60')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await edit.click()
+  await expect(editor).toHaveCount(0)
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('Settings saved')).toBeVisible()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   const savedSensor = savedPayload.sensors![0]
-  expect(savedSensor.location_type).toBe('bedroom')
   expect(savedSensor.description).toBe('Upstairs north-facing bedroom.')
   expect(savedSensor.temp_min).toBe(18)
   expect(savedSensor.temp_max).toBe(23)

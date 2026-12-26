@@ -40,22 +40,15 @@
 
 <div class="rng-wrap">
   <div class="rng-bar">
-    <div class="rng-modes">
-      <button
-        type="button"
-        class:active={metric !== 'humidity'}
-        onclick={() => onMetricChange?.('temperature')}
-      >
-        Temperature
-      </button>
-      <button
-        type="button"
-        class:active={metric === 'humidity'}
-        onclick={() => onMetricChange?.('humidity')}
-      >
-        Humidity
-      </button>
-    </div>
+    <select
+      class="mode"
+      aria-label="Limit metric"
+      value={metric === 'humidity' ? 'humidity' : 'temperature'}
+      onchange={(e) => onMetricChange?.(e.currentTarget.value)}
+    >
+      <option value="temperature">Temperature</option>
+      <option value="humidity">Humidity</option>
+    </select>
     <div class="rng-key">
       <span><i style:background="var(--s3)"></i>Below</span>
       <span><i style:background="var(--green)"></i>Within</span>
@@ -66,7 +59,7 @@
 
   {#if !(data.configuredCount ?? 0)}
     <p class="viz-empty">
-      No expected {metric} limits configured. Set bounds under Settings → Analysis context.
+      No {metric} limits set. Edit a sensor in Settings to add them.
     </p>
   {:else}
     <div class="rng-list">
@@ -74,14 +67,9 @@
         <div class="rng-row">
           <div class="rng-top">
             <strong>{r.label}</strong>
-            <span class="limit">Limit: {limitText(r)}</span>
+            <span class="limit">{limitText(r)}</span>
             <span class="summary">
-              {r.pctOutsideCovered}% outside covered ({r.excursions} excursion{r.excursions === 1
-                ? ''
-                : 's'})
-              {#if r.baselineOutsidePct != null}
-                · Prior: {r.baselineOutsidePct}%
-              {/if}
+              {r.pctOutsideCovered}% outside{#if r.baselineOutsidePct != null}, was {r.baselineOutsidePct}%{/if}
             </span>
           </div>
           <div
@@ -114,18 +102,9 @@
               <div
                 class="seg missing"
                 style:width={r.uncoveredPct + '%'}
-                title={`Insufficient data: ${r.uncoveredPct}%`}
+                title={`No data: ${r.uncoveredPct}%`}
               ></div>
             {/if}
-          </div>
-          <div class="rng-nums">
-            <span>Below {r.belowPct}%</span>
-            <span>Within {r.withinPct}%</span>
-            <span>Above {r.abovePct}%</span>
-            <span>No data {r.uncoveredPct}%</span>
-            {#if r.longestExcursionMin > 0}<span>
-                Longest excursion {r.longestExcursionMin} min
-              </span>{/if}
           </div>
         </div>
       {/each}
@@ -146,22 +125,10 @@
     flex-wrap: wrap;
     font-size: 12px;
   }
-  .rng-modes {
-    display: flex;
-    gap: 4px;
-    background: var(--bg);
-    padding: 3px;
-    border-radius: 6px;
-  }
-  .rng-modes button {
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .rng-modes button.active {
-    background: var(--tint);
-    color: var(--accent);
+  .mode {
+    min-height: 36px;
+    padding-block: 5px;
+    font-size: 13px;
   }
   .rng-key {
     display: flex;
@@ -224,13 +191,6 @@
   }
   .seg.missing {
     background: var(--grid);
-  }
-  .rng-nums {
-    display: flex;
-    gap: 6px 14px;
-    flex-wrap: wrap;
-    font-size: 11px;
-    color: var(--muted);
   }
   .viz-empty {
     font-size: 13px;

@@ -2,7 +2,7 @@
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { Maximize2, Minimize2, ExternalLink } from '@lucide/svelte'
-  import { api, metricLabels, type Metric, type Schema } from '../data'
+  import { api, type Metric, type Schema } from '../data'
   import { browserTimezone, type VizType } from '../analysis'
   import TimeseriesViz from './TimeseriesViz.svelte'
   import BaselineBandViz from './BaselineBandViz.svelte'
@@ -138,8 +138,7 @@
 <div class="viz-card" class:expanded>
   <div class="viz-card-head">
     <div class="viz-title-wrap">
-      <strong>{title || type.replaceAll('_', ' ')}</strong>
-      <small>{metricLabels[effectiveMetric as Metric] ?? effectiveMetric}</small>
+      {#if title}<strong>{title}</strong>{/if}
     </div>
     <div class="viz-actions">
       {#if onOpenExplore && !response?.expired}
@@ -168,13 +167,11 @@
   </div>
 
   {#if loading && !response}
-    <p class="viz-status" role="status">Computing visualization locally…</p>
+    <p class="viz-status" role="status">Loading…</p>
   {:else if error}
     <p class="viz-status error" role="alert">{error}</p>
   {:else if response?.expired}
-    <p class="viz-status">
-      Historical readings for this period are no longer retained. The report summary remains preserved.
-    </p>
+    <p class="viz-status">These readings have been deleted.</p>
   {:else if response}
     <div class="viz-body">
       {#if response.type === 'timeseries'}
@@ -256,9 +253,6 @@
         <PeriodComparisonViz data={response.data as any} unit={response.unit} />
       {/if}
     </div>
-    {#if response.note}
-      <p class="viz-note">{response.note}</p>
-    {/if}
   {/if}
 </div>
 
@@ -300,10 +294,6 @@
     font-size: 14px;
     color: var(--ink);
   }
-  .viz-card-head small {
-    font-size: 12px;
-    color: var(--muted);
-  }
   .viz-actions {
     display: flex;
     align-items: center;
@@ -318,10 +308,6 @@
     min-width: 0;
   }
   .viz-status,
-  .viz-note {
-    font-size: 12px;
-    color: var(--muted);
-  }
   .viz-status.error {
     color: var(--danger);
   }

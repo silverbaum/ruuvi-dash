@@ -5,6 +5,7 @@ import type { Schema } from './data'
 
 export type EnergySnapshot = Schema['EnergySnapshot']
 export type EnergyPriceSlot = Schema['EnergyPriceSlot']
+export type CoastAdvice = Schema['CoastAdvice']
 export type PriceTier = EnergyPriceSlot['tier']
 
 const HELSINKI_TZ = 'Europe/Helsinki'

@@ -35,37 +35,32 @@
 
 <div class="pc-wrap">
   <div class="pc-head">
-    <span><strong>Focus:</strong> {data.focusLabel ?? '—'}</span>
-    <span><strong>Baseline:</strong> {data.baselineLabel ?? '—'}</span>
+    <span>{data.focusLabel ?? '—'} vs {data.baselineLabel ?? '—'}</span>
   </div>
   {#if !rows.length}
-    <p class="viz-empty">No sensor statistics available for comparison.</p>
+    <p class="viz-empty">Nothing to compare</p>
   {:else}
     <div class="pc-scroll">
       <table class="pc-table">
         <thead>
           <tr>
             <th>Sensor</th>
-            <th>Mean (focus / base)</th>
+            <th>Average</th>
             <th>Change</th>
-            <th>Range (min–max)</th>
-            <th>SD</th>
-            <th>Events/day</th>
-            <th>Coverage</th>
+            <th>Range</th>
+            <th>Events a day</th>
           </tr>
         </thead>
         <tbody>
           {#each rows as r}
             <tr>
               <td><strong>{r.label}</strong></td>
-              <td>{fmt(r.focusMean)} / {fmt(r.baseMean)} {unit}</td>
+              <td>{fmt(r.focusMean)} {unit}</td>
               <td class:pos={(r.deltaMean ?? 0) > 0} class:neg={(r.deltaMean ?? 0) < 0}>
                 {fmtDelta(r.deltaMean)}
               </td>
               <td>{fmt(r.focusMin)}–{fmt(r.focusMax)} {unit}</td>
-              <td>{fmt(r.focusSd, 2)} / {fmt(r.baseSd, 2)}</td>
-              <td>{r.focusEventsPerDay.toFixed(1)} / {r.baseEventsPerDay.toFixed(1)}</td>
-              <td>{r.focusCoverage}% / {r.baseCoverage}%</td>
+              <td>{r.baseEventsPerDay.toFixed(1)} → {r.focusEventsPerDay.toFixed(1)}</td>
             </tr>
           {/each}
         </tbody>
@@ -85,9 +80,6 @@
     gap: 8px 16px;
     font-size: 12px;
     color: var(--muted);
-  }
-  .pc-head strong {
-    color: var(--ink);
   }
   .pc-scroll {
     overflow-x: auto;

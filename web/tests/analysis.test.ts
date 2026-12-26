@@ -7,7 +7,6 @@ import {
   correlationColor,
   divergingColor,
   formatDuration,
-  locationLabel,
   objectiveLabel,
   sequentialColor,
   vizCatalog,
@@ -22,12 +21,9 @@ describe('analysis helpers', () => {
     assert.equal(formatDuration(172800), '2 d')
   })
 
-  it('maps location presets and objectives', () => {
-    assert.equal(locationLabel('living_room'), 'Living room')
-    assert.equal(locationLabel(''), '')
-    assert.equal(locationLabel('custom_loft'), 'custom_loft')
-    assert.equal(objectiveLabel('heating'), 'Heating and insulation')
-    assert.equal(objectiveLabel(undefined), 'General overview')
+  it('maps objectives', () => {
+    assert.equal(objectiveLabel('heating'), 'Heating')
+    assert.equal(objectiveLabel(undefined), 'Overview')
   })
 
   it('produces safe colors for extreme and missing values', () => {

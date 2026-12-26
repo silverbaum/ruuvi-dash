@@ -56,8 +56,7 @@ type Config struct {
 	Model                 string       `json:"model"`
 	Effort                string       `json:"effort"`
 	Secret                []byte       `json:"secret"`
-	InactiveHours         int64        `json:"inactive_hours"`
-	ArchiveDays           int64        `json:"archive_days"`
+	InactiveDays          int64        `json:"inactive_days"`
 	LastAuthorization     sql.NullBool `json:"last_authorization"`
 	RecordIntervalSeconds int64        `json:"record_interval_seconds"`
 	RecordOnChange        bool         `json:"record_on_change"`
@@ -68,6 +67,7 @@ type Config struct {
 	AccelerationChange    float64      `json:"acceleration_change"`
 	AutoSaveAnalyses      bool         `json:"auto_save_analyses"`
 	AnalysisRetention     int64        `json:"analysis_retention"`
+	HideInactive          bool         `json:"hide_inactive"`
 }
 
 type EnergyConfig struct {
@@ -94,6 +94,8 @@ type EnergyConfig struct {
 	StationID         sql.NullInt64   `json:"station_id"`
 	ResolvedStation   sql.NullInt64   `json:"resolved_station"`
 	ForecastOccupancy string          `json:"forecast_occupancy"`
+	OutdoorSensor     sql.NullString  `json:"outdoor_sensor"`
+	IndoorSensors     sql.NullString  `json:"indoor_sensors"`
 }
 
 type EnergyModel struct {
@@ -124,12 +126,14 @@ type EnergyModel struct {
 	LearnedHigh        sql.NullFloat64 `json:"learned_high"`
 	StationOffsets     string          `json:"station_offsets"`
 	Cooldown           string          `json:"cooldown"`
+	Sensors            string          `json:"sensors"`
 }
 
 type Gateway struct {
 	Mac               string       `json:"mac"`
 	LastPost          int64        `json:"last_post"`
 	LastAuthorization sql.NullBool `json:"last_authorization"`
+	Name              string       `json:"name"`
 }
 
 type MeterImport struct {
@@ -173,14 +177,15 @@ type Sensor struct {
 	Position         int64           `json:"position"`
 	Hidden           bool            `json:"hidden"`
 	Pinned           bool            `json:"pinned"`
-	LocationType     string          `json:"location_type"`
-	Description      string          `json:"description"`
 	TempMin          sql.NullFloat64 `json:"temp_min"`
 	TempMax          sql.NullFloat64 `json:"temp_max"`
 	HumidityMin      sql.NullFloat64 `json:"humidity_min"`
 	HumidityMax      sql.NullFloat64 `json:"humidity_max"`
 	MovementExpected sql.NullBool    `json:"movement_expected"`
-	Role             string          `json:"role"`
+	Gateway          string          `json:"gateway"`
+	GatewaySeen      int64           `json:"gateway_seen"`
+	Pick             string          `json:"pick"`
+	Description      string          `json:"description"`
 }
 
 type SensorActivity struct {

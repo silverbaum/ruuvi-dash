@@ -1144,7 +1144,7 @@
     },
     "/api/admin/energy/fit": {
       "post": {
-        "description": "Fit a candidate thermal building model from imported meter data and role sensors without activating it.",
+        "description": "Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1446,13 +1446,9 @@
           "pinned": {
             "type": "boolean"
           },
-          "location_type": {
-            "type": "string",
-            "maxLength": 64
-          },
           "description": {
             "type": "string",
-            "maxLength": 500
+            "maxLength": 600
           },
           "temp_min": {
             "type": "number",
@@ -1477,14 +1473,6 @@
           "movement_expected": {
             "type": "boolean",
             "nullable": true
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "",
-              "outdoor",
-              "indoor"
-            ]
           }
         }
       },
@@ -1496,7 +1484,8 @@
           "position",
           "hidden",
           "latest",
-          "pinned"
+          "pinned",
+          "gateway"
         ],
         "properties": {
           "mac": {
@@ -1522,13 +1511,9 @@
           "pinned": {
             "type": "boolean"
           },
-          "role": {
-            "type": "string",
-            "enum": [
-              "",
-              "outdoor",
-              "indoor"
-            ]
+          "gateway": {
+            "type": "integer",
+            "description": "ID of the gateway in the overview, or 0 when unknown."
           }
         }
       },
@@ -1541,8 +1526,9 @@
           "csrf",
           "ai",
           "now",
-          "inactive_hours",
-          "archive_days"
+          "inactive_days",
+          "hide_inactive",
+          "gateways"
         ],
         "properties": {
           "sensors": {
@@ -1566,11 +1552,32 @@
           "now": {
             "type": "integer"
           },
-          "inactive_hours": {
-            "type": "integer"
+          "inactive_days": {
+            "type": "integer",
+            "description": "Days without readings before a sensor counts as inactive."
           },
-          "archive_days": {
-            "type": "integer"
+          "hide_inactive": {
+            "type": "boolean",
+            "description": "Leave inactive sensors out of Overview unless they are pinned."
+          },
+          "gateways": {
+            "type": "array",
+            "description": "Gateways with visible sensors. Addresses are left out.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -1598,6 +1605,7 @@
         "type": "object",
         "required": [
           "gateways",
+          "gateway_names",
           "retention",
           "record_interval_seconds",
           "record_on_change",
@@ -1611,14 +1619,22 @@
           "model",
           "effort",
           "sensors",
-          "inactive_hours",
-          "archive_days"
+          "inactive_days",
+          "hide_inactive"
         ],
         "properties": {
           "gateways": {
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "gateway_names": {
+            "type": "object",
+            "description": "Names by gateway address. When saving, missing addresses keep their name.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 80
             }
           },
           "retention": {
@@ -1676,11 +1692,11 @@
               "$ref": "#/components/schemas/SensorConfig"
             }
           },
-          "inactive_hours": {
+          "inactive_days": {
             "type": "integer"
           },
-          "archive_days": {
-            "type": "integer"
+          "hide_inactive": {
+            "type": "boolean"
           },
           "auto_save_analyses": {
             "type": "boolean"
@@ -2058,9 +2074,6 @@
           },
           "position": {
             "type": "integer"
-          },
-          "locationType": {
-            "type": "string"
           },
           "description": {
             "type": "string"
@@ -2532,9 +2545,6 @@
                 "position": {
                   "type": "integer"
                 },
-                "locationType": {
-                  "type": "string"
-                },
                 "tempMin": {
                   "type": "number",
                   "nullable": true
@@ -2971,8 +2981,10 @@
         "required": [
           "count",
           "low",
+          "lowTime",
           "mean",
           "high",
+          "highTime",
           "sd"
         ],
         "properties": {
@@ -2982,11 +2994,19 @@
           "low": {
             "type": "number"
           },
+          "lowTime": {
+            "type": "integer",
+            "description": "When the value was first measured, in Unix seconds."
+          },
           "mean": {
             "type": "number"
           },
           "high": {
             "type": "number"
+          },
+          "highTime": {
+            "type": "integer",
+            "description": "When the value was first measured, in Unix seconds."
           },
           "sd": {
             "type": "number"
@@ -3038,7 +3058,8 @@
           "mac",
           "first",
           "last",
-          "samples"
+          "samples",
+          "gateway"
         ],
         "properties": {
           "mac": {
@@ -3052,6 +3073,10 @@
           },
           "samples": {
             "type": "integer"
+          },
+          "gateway": {
+            "type": "string",
+            "description": "Address of the gateway that reports the sensor, blank when unknown."
           }
         }
       },
@@ -3115,7 +3140,9 @@
           "unoccupied_temp_c",
           "forecast_occupancy",
           "manual_targets",
-          "planned_stays"
+          "planned_stays",
+          "outdoor_sensor",
+          "indoor_sensors"
         ],
         "properties": {
           "enabled": {
@@ -3204,6 +3231,19 @@
             "items": {
               "$ref": "#/components/schemas/PlannedStay"
             }
+          },
+          "outdoor_sensor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice."
+          },
+          "indoor_sensors": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Null picks sensors automatically. Omitting the field in a request keeps the saved choice."
           }
         }
       },
@@ -4181,7 +4221,9 @@
           "forecastIssued",
           "priceFeedError",
           "forecastError",
-          "observationError"
+          "observationError",
+          "sensors",
+          "sensorsChanged"
         ],
         "properties": {
           "config": {
@@ -4228,6 +4270,16 @@
           },
           "observationError": {
             "type": "string"
+          },
+          "sensors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnergySensor"
+            }
+          },
+          "sensorsChanged": {
+            "type": "boolean",
+            "description": "The sensors in use differ from those the active model was fitted with."
           }
         }
       },
@@ -4417,6 +4469,36 @@
           },
           "timingEuro": {
             "type": "number"
+          }
+        }
+      },
+      "EnergySensor": {
+        "type": "object",
+        "required": [
+          "mac",
+          "name",
+          "hidden",
+          "pick"
+        ],
+        "properties": {
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pick": {
+            "type": "string",
+            "enum": [
+              "",
+              "outdoor",
+              "indoor",
+              "other"
+            ],
+            "description": "The saved automatic pick. Blank means undecided."
           }
         }
       }

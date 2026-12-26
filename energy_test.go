@@ -362,28 +362,29 @@ func TestSensorRolesHiddenPolicyStaleAndCSRF(t *testing.T) {
 	check(t, err)
 	check(t, a.saveSpotPricesTx(t.Context(), elRows))
 
-	// Load current admin settings to edit sensor roles.
+	// Load current admin settings to edit sensors.
 	admRes := call(t, a, "GET", "/api/admin", "", 200, c, "")
 	var adm struct{ Settings settings }
 	check(t, json.Unmarshal(admRes.Body.Bytes(), &adm))
 
-	// Reject >1 outdoor sensor atomically.
-	badCfg := adm.Settings
-	badCfg.Sensors[0].Role = optField[string]{Set: true, Valid: true, Value: "outdoor"}
-	badCfg.Sensors[1].Role = optField[string]{Set: true, Valid: true, Value: "outdoor"}
-	rawBad, _ := json.Marshal(badCfg)
-	call(t, a, "POST", "/api/admin/settings", string(rawBad), 400, c, csrf)
+	// Reject unknown sensors and one sensor on both sides.
+	energyBody := func(choice string) string {
+		return `{"enabled":true,"public_visible":true,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0.5,"transfer_day_c":4.0,"tax_c":2.8,"comfort_floor":10,"frost_floor":5` + choice + `}`
+	}
+	for _, bad := range []string{`,"outdoor_sensor":"NOPE"`, `,"indoor_sensors":["NOPE"]`, `,"outdoor_sensor":"IN1","indoor_sensors":["IN1"]`} {
+		call(t, a, "POST", "/api/admin/energy", energyBody(bad), 400, c, csrf)
+	}
+	call(t, a, "POST", "/api/admin/energy", energyBody(`,"outdoor_sensor":"OUT1","indoor_sensors":["IN1","IN2"]`), 200, c, csrf)
+	// A client that doesn't know the fields keeps the choices.
+	call(t, a, "POST", "/api/admin/energy", energyBody(""), 200, c, csrf)
 
-	// Assign OUT1=outdoor (hidden!), IN1=indoor, IN2=indoor.
+	// Hide the chosen outdoor sensor.
 	goodCfg := adm.Settings
 	for i := range goodCfg.Sensors {
 		switch goodCfg.Sensors[i].Mac {
 		case "OUT1":
 			goodCfg.Sensors[i].Name = "SecretYard"
-			goodCfg.Sensors[i].Role = optField[string]{Set: true, Valid: true, Value: "outdoor"}
 			goodCfg.Sensors[i].Hidden = true
-		case "IN1", "IN2":
-			goodCfg.Sensors[i].Role = optField[string]{Set: true, Valid: true, Value: "indoor"}
 		}
 	}
 	rawGood, _ := json.Marshal(goodCfg)
@@ -1294,7 +1295,7 @@ func copyBackupSensorReadings(t *testing.T, dst *app, backupPath string, macAlia
 	q := dst.WithTx(tx)
 	for _, alias := range macAliases {
 		check(t, q.Register(ctx, alias))
-		_, err = tx.Exec("UPDATE sensors SET name = ?, role = ? WHERE mac = ?", alias, roles[alias], alias)
+		_, err = tx.Exec("UPDATE sensors SET name = ?, pick = ? WHERE mac = ?", alias, roles[alias], alias)
 		check(t, err)
 	}
 
@@ -1748,9 +1749,9 @@ func TestBurnRateMeasuredTrailingAndClockChange(t *testing.T) {
 	q := a.WithTx(tx)
 	check(t, q.Register(t.Context(), "OUT"))
 	check(t, q.Register(t.Context(), "IN"))
-	_, err = tx.Exec("UPDATE sensors SET name='Outdoor', role='outdoor' WHERE mac='OUT'")
+	_, err = tx.Exec("UPDATE sensors SET name='Outdoor', pick='outdoor' WHERE mac='OUT'")
 	check(t, err)
-	_, err = tx.Exec("UPDATE sensors SET name='Indoor', role='indoor' WHERE mac='IN'")
+	_, err = tx.Exec("UPDATE sensors SET name='Indoor', pick='indoor' WHERE mac='IN'")
 	check(t, err)
 
 	// 20 trailing days at 0 °C outdoor (15 °C indoor) and 100 EUR/MWh spot,
@@ -1962,9 +1963,9 @@ func TestUnifiedPredictionSolarAndForecastOccupancy(t *testing.T) {
 	q := a.WithTx(tx)
 	check(t, q.Register(t.Context(), "OUT"))
 	check(t, q.Register(t.Context(), "IN"))
-	_, err = tx.Exec("UPDATE sensors SET name='Out', role='outdoor' WHERE mac='OUT'")
+	_, err = tx.Exec("UPDATE sensors SET name='Out', pick='outdoor' WHERE mac='OUT'")
 	check(t, err)
-	_, err = tx.Exec("UPDATE sensors SET name='In', role='indoor' WHERE mac='IN'")
+	_, err = tx.Exec("UPDATE sensors SET name='In', pick='indoor' WHERE mac='IN'")
 	check(t, err)
 	dayStart, dayEnd := helsinkiDayBounds(time.Unix(now, 0))
 	for ts := dayStart - 86400; ts <= now; ts += 900 {

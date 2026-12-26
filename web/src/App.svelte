@@ -19,10 +19,10 @@
     api,
     label,
     preview,
-    sensorGroups,
+    shownSensors,
+    gatewayName,
     palette,
     nowSeconds,
-    localTime,
     type Schema,
     type Series,
   } from './data'
@@ -76,17 +76,19 @@
   let sparks = $state<Series>({})
   let data = $derived(demo ? preview(now - 86400, now, 'temperature') : null)
   let allSensors = $derived(data?.sensors ?? overview?.sensors ?? [])
-  let groups = $derived(
-    overview ? sensorGroups(allSensors, now, overview) : { recent: [], inactive: [] },
-  )
-  let inactive = $state(false)
-  let available = $state.raw<Set<string>>(new Set())
-  let showingInactive = $derived(page === 0 && inactive && groups.inactive.length > 0)
-  let sensors = $derived(showingInactive ? groups.inactive : groups.recent)
-  let directory = $derived(page === 1 ? allSensors.filter((s) => available.has(s.mac)) : sensors)
-  $effect(() => {
-    if (!groups.inactive.length) inactive = false
+  let shown = $derived(overview ? shownSensors(allSensors, now, overview) : [])
+  // Tabs only help when at least two gateways have something to show.
+  let gateways = $derived.by(() => {
+    const used = demo
+      ? []
+      : (overview?.gateways ?? []).filter((g) => shown.some((s) => s.gateway === g.id))
+    return used.length > 1 ? [{ id: 0, name: 'All' }, ...used] : []
   })
+  let picked = $state(0)
+  let gateway = $derived(gateways.some((g) => g.id === picked) ? picked : 0)
+  let available = $state.raw<Set<string>>(new Set())
+  let sensors = $derived(page || !gateway ? shown : shown.filter((s) => s.gateway === gateway))
+  let directory = $derived(page === 1 ? allSensors.filter((s) => available.has(s.mac)) : sensors)
   let sessionChannel: BroadcastChannel | undefined
   let resetting = false
   function resetSession() {
@@ -107,22 +109,25 @@
     resetSession()
   }
   function switchTab(event: KeyboardEvent) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const last = gateways.length - 1
+    const at = gateways.findIndex((g) => g.id === gateway)
+    const next = {
+      ArrowLeft: at ? at - 1 : last,
+      ArrowRight: at === last ? 0 : at + 1,
+      Home: 0,
+      End: last,
+    }[event.key]
+    if (next == null) return
     event.preventDefault()
-    inactive = event.key === 'End' || (event.key !== 'Home' && !inactive)
+    picked = gateways[next].id
     const tabs = event.currentTarget as HTMLElement
-    tabs.querySelectorAll('button')[Number(inactive)].focus()
+    tabs.querySelectorAll('button')[next].focus()
   }
   let end = $derived(demo ? now : (overview?.now ?? now))
-  let live = $derived(
-    sensors.filter((s) => s.latest && now - s.latest.time <= (overview?.stale ?? 600)).length,
-  )
-  let latest = $derived(Math.max(0, ...sensors.map((s) => s.latest?.time ?? 0)))
   function go(index: number, mac = '') {
     if (index === 2 && !signedIn) {
       index = 3
     }
-    if (index === 0) inactive = false
     if (index !== 1) deepLink = null
     focus = mac
     page = index
@@ -298,12 +303,9 @@
       <div class="directory">
         <h2>{demo ? 'Demo sensors' : 'Sensors'}</h2>
         {#each directory as sensor (sensor.mac)}
-          <button title={'Show history for ' + label(sensor)} onclick={() => go(1, sensor.mac)}>
+          <button title={sensor.mac} onclick={() => go(1, sensor.mac)}>
             <i style:background={palette[sensor.position % palette.length]}></i>
-            <span>
-              {label(sensor)}
-              {#if sensor.name}<small>{sensor.mac}</small>{/if}
-            </span>
+            <span>{label(sensor)}</span>
           </button>
         {/each}
       </div>
@@ -371,67 +373,44 @@
             onGoSettings={() => go(3)}
           />
         {:else}
-          <div class="heading">
-            <div>
-              <h1>Analysis</h1>
-              <p>Sign in as an administrator to open the analysis workspace.</p>
-            </div>
-          </div>
+          <div class="heading"><h1>Analysis</h1></div>
           <div class="empty panel">
-            <Sparkles size={28} />
             <h2>Sign in required</h2>
             {#if overview.enabled}
-              <p>
-                Analysis, saved reports, and sensor context are only available to signed-in
-                administrators.
-              </p>
               <button class="primary" onclick={() => go(3)}>Sign in under Settings</button>
             {:else}
-              <p>Set <code>RUUVIDASH_PASSWORD</code> on the server to enable administrator sign-in.</p>
+              <p>Set <code>RUUVIDASH_PASSWORD</code> on the server first.</p>
             {/if}
           </div>
         {/if}
       {:else if !error}
-        <p>Fetching readings…</p>
+        <p>Loading…</p>
       {/if}
     {:else}
       <div class="heading">
         <div>
-          {#if !page && groups.inactive.length}
+          {#if !page && gateways.length}
             <h1 class="sr-only">Overview</h1>
-            <div
-              class="sensor-tabs"
-              role="tablist"
-              tabindex="-1"
-              aria-label="Overview"
-              onkeydown={switchTab}
-            >
-              <button
-                role="tab"
-                id="recent"
-                aria-controls="overview-panel"
-                tabindex={showingInactive ? -1 : 0}
-                aria-selected={!showingInactive}
-                onclick={() => (inactive = false)}
-              >
-                Live readings
-              </button>
-              <button
-                role="tab"
-                id="inactive"
-                aria-controls="overview-panel"
-                tabindex={showingInactive ? 0 : -1}
-                aria-selected={showingInactive}
-                onclick={() => (inactive = true)}
-              >
-                Inactive sensors <span>{groups.inactive.length}</span>
-              </button>
+            <div class="tabs" role="tablist" tabindex="-1" aria-label="Gateways" onkeydown={switchTab}>
+              {#each gateways as g (g.id)}
+                <button
+                  role="tab"
+                  id={'gateway-' + g.id}
+                  aria-controls="overview-panel"
+                  tabindex={g.id === gateway ? 0 : -1}
+                  aria-selected={g.id === gateway}
+                  onclick={() => (picked = g.id)}
+                >
+                  {gatewayName(g.name, g.id)}
+                </button>
+              {/each}
             </div>
           {:else}
-            <h1>{page === 1 ? 'Explore' : demo ? 'Overview' : 'Live readings'}</h1>
+            <h1>{allPages[page].name}</h1>
           {/if}
-          <p>
-            {#if demo}<FlaskConical size={14} /> Demo data
+          {#if demo}
+            <p>
+              <FlaskConical size={14} /> Demo data
               <button
                 class="link"
                 onclick={() => {
@@ -441,14 +420,11 @@
               >
                 Exit demo
               </button>
-            {:else if showingInactive}Select a tag to see its last day of readings.
-            {:else if sensors.length}{live} of {sensors.length} sensors online
-              {#if latest}<span>Updated {localTime(latest)}</span>{/if}{/if}
-          </p>
+            </p>
+          {/if}
         </div>
-        {#if !page && !showingInactive && overview?.enabled && !demo}<Analysis
+        {#if !page && !gateway && overview?.enabled && overview.ai && !demo}<Analysis
             csrf={overview.csrf}
-            available={overview.ai}
             bind:insight={overviewInsight}
             bind:open={overviewAnalysisOpen}
             onViewExplore={openFindingInExplore}
@@ -458,9 +434,9 @@
       {#if page === 1 && deepLink}
         <div class="notice finding-banner">
           <span>
-            Investigating finding: <strong>{deepLink.title}</strong>
+            {deepLink.title}
             {#if deepLink.occurrences && deepLink.occurrences > 1}
-              <small> · Representative example ({deepLink.occurrences} occurrences)</small>
+              <small>· one of {deepLink.occurrences}</small>
             {/if}
           </span>
           <button type="button" class="link" onclick={returnFromExplore}>
@@ -469,23 +445,18 @@
         </div>
       {/if}
       {#if !overview}
-        {#if !error}<p>Fetching readings…</p>{/if}
+        {#if !error}<p>Loading…</p>{/if}
       {:else if !allSensors.length}
         <Waiting preview={() => (demo = true)} />
       {:else}
         <div
           id="overview-panel"
-          role={!page && groups.inactive.length ? 'tabpanel' : undefined}
-          aria-labelledby={!page && groups.inactive.length
-            ? showingInactive
-              ? 'inactive'
-              : 'recent'
-            : undefined}
+          role={!page && gateways.length ? 'tabpanel' : undefined}
+          aria-labelledby={!page && gateways.length ? 'gateway-' + gateway : undefined}
         >
           {#if !page && !sensors.length}
             <div class="empty panel">
               <h2>No recent readings</h2>
-              <p>Open Explore to see earlier readings or check all tags in Settings.</p>
               <button class="secondary" onclick={() => go(1)}>Explore history</button>
             </div>
           {:else}
@@ -505,11 +476,9 @@
               </div>
             {/if}
             <Chart
-              stale={overview.stale}
               {sparks}
               sensors={page === 1 ? allSensors : sensors}
               bind:available
-              inactive={showingInactive}
               {focus}
               {demo}
               {end}
@@ -521,9 +490,9 @@
             />
             {#if !page}
               <Acceleration {sensors} {now} stale={overview.stale} />
-              {#if !showingInactive && activeEnergy}
+              {#if !gateway && activeEnergy}
                 <div class="panel electricity">
-                  <BurnRate energy={activeEnergy} {now} />
+                  <BurnRate energy={activeEnergy} />
                   <EnergyForecast energy={activeEnergy} />
                 </div>
                 <TimingStrip energy={activeEnergy} />
@@ -537,50 +506,9 @@
 </div>
 
 <style>
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .sensor-tabs {
-    display: flex;
-    align-items: baseline;
-    gap: clamp(14px, 2vw, 28px);
-  }
-  .sensor-tabs button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 42px;
-    font:
-      600 20px 'Manrope Variable',
-      sans-serif;
-    letter-spacing: -0.035em;
-    color: var(--muted);
-    border-bottom: 2px solid transparent;
-  }
-  .sensor-tabs button[aria-selected='true'] {
-    color: var(--ink);
-    border-color: var(--accent);
-  }
-  .sensor-tabs span {
-    color: var(--muted);
-    font:
-      500 13px 'Inter Variable',
-      sans-serif;
-  }
   @media (max-width: 720px) {
-    .heading:has(.sensor-tabs) {
-      display: block;
-    }
-    .heading:has(.sensor-tabs) :global(.ai) {
+    .heading:has(.tabs) :global(.ai) {
       position: static;
-      margin-top: 10px;
-    }
-    .sensor-tabs button {
-      font-size: clamp(15px, 4.4vw, 18px);
     }
   }
   .electricity {

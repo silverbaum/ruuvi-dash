@@ -85,7 +85,6 @@
             {#each available as s}<option value={s.mac}>{label(s)}</option>{/each}
           </select>
           <strong>{frameTime(frame.time)}</strong>
-          <small>{index + 1} / {frames.length}</small>
           <button
             class="link"
             disabled={playbackTime == null}
@@ -95,7 +94,7 @@
               movePlayback(null)
             }}
           >
-            Latest frame
+            Latest
           </button>
         </div>
         <div class="transport">
@@ -150,20 +149,13 @@
             </option>
           </select>
         </div>
-        <p class="offset">
-          {#if playbackTime != null && playbackTime !== frame.time}
-            Nearest frame · {Math.abs(frame.time - playbackTime)} s {frame.time < playbackTime
-              ? 'earlier'
-              : 'later'}
-          {/if}
-        </p>
       </div>
     {/snippet}
   </Acceleration>
 {:else}
   <div class="empty">
-    <h2>Acceleration playback</h2>
-    <p>No complete three-axis readings for these sensors in this range.</p>
+    <h2>Playback</h2>
+    <p>No movement data in this range.</p>
   </div>
 {/if}
 
@@ -200,17 +192,9 @@
     font-weight: 500;
     font-size: 13px;
   }
-  .player-title small {
-    min-width: 10ch;
-    text-align: right;
-  }
-  small,
   p {
     color: var(--muted);
-    font-size: 12px;
-  }
-  .offset {
-    min-height: 1lh;
+    font-size: 13px;
   }
   .play {
     color: var(--accent);

@@ -1,7 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { Clock, Flame, AlertTriangle } from '@lucide/svelte'
   import {
     formatCents,
     formatEur,
@@ -11,18 +10,26 @@
     helsinkiRange,
     helsinkiTime,
     isHelsinkiMidnight,
+    type CoastAdvice,
     type EnergyPriceSlot,
     type EnergySnapshot,
   } from './energy'
 
   let { energy }: { energy: EnergySnapshot } = $props()
 
-  const durations = [1, 2, 3, 4, 6] as const
   const wholeEur = (v: number) => `€${Math.round(Math.abs(v)).toLocaleString()}`
-  const timingVerdict = (yearEur: number) =>
-    Math.abs(yearEur) < 10
-      ? 'about even'
-      : `${wholeEur(yearEur)} a year ${yearEur > 0 ? 'extra' : 'saved'}`
+  const helsinki = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Helsinki'
+  function coastText(c: CoastAdvice) {
+    if (c.savingEur == null) return ''
+    const saves = `saves ${formatEur(c.savingEur)}`
+    if (c.mode === 'coast' && c.endIndoorC != null)
+      return `Heating off: ends at ${formatTempC(c.endIndoorC)}, ${saves}`
+    if (c.mode === 'partial' && c.tCoastHours != null)
+      return `Heating off for ${c.tCoastHours.toFixed(1)} h: ${saves}`
+    if (c.mode === 'preheat' && c.preheatStart != null && c.preheatEnd != null)
+      return `Pre-heat ${helsinkiRange(c.preheatStart, c.preheatEnd)}: ${saves}`
+    return ''
+  }
   let selectedHours = $state<number>(3)
   let hoverIndex = $state<number | null>(null)
   let pinnedIndex = $state<number | null>(null)
@@ -36,8 +43,6 @@
   let hoveredSlot = $derived<EnergyPriceSlot | null>(
     activeIndex != null && activeIndex >= 0 && activeIndex < slots.length ? slots[activeIndex] : null,
   )
-
-  let horizonHours = $derived(slots.length ? Math.round((slots.length * 15) / 60) : 0)
 
   // Y-axis bounds for the SVG bar strip (handles negative prices gracefully).
   let yBounds = $derived.by(() => {
@@ -110,19 +115,7 @@
 
 <section class="panel timing-strip" aria-label="Electricity price timing">
   <div class="strip-head">
-    <div>
-      <h2>Price timing</h2>
-      <p>
-        {#if slots.length}
-          Next {horizonHours} h in Helsinki time
-          {#if timing?.horizonAvgC != null}
-            · avg {formatCents(timing.horizonAvgC)}
-          {/if}
-        {:else}
-          Waiting for upcoming spot prices.
-        {/if}
-      </p>
-    </div>
+    <h2>{energy.spotOnly ? 'Spot price' : 'Electricity price'}</h2>
     <div class="tier-legend" aria-label="Price tiers">
       <span><i style:background="var(--green)"></i>Cheap</span>
       <span><i style:background="var(--s3)"></i>Normal</span>
@@ -134,27 +127,25 @@
     <div class="strip-readout" aria-live="polite">
       {#if hoveredSlot}
         <strong>{helsinkiRange(hoveredSlot.start, hoveredSlot.end)}</strong>
-        <span class="readout-price">
-          {formatCents(hoveredSlot.allInC)}
-          {energy.spotOnly ? 'spot' : 'all-in'}
-        </span>
-        <span class="readout-detail">
-          spot {hoveredSlot.spotInclC.toFixed(1)} + margin {hoveredSlot.marginC.toFixed(2)} + transfer {hoveredSlot.transferC.toFixed(
-            1,
-          )} + tax {hoveredSlot.taxC.toFixed(2)} c
-        </span>
+        <b>{formatCents(hoveredSlot.allInC)}</b>
+        {#if !energy.spotOnly}
+          <span>
+            spot {hoveredSlot.spotInclC.toFixed(1)} · margin {hoveredSlot.marginC.toFixed(2)} · transfer {hoveredSlot.transferC.toFixed(
+              1,
+            )} · tax {hoveredSlot.taxC.toFixed(2)}
+          </span>
+        {/if}
         {#if hoveredSlot.estKW != null}
-          <span class="readout-detail">
-            · est. {formatKW(hoveredSlot.estKW)}
-            {#if hoveredSlot.estCostEur != null}({formatEur(hoveredSlot.estCostEur)} / 15m){/if}
-            {#if hoveredSlot.tempC != null}· {formatTempC(hoveredSlot.tempC)}{/if}
+          <span>
+            ~{formatKW(hoveredSlot.estKW)}{#if hoveredSlot.tempC != null}
+              &nbsp;at {formatTempC(hoveredSlot.tempC)}{/if}
           </span>
         {/if}
       {:else}
-        <span class="readout-hint">
-          {minimumStep === 44 ? 'Swipe for later prices. Tap' : 'Hover or click'} a 15-minute bar for the price
-          and estimated load.
-        </span>
+        <strong>Now</strong>
+        <b>{formatCents(slots[0].allInC)}</b>
+        {#if timing?.horizonAvgC != null}<span>average {timing.horizonAvgC.toFixed(1)}</span>{/if}
+        {#if !helsinki}<span>Helsinki time</span>{/if}
       {/if}
     </div>
 
@@ -287,153 +278,79 @@
       </div>
     </div>
 
-    {#if timing?.flatDay}
-      <p class="flat-note">
-        {timing.flatMessage || 'Little to gain from shifting today'}
-        {#if timing.p10C != null && timing.p90C != null}
-          (spread {(timing.p90C - timing.p10C).toFixed(1)} c/kWh between 10th and 90th percentiles).
-        {/if}
-      </p>
-    {/if}
-
     {#if timing}
       <div class="advice-grid">
         <div class="advice-block">
           <div class="advice-head">
-            <h3><Clock size={15} />Cheapest window</h3>
-            <div class="chips" role="group" aria-label="Window duration">
-              {#each durations as h}
-                <button
-                  type="button"
-                  class:selected={selectedWindow?.hours === h}
-                  aria-pressed={selectedWindow?.hours === h}
-                  disabled={!timing.windows.some((w) => w.hours === h)}
-                  onclick={() => (selectedHours = h)}
-                >
-                  {h}h
-                </button>
-              {/each}
-            </div>
+            <h3>Cheapest</h3>
+            {#if timing.windows.length}
+              <select
+                aria-label="Window duration"
+                value={selectedWindow?.hours}
+                onchange={(e) => (selectedHours = Number(e.currentTarget.value))}
+              >
+                {#each timing.windows as w}
+                  <option value={w.hours}>{w.hours} hour{w.hours === 1 ? '' : 's'}</option>
+                {/each}
+              </select>
+            {/if}
           </div>
           {#if selectedWindow}
-            <div class="window-summary">
+            <div class="slot">
               <strong>{helsinkiRange(selectedWindow.start, selectedWindow.end)}</strong>
               <span>{helsinkiDate(selectedWindow.start)}</span>
-              <b>{formatCents(selectedWindow.avgC)}</b>
+              <b class="low">{formatCents(selectedWindow.avgC)}</b>
+              <span class="end" title="Compared with the average price">
+                6 kW saves {formatEur(selectedWindow.saving6kWEur)}
+              </span>
             </div>
-            <p class="advice-sub">
-              Running 6 kW here, such as a sauna heater, costs about {formatEur(
-                selectedWindow.saving6kWEur,
-              )}
-              less than at the average price of the hours shown.
-            </p>
           {:else}
-            <p class="advice-sub">Not enough published prices for a window yet.</p>
+            <p>Not enough prices yet</p>
           {/if}
           {#if energy.tips?.days}
-            {@const tips = energy.tips}
-            <details class="history">
-              <summary>Your timing so far · {timingVerdict(tips.timingEuro)}</summary>
-              <p>
-                Over the past {tips.days} days, the hours you used electricity in cost {tips.timingEuro >=
-                0
-                  ? 'more'
-                  : 'less'} than spreading the same use evenly through each day, about {wholeEur(
-                  tips.timingEuro,
-                )}
-                a year at that rate.
-              </p>
-              <p>Moving a load to the cheapest hours of the day saves on average</p>
-              <ul>
-                <li>Sauna, 3 kWh in 1 hour <b>{formatEur(tips.saunaEuro)} per use</b></li>
-                <li>Pre-heat, 15 kWh over 3 hours <b>{formatEur(tips.preheatEuro)} per use</b></li>
-              </ul>
-            </details>
+            {@const year = energy.tips.timingEuro}
+            <p title="Compared with using the same amount evenly through each day">
+              Your timing {Math.abs(year) < 10
+                ? 'makes little difference'
+                : `${year > 0 ? 'costs' : 'saves'} ${wholeEur(year)} a year`}
+            </p>
           {/if}
         </div>
 
         <div class="advice-block">
           <div class="advice-head">
-            <h3><Flame size={15} />Peaks to avoid</h3>
+            <h3>Expensive</h3>
             {#if timing.coastingStatus === 'needs_calibration'}
-              <span
-                class="cal-note"
-                title="Coasting needs the building's heat storage, which is fitted from meter data in Settings › Energy"
-              >
-                Coasting advice needs calibration
-              </span>
+              <small>No heating advice yet</small>
             {:else if timing.coastingStatus === 'unverified'}
-              <span
-                class="cal-note"
-                title="Coasting needs the building's heat storage to match metered cool-downs, which are checked when a model is fitted"
-              >
-                Coasting advice hidden
-              </span>
+              <small title="The model doesn’t match your home’s measured cool-downs">
+                No heating advice
+              </small>
             {/if}
           </div>
-          {#if timing.tauWarning}
-            <p class="tau-warn">
-              <AlertTriangle size={13} />
-              {timing.tauWarning}
-            </p>
-          {/if}
-          {#if timing.peaks.length}
-            <ul class="peaks-list">
-              {#each timing.peaks.slice(0, 3) as peak (peak.start)}
-                <li>
-                  <div class="peak-row">
-                    <strong>{helsinkiRange(peak.start, peak.end)}</strong>
-                    <span>{helsinkiDate(peak.start)}</span>
-                    <b>{formatCents(peak.avgC)}</b>
-                    {#if peak.atStakeEur > 0.01}
-                      <span class="stake">~{formatEur(peak.atStakeEur)} at stake</span>
-                    {/if}
-                  </div>
-                  {#if peak.coast}
-                    <p class="coast-msg">{peak.coast.message}</p>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
+          {#each timing.peaks.slice(0, 3) as peak (peak.start)}
+            {@const coast = peak.coast ? coastText(peak.coast) : ''}
+            <div class="slot">
+              <strong>{helsinkiRange(peak.start, peak.end)}</strong>
+              <span>{helsinkiDate(peak.start)}</span>
+              <b class="high">{formatCents(peak.avgC)}</b>
+              {#if peak.atStakeEur > 0.01}
+                <span class="end">~{formatEur(peak.atStakeEur)} extra</span>
+              {/if}
+              {#if coast}<p>{coast}</p>{/if}
+            </div>
           {:else}
-            <p class="advice-sub">
-              {timing.flatDay
-                ? 'Prices stay flat across the visible horizon.'
-                : 'No expensive peaks above the typical price in the visible horizon.'}
-            </p>
-          {/if}
+            <p>{timing.flatDay ? 'Prices are flat' : 'No peaks'}</p>
+          {/each}
         </div>
       </div>
     {/if}
-
-    <p class="advisory-foot">Advisory only — no heating devices are controlled automatically.</p>
+  {:else}
+    <p>Waiting for prices</p>
   {/if}
 </section>
 
 <style>
-  .history {
-    font-size: 13px;
-  }
-  .history summary {
-    color: var(--accent);
-    min-height: 44px;
-    padding: 12px 0;
-    cursor: pointer;
-  }
-  .history ul {
-    list-style: none;
-    padding: 0;
-    margin: 6px 0;
-  }
-  .history li {
-    display: flex;
-    justify-content: space-between;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .history p + p {
-    margin-top: 8px;
-  }
   .timing-strip {
     padding: 18px 22px;
     margin-bottom: 18px;
@@ -443,14 +360,10 @@
   }
   .strip-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 16px;
-  }
-  .strip-head p {
-    font-size: 13px;
-    margin-top: 3px;
   }
   .tier-legend {
     display: flex;
@@ -474,22 +387,15 @@
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 6px 12px;
+    gap: 4px 12px;
     min-height: 24px;
-    font-size: 13px;
-    padding: 7px 10px;
-    border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--grid);
+    font-size: 14px;
   }
-  .readout-price {
-    font-weight: 620;
-    color: var(--ink);
-  }
-  .readout-detail,
-  .readout-hint {
+  .strip-readout span,
+  p,
+  small {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
   }
   .strip-viewport {
     position: relative;
@@ -530,18 +436,11 @@
     cursor: pointer;
     outline: none;
   }
-  .flat-note {
-    font-size: 13px;
-    color: var(--muted);
-    background: var(--raised);
-    border-radius: 6px;
-    padding: 8px 12px;
-  }
   .advice-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-    padding-top: 6px;
+    gap: 14px 36px;
+    padding-top: 14px;
     border-top: 1px solid var(--grid);
   }
   .advice-block {
@@ -557,104 +456,43 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .advice-head h3 {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+  .advice-head {
+    min-height: 36px;
+  }
+  h3 {
     font-size: 14px;
   }
-  .chips {
-    display: inline-flex;
-    background: var(--bg);
-    border-radius: 6px;
-    padding: 3px;
-    gap: 2px;
+  .advice-head select {
+    min-height: 34px;
+    padding-block: 4px;
+    font-size: 13px;
   }
-  .chips button {
-    min-width: 44px;
-    height: 44px;
-    padding: 0 8px;
-    border-radius: 4px;
-    font-size: 12px;
-    font-weight: 560;
-    color: var(--muted);
-  }
-  .chips button.selected,
-  .chips button:not(:disabled):hover {
-    background: var(--tint);
-    color: var(--accent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  }
-  .window-summary {
+  .slot {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 8px 12px;
-    font-size: 15px;
+    gap: 2px 12px;
+    font-size: 14px;
   }
-  .window-summary span {
+  .slot + .slot {
+    padding-top: 8px;
+    border-top: 1px solid var(--grid);
+  }
+  .slot span {
     font-size: 13px;
     color: var(--muted);
   }
-  .window-summary b {
-    color: var(--green);
-    font-weight: 640;
-  }
-  .advice-sub {
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .cal-note {
-    font-size: 12px;
-    color: var(--faint);
-  }
-  .tau-warn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--accent);
-  }
-  .peaks-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .peaks-list li {
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--grid);
-  }
-  .peak-row {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    font-size: 13px;
-  }
-  .peak-row span {
-    color: var(--muted);
-  }
-  .peak-row b {
-    color: var(--danger);
-  }
-  .stake {
+  .slot .end {
     margin-left: auto;
-    color: var(--ink) !important;
-    font-weight: 540;
   }
-  .coast-msg {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--muted);
+  .slot p {
+    width: 100%;
   }
-  .advisory-foot {
-    font-size: 12px;
-    color: var(--faint);
+  .low {
+    color: var(--green);
+  }
+  .high {
+    color: var(--danger);
   }
   @media (max-width: 720px) {
     .timing-strip {
@@ -663,8 +501,9 @@
     .advice-grid {
       grid-template-columns: minmax(0, 1fr);
     }
-    .chips button {
+    .advice-head select {
       min-height: 44px;
+      font-size: 16px;
     }
   }
 </style>

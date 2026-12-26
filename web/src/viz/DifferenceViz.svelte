@@ -96,10 +96,9 @@
       <strong>{labelA ?? 'A'} − {labelB ?? 'B'}</strong>
       {#if data.stats}
         <span>
-          Mean {(data.stats.meanDiff * sign > 0 ? '+' : '') + (data.stats.meanDiff * sign).toFixed(2)}
+          average {(data.stats.meanDiff * sign > 0 ? '+' : '') + (data.stats.meanDiff * sign).toFixed(2)}
           {unit}
         </span>
-        <span>Overlap {data.stats.overlapPct}%</span>
       {/if}
     </div>
     <button
@@ -110,12 +109,12 @@
         onSwap?.()
       }}
     >
-      <ArrowLeftRight size={14} />Swap A / B
+      <ArrowLeftRight size={14} />Swap
     </button>
   </div>
 
   {#if !points.some((p) => p.diff != null)}
-    <p class="viz-empty">No overlapping intervals between these two sensors.</p>
+    <p class="viz-empty">{data.sensorB ? 'No readings at the same time' : 'Choose two sensors'}</p>
   {:else}
     <div
       class="diff-canvas"

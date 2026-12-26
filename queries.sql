@@ -4,7 +4,7 @@ SELECT * FROM config WHERE id=1;
 -- name: Configure :exec
 UPDATE config SET retention=?, record_interval_seconds=?, record_on_change=?, max_interval_seconds=?,
     temperature_change=?, humidity_change=?, pressure_change=?, acceleration_change=?,
-    stale=?, inactive_hours=?, archive_days=?, site=?, model=?, effort=?,
+    stale=?, inactive_days=?, hide_inactive=?, site=?, model=?, effort=?,
     auto_save_analyses=?, analysis_retention=? WHERE id=1;
 
 -- name: Recording :one
@@ -22,10 +22,13 @@ ON CONFLICT(mac) DO UPDATE SET
     last_authorization=excluded.last_authorization;
 
 -- name: Gateways :many
-SELECT mac, last_post, last_authorization FROM gateways ORDER BY mac;
+SELECT mac, last_post, last_authorization, name FROM gateways ORDER BY mac;
 
 -- name: AddGateway :exec
 INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING;
+
+-- name: NameGateway :exec
+UPDATE gateways SET name=? WHERE mac=?;
 
 -- name: DeleteGateway :exec
 DELETE FROM gateways WHERE mac=?;
@@ -33,6 +36,15 @@ DELETE FROM gateways WHERE mac=?;
 -- name: Register :exec
 INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))
 ON CONFLICT(mac) DO NOTHING;
+
+-- name: AssignGateway :exec
+-- A sensor heard by several gateways stays with one until that one goes quiet.
+UPDATE sensors SET gateway=sqlc.arg(gateway), gateway_seen=sqlc.arg(now)
+WHERE sensors.mac=sqlc.arg(mac) AND (
+    sensors.gateway=sqlc.arg(gateway)
+    OR sensors.gateway_seen < sqlc.arg(now) - (SELECT max(stale, 600) FROM config)
+    OR NOT EXISTS (SELECT 1 FROM gateways WHERE gateways.mac=sensors.gateway)
+);
 
 -- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
@@ -57,8 +69,8 @@ SELECT EXISTS (
 DELETE FROM readings WHERE id=? AND provisional;
 
 -- name: EditSensor :execrows
-UPDATE sensors SET name=?, position=?, hidden=?, pinned=?, role=?,
-    location_type=?, description=?, temp_min=?, temp_max=?,
+UPDATE sensors SET name=?, position=?, hidden=?, pinned=?, pick=?,
+    description=?, temp_min=?, temp_max=?,
     humidity_min=?, humidity_max=?, movement_expected=? WHERE mac=?;
 
 -- name: GetSensor :one
@@ -82,7 +94,8 @@ SELECT CAST(COALESCE(sum(samples),0) AS INTEGER) AS samples,
 FROM sensor_activity;
 
 -- name: Activity :many
-SELECT * FROM sensor_activity ORDER BY mac;
+SELECT a.mac, a.first, a.last, a.samples, s.gateway
+FROM sensor_activity a JOIN sensors s ON s.mac=a.mac ORDER BY a.mac;
 
 -- name: ForgetSensor :execrows
 DELETE FROM sensors WHERE mac=? AND NOT EXISTS (SELECT 1 FROM readings WHERE readings.mac=sensors.mac);
@@ -131,8 +144,8 @@ WHERE NOT r.invalidated
       WHERE ars.report_id = r.id AND (s.mac IS NULL OR s.hidden)
   );
 
--- name: CountOutdoorSensors :one
-SELECT CAST(count(*) AS INTEGER) FROM sensors WHERE role = 'outdoor';
+-- name: SetPick :execrows
+UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden;
 
 -- name: EnergyConfig :one
 SELECT * FROM energy_config WHERE id = 1;
@@ -142,7 +155,11 @@ UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, fo
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
-    manual_targets=?, planned_stays=?, station_id=?, resolved_station=? WHERE id = 1;
+    manual_targets=?, planned_stays=?, station_id=?, resolved_station=?,
+    outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
+
+-- name: SetChosenSensors :exec
+UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
 
 -- name: SetResolvedStation :execrows
 UPDATE energy_config SET resolved_station=?
@@ -262,8 +279,8 @@ INSERT INTO energy_models(
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
     solar_gain_kw_per_kwm2, occ_kw,
     residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
-    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: DeactivateEnergyModels :exec

@@ -32,41 +32,33 @@ export const palette = Array.from({ length: 8 }, (_, i) => 'var(--s' + i + ')')
 export function label(s: Pick<Sensor, 'name' | 'mac'>) {
   return s.name || s.mac
 }
-const timestamp = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-})
-export const frameTime = (t: number) => timestamp.format(t * 1000)
 export function localTime(t: number) {
   return new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 export function localDate(t: number) {
   return new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
-type Lifecycle = Pick<Schema['Overview'], 'stale' | 'inactive_hours' | 'archive_days'>
+export function frameTime(t: number) {
+  const seconds = String(Math.floor(t % 60)).padStart(2, '0')
+  return localDate(t) + ' · ' + localTime(t) + ':' + seconds
+}
+type Lifecycle = Pick<Schema['Overview'], 'stale' | 'inactive_days'>
 export function sensorStatus(time: number | undefined, now: number, config: Lifecycle) {
-  if (time == null) return 'Archived'
-  const elapsed = now - time
-  if (elapsed >= config.archive_days * 86400) return 'Archived'
-  if (elapsed >= config.inactive_hours * 3600) return 'Inactive'
-  if (elapsed > config.stale) return 'Offline'
-  return 'Online'
+  if (time == null || now - time >= config.inactive_days * 86400) return 'Inactive'
+  return now - time > config.stale ? 'Offline' : 'Online'
 }
-export function sensorGroups(sensors: Sensor[], now: number, config: Lifecycle) {
-  const recent: Sensor[] = []
-  const inactive: Sensor[] = []
-  for (const sensor of sensors) {
-    if (sensor.hidden) continue
-    const status = sensorStatus(sensor.latest?.time, now, config)
-    if (sensor.pinned || status === 'Online' || status === 'Offline') recent.push(sensor)
-    else if (status === 'Inactive') inactive.push(sensor)
-  }
-  return { recent, inactive }
+export function shownSensors(
+  sensors: Sensor[],
+  now: number,
+  config: Lifecycle & Pick<Schema['Overview'], 'hide_inactive'>,
+) {
+  return sensors.filter(
+    (s) =>
+      !s.hidden &&
+      (s.pinned || !config.hide_inactive || sensorStatus(s.latest?.time, now, config) !== 'Inactive'),
+  )
 }
+export const gatewayName = (name: string | undefined, id: number) => name || 'Gateway ' + id
 export function age(t: number, now: number) {
   const elapsed = Math.max(0, now - t)
   if (elapsed < 60) return 'Just now'
@@ -110,9 +102,13 @@ export function nearest(values: Bucket[], target: number, tolerance: number) {
 export function stats(values: Bucket[]) {
   if (!values.length) return null
   const count = values.reduce((n, v) => n + v.count, 0)
+  const low = values.reduce((a, b) => (b.low < a.low ? b : a))
+  const high = values.reduce((a, b) => (b.high > a.high ? b : a))
   return {
-    low: Math.min(...values.map((v) => v.low)),
-    high: Math.max(...values.map((v) => v.high)),
+    low: low.low,
+    lowTime: low.time,
+    high: high.high,
+    highTime: high.time,
     mean: values.reduce((n, v) => n + v.count * v.mean, 0) / count,
     count,
   }
@@ -175,8 +171,15 @@ export function preview(start: number, end: number, metric: Metric, anchor = end
       return { ...point, count: 2, mean, low: mean - spread, high: mean + spread }
     })
     series[mac] = data
-    const role: '' | 'outdoor' | 'indoor' = i === 2 ? 'outdoor' : 'indoor'
-    return { mac, name, position: i, hidden: false, pinned: false, role, latest: data.at(-1)! }
+    return {
+      mac,
+      name,
+      position: i,
+      hidden: false,
+      pinned: false,
+      gateway: 0,
+      latest: data.at(-1)!,
+    }
   })
   return { sensors, series }
 }

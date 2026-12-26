@@ -26,29 +26,27 @@
 
 <div class="corr-wrap">
   <div class="corr-bar">
-    <div class="corr-modes" role="group" aria-label="Correlation mode">
-      <button type="button" class:active={mode !== 'change'} onclick={() => onModeChange?.('level')}>
-        Levels
-      </button>
-      <button type="button" class:active={mode === 'change'} onclick={() => onModeChange?.('change')}>
-        Consecutive changes
-      </button>
-    </div>
+    <select
+      class="mode"
+      aria-label="Correlation mode"
+      value={mode === 'change' ? 'change' : 'level'}
+      onchange={(e) => onModeChange?.(e.currentTarget.value)}
+    >
+      <option value="level">Levels</option>
+      <option value="change">Changes</option>
+    </select>
     <div class="corr-readout">
       {#if hovered}
         <strong>{hovered.a} × {hovered.b}</strong>
         <span>
-          r = {hovered.cell.r != null ? hovered.cell.r.toFixed(2) : 'Unavailable'} · {hovered.cell
-            .overlapPct}% overlap ({hovered.cell.samples} slots)
+          {hovered.cell.r != null ? hovered.cell.r.toFixed(2) : '—'} · {hovered.cell.overlapPct}% overlap
         </span>
-      {:else}
-        <span>Select any cell to compare those two sensors</span>
       {/if}
     </div>
   </div>
 
   {#if refs.length < 2}
-    <p class="viz-empty">At least two sensors are needed for a correlation matrix.</p>
+    <p class="viz-empty">Choose at least two sensors</p>
   {:else}
     <div class="corr-scroll">
       <table class="corr-table">
@@ -102,22 +100,10 @@
     flex-wrap: wrap;
     font-size: 12px;
   }
-  .corr-modes {
-    display: flex;
-    gap: 4px;
-    background: var(--bg);
-    padding: 3px;
-    border-radius: 6px;
-  }
-  .corr-modes button {
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .corr-modes button.active {
-    background: var(--tint);
-    color: var(--accent);
+  .mode {
+    min-height: 36px;
+    padding-block: 5px;
+    font-size: 13px;
   }
   .corr-readout {
     color: var(--muted);

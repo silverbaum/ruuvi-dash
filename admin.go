@@ -230,8 +230,6 @@ type sensorConfig struct {
 	Position         int64             `json:"position"`
 	Hidden           bool              `json:"hidden"`
 	Pinned           bool              `json:"pinned"`
-	Role             optField[string]  `json:"role"`
-	LocationType     optField[string]  `json:"location_type"`
 	Description      optField[string]  `json:"description"`
 	TempMin          optField[float64] `json:"temp_min"`
 	TempMax          optField[float64] `json:"temp_max"`
@@ -247,8 +245,6 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 		Position:         s.Position,
 		Hidden:           s.Hidden,
 		Pinned:           s.Pinned,
-		Role:             optField[string]{Set: true, Valid: true, Value: s.Role},
-		LocationType:     optField[string]{Set: true, Valid: true, Value: s.LocationType},
 		Description:      optField[string]{Set: true, Valid: true, Value: s.Description},
 		TempMin:          optField[float64]{Set: true, Valid: s.TempMin.Valid, Value: s.TempMin.Float64},
 		TempMax:          optField[float64]{Set: true, Valid: s.TempMax.Valid, Value: s.TempMax.Float64},
@@ -260,8 +256,10 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 
 type settings struct {
 	db.ConfigureParams
-	Gateways []string       `json:"gateways"`
-	Sensors  []sensorConfig `json:"sensors"`
+	Gateways []string `json:"gateways"`
+	// Names by gateway address. Missing addresses keep their name.
+	GatewayNames map[string]string `json:"gateway_names"`
+	Sensors      []sensorConfig    `json:"sensors"`
 }
 
 type gatewayStatus struct {
@@ -273,7 +271,7 @@ type gatewayStatus struct {
 func editableConfig(c db.Config) db.ConfigureParams {
 	return db.ConfigureParams{
 		Retention: c.Retention, Stale: c.Stale,
-		InactiveHours: c.InactiveHours, ArchiveDays: c.ArchiveDays,
+		InactiveDays: c.InactiveDays, HideInactive: c.HideInactive,
 		Site: c.Site, Model: c.Model, Effort: c.Effort,
 		RecordIntervalSeconds: c.RecordIntervalSeconds, RecordOnChange: c.RecordOnChange,
 		MaxIntervalSeconds: c.MaxIntervalSeconds, TemperatureChange: c.TemperatureChange,
@@ -319,8 +317,10 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	}
 	allowed := make([]string, len(gateways))
 	status := make([]gatewayStatus, len(gateways))
+	names := make(map[string]string, len(gateways))
 	for i, g := range gateways {
 		allowed[i] = g.Mac
+		names[g.Mac] = g.Name
 		var lastAuth *bool
 		if g.LastAuthorization.Valid {
 			v := g.LastAuthorization.Bool
@@ -332,7 +332,7 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	for i, s := range sensors {
 		sensorConfigs[i] = toSensorConfig(s)
 	}
-	cfg := settings{editableConfig(c), allowed, sensorConfigs}
+	cfg := settings{editableConfig(c), allowed, names, sensorConfigs}
 	return respond(w, map[string]any{
 		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
 		"gatewayAuthRequired": a.gatewayAuthorization != "", "reportCount": reportCount,
@@ -361,6 +361,7 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	var x settings
 	x.RecordIntervalSeconds = -1
 	x.AutoSaveAnalyses = currentCfg.AutoSaveAnalyses
+	x.HideInactive = currentCfg.HideInactive
 	x.AnalysisRetention = currentCfg.AnalysisRetention
 	if err := decode(r, &x); err != nil {
 		return err
@@ -383,9 +384,8 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		len(x.Site) > 2000 || len(x.Model) > 128 || strings.TrimSpace(x.Model) == "" {
 		return problem{400, "Check the settings and try again"}
 	}
-	if x.InactiveHours <= x.Stale/3600 || x.InactiveHours >= 3650*24 ||
-		x.ArchiveDays <= x.InactiveHours/24 || x.ArchiveDays > 3650 {
-		return problem{400, "Choose increasing intervals for offline, inactive and archived sensors"}
+	if x.InactiveDays <= x.Stale/86400 || x.InactiveDays > 3650 {
+		return problem{400, "Sensors must go offline before they turn inactive"}
 	}
 	switch x.Effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
@@ -421,6 +421,19 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	for raw, name := range x.GatewayNames {
+		mac := normalizeGateway(raw)
+		if !wanted[mac] {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if utf8.RuneCountInString(name) > 80 {
+			return problem{400, "Gateway name too long"}
+		}
+		if err = q.NameGateway(ctx, db.NameGatewayParams{Name: name, Mac: mac}); err != nil {
+			return err
+		}
+	}
 	seen := make(map[string]bool)
 	for i, s := range x.Sensors {
 		if seen[s.Mac] {
@@ -437,17 +450,6 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		locType := cur.LocationType
-		if s.LocationType.Set {
-			if s.LocationType.Valid {
-				locType = strings.TrimSpace(s.LocationType.Value)
-			} else {
-				locType = ""
-			}
-		}
-		if utf8.RuneCountInString(locType) > 64 {
-			return problem{400, "Location type must be at most 64 characters"}
-		}
 		desc := cur.Description
 		if s.Description.Set {
 			if s.Description.Valid {
@@ -456,8 +458,8 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 				desc = ""
 			}
 		}
-		if utf8.RuneCountInString(desc) > 500 {
-			return problem{400, "Sensor description must be at most 500 characters"}
+		if utf8.RuneCountInString(desc) > 600 {
+			return problem{400, "Sensor description must be at most 600 characters"}
 		}
 		tempMin, err := resolveNullFloat(s.TempMin, cur.TempMin)
 		if err != nil {
@@ -489,23 +491,15 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if s.MovementExpected.Set {
 			moveExp = sql.NullBool{Bool: s.MovementExpected.Value, Valid: s.MovementExpected.Valid}
 		}
-		role := cur.Role
-		if s.Role.Set {
-			if s.Role.Valid {
-				role = strings.TrimSpace(s.Role.Value)
-			} else {
-				role = ""
-			}
-		}
-		switch role {
-		case "", "outdoor", "indoor":
-		default:
-			return problem{400, "Invalid sensor role"}
+		// A new name or a hidden sensor needs a fresh automatic pick.
+		name, pick := strings.TrimSpace(s.Name), cur.Pick
+		if name != cur.Name || s.Hidden {
+			pick = pickUndecided
 		}
 		n, err := q.EditSensor(ctx, db.EditSensorParams{
-			Mac: s.Mac, Name: strings.TrimSpace(s.Name), Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned, Role: role,
-			LocationType: locType, Description: desc,
-			TempMin: tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
+			Mac: s.Mac, Name: name, Position: int64(i), Hidden: s.Hidden, Pinned: s.Pinned, Pick: pick,
+			Description: desc,
+			TempMin:     tempMin, TempMax: tempMax, HumidityMin: humMin, HumidityMax: humMax,
 			MovementExpected: moveExp,
 		})
 		if err != nil {
@@ -515,16 +509,10 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 			return problem{400, "Unknown sensor"}
 		}
 	}
-	outdoorCount, err := q.CountOutdoorSensors(ctx)
-	if err != nil {
-		return err
-	}
-	if outdoorCount > 1 {
-		return problem{400, "Only one sensor can have the outdoor role"}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	a.updatePicks(ctx)
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})
 }
@@ -548,12 +536,16 @@ func (a *app) forget(w http.ResponseWriter, r *http.Request) error {
 	if n == 0 {
 		return problem{409, "Only known sensors with no retained readings can be forgotten"}
 	}
+	if err := forgetChosenSensor(ctx, q, x.Mac); err != nil {
+		return err
+	}
 	if err := q.InvalidateReportsForSensor(ctx, x.Mac); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	a.updatePicks(ctx)
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})
 }

@@ -3,14 +3,8 @@
 <script lang="ts">
   import { ChevronDown, Compass, BarChart3, BookmarkCheck, RotateCcw, Save } from '@lucide/svelte'
   import { api, type Metric, type Schema } from './data'
-  import {
-    categoryLabels,
-    formatDuration,
-    objectiveLabel,
-    recurrenceLabels,
-    type ExploreDeepLink,
-    type VizType,
-  } from './analysis'
+  import { objectiveLabel, recurrenceLabels, type ExploreDeepLink, type VizType } from './analysis'
+  import { stamp } from './explore'
   import VisualizationHost from './viz/VisualizationHost.svelte'
 
   let {
@@ -76,7 +70,7 @@
       insight.id = res.id
       insight.saved = true
       insight.saveError = undefined
-      saveMsg = 'Saved to history'
+      saveMsg = ''
       onSaved?.(res.id)
     } catch (e) {
       saveMsg = (e as Error).message
@@ -105,18 +99,14 @@
   <header class="report-head">
     <div class="report-meta">
       <strong>{periodLabel || objectiveLabel(insight.scope?.objective)}</strong>
-      <span>{new Date(insight.asOf * 1000).toLocaleString()}</span>
-      <span>{insight.timezone}</span>
-      {#if insight.model}
-        <span>{insight.model}</span>
-      {/if}
+      <span>{stamp(insight.asOf)}</span>
     </div>
     <div class="report-tools">
       {#if insight.saved}
         <span class="saved-state"><BookmarkCheck size={14} />Saved</span>
       {:else if csrf}
         <button type="button" class="link" disabled={saving} onclick={saveLocally}>
-          <Save size={14} />{saving ? 'Saving…' : 'Save report'}
+          <Save size={14} />{saving ? 'Saving…' : 'Save'}
         </button>
       {/if}
       {#if onRunAgain}
@@ -134,13 +124,10 @@
     <p class="save-note">{saveMsg}</p>
   {/if}
   {#if dataExpired}
-    <p class="expired-note">
-      Readings for this period have expired. The written report stays available, but charts and Explore
-      links are disabled.
-    </p>
+    <p class="expired-note">These readings have been deleted, so charts are unavailable.</p>
   {/if}
   {#if insight.scope?.question}
-    <p class="question-quote">Question: {insight.scope.question}</p>
+    <p class="question-quote">{insight.scope.question}</p>
   {/if}
 
   <p class="lead">{insight.analysis}</p>
@@ -181,20 +168,14 @@
         <div class="evidence">
           <p class="evidence-main">{finding.evidence}</p>
           {#if finding.explanation}
-            <p><strong>Possible explanation.</strong> {finding.explanation}</p>
+            <p><strong>Why</strong> {finding.explanation}</p>
           {/if}
           {#if finding.recommendation}
-            <p><strong>Suggested check.</strong> {finding.recommendation}</p>
-          {/if}
-          {#if finding.recurrence?.note}
-            <p class="rec-note">{finding.recurrence.note}</p>
+            <p><strong>Try</strong> {finding.recommendation}</p>
           {/if}
           <div class="finding-foot">
             <span class="confidence">
-              {finding.confidence} confidence in this observation
-              {#if finding.category && categoryLabels[finding.category]}
-                ({categoryLabels[finding.category].toLowerCase()})
-              {/if}
+              {finding.confidence} confidence
             </span>
             <div class="finding-actions">
               {#if finding.explore && onViewExplore}
@@ -202,17 +183,9 @@
                   type="button"
                   class="secondary small-btn"
                   disabled={dataExpired}
-                  title={dataExpired
-                    ? 'Readings for this period have expired'
-                    : finding.explore.occurrences && finding.explore.occurrences > 1
-                      ? `Representative interval across ${finding.explore.occurrences} occurrences`
-                      : 'Open supporting measurements in Explore'}
                   onclick={() => openFindingInExplore(finding)}
                 >
-                  <Compass size={14} />View in Explore
-                  {#if finding.explore.occurrences && finding.explore.occurrences > 1}
-                    <small>({finding.explore.occurrences})</small>
-                  {/if}
+                  <Compass size={14} />Explore
                 </button>
               {/if}
               {#if vizSpec && !dataExpired}
@@ -222,7 +195,7 @@
                   aria-expanded={chartOpen}
                   onclick={() => toggleChart(index)}
                 >
-                  <BarChart3 size={14} />{chartOpen ? 'Hide chart' : 'Show chart'}
+                  <BarChart3 size={14} />{chartOpen ? 'Hide chart' : 'Chart'}
                 </button>
               {/if}
             </div>
@@ -267,7 +240,7 @@
   {#if insight.resolvedFindings?.length}
     <details class="resolved">
       <summary>
-        <strong>Changes since the previous report ({insight.resolvedFindings.length})</strong>
+        <strong>Since the last report</strong>
         <ChevronDown size={16} />
       </summary>
       <ul>
@@ -277,7 +250,6 @@
             <span class="rec-inline" class:improving={rf.status === 'no_longer_observed'}>
               {recurrenceLabels[rf.status] ?? rf.status}
             </span>
-            <span>{rf.note}</span>
           </li>
         {/each}
       </ul>
@@ -286,18 +258,12 @@
 
   <details class="coverage">
     <summary><strong>Data coverage</strong><ChevronDown size={16} /></summary>
-    <p>
-      Percentages show how much time the readings represent. Each reading counts until the next one or
-      the freshness limit.
-    </p>
     <ul>
       {#each insight.coverage as sensor}
         <li>
           <strong>{sensor.sensor}</strong>
-          {#if !sensor.fresh}<span class="unusual">Stale at analysis time</span>{/if}
-          <span>Selected period {sensor.focus}%</span>
-          <span>Baseline {sensor.baseline}%</span>
-          <span>Longest gap {formatDuration(sensor.longestGap)}</span>
+          {#if !sensor.fresh}<span class="unusual">Offline</span>{/if}
+          <span>{sensor.focus}%</span>
         </li>
       {/each}
     </ul>
@@ -352,8 +318,7 @@
     max-width: 68ch;
   }
   .save-note,
-  .question-quote,
-  .rec-note {
+  .question-quote {
     margin-top: 8px;
     font-size: 13px;
     color: var(--muted);

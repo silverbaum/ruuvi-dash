@@ -47,6 +47,9 @@ func TestExploreEventsAndFrames(t *testing.T) {
 	if b.Stats["temperature"].Count != 7 || b.Stats["temperature"].Low != 10 || b.Stats["temperature"].SD < 3 || b.Stats["dewPoint"].Count != 7 {
 		t.Fatal(b.Stats)
 	}
+	if s := b.Stats["temperature"]; s.LowTime != 1750 || s.High != 20 || s.HighTime != 1000 {
+		t.Fatal(s)
+	}
 	gap, err := a.explore(t.Context(), 1100, 1740, 1800)
 	check(t, err)
 	if len(gap["A"].Events) != 1 || gap["A"].Events[0].Kind != "gap" || len(gap["A"].Samples) != 0 {

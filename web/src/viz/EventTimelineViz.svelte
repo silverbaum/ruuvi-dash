@@ -47,11 +47,11 @@
     excursion: 'var(--danger)',
   }
   const labels: Record<string, string> = {
-    cooling: 'Temp drop',
-    humidity: 'Humidity spike',
+    cooling: 'Temperature drop',
+    humidity: 'Humidity rise',
     motion: 'Movement',
-    rotation: 'Orientation',
-    gap: 'Reporting gap',
+    rotation: 'Turned',
+    gap: 'No readings',
     excursion: 'Outside range',
   }
 
@@ -71,16 +71,16 @@
 
 <div class="ev-wrap">
   <div class="ev-bar">
-    <div class="ev-modes">
-      <button type="button" class:active={mode !== 'kind'} onclick={() => onModeChange?.('sensor')}>
-        By sensor
-      </button>
-      <button type="button" class:active={mode === 'kind'} onclick={() => onModeChange?.('kind')}>
-        By type
-      </button>
-    </div>
+    <select
+      aria-label="Group events"
+      value={mode === 'kind' ? 'kind' : 'sensor'}
+      onchange={(e) => onModeChange?.(e.currentTarget.value)}
+    >
+      <option value="sensor">By sensor</option>
+      <option value="kind">By type</option>
+    </select>
     <select aria-label="Filter timeline events" bind:value={kindFilter}>
-      <option value="">All types ({data.totalEvents ?? 0})</option>
+      <option value="">All events</option>
       {#each Object.entries(labels) as [k, name]}
         <option value={k}>{name}</option>
       {/each}
@@ -88,7 +88,7 @@
   </div>
 
   {#if !lanes.length}
-    <p class="viz-empty">No events detected in this range.</p>
+    <p class="viz-empty">No events</p>
   {:else}
     <div class="ev-lanes">
       {#each lanes as [laneName, laneItems]}
@@ -138,9 +138,7 @@
       <div class="ev-detail">
         <div>
           <strong>{labels[selected.kind] ?? selected.kind}</strong> · {selected.sensorLabel} — {selected.description}
-          <span>
-            ({stamp(selected.start)}{selected.end > selected.start ? ` → ${stamp(selected.end)}` : ''})
-          </span>
+          <span>{stamp(selected.start)}</span>
           {#if selected.recoveryMinutes != null}
             <span>· Recovered in {selected.recoveryMinutes} min</span>
           {/if}
@@ -156,7 +154,7 @@
               marker: selected!.end,
             })}
         >
-          Inspect in Explore
+          Explore
         </button>
       </div>
     {/if}
@@ -180,23 +178,6 @@
     min-height: 32px;
     padding: 4px 8px;
     font-size: 12px;
-  }
-  .ev-modes {
-    display: flex;
-    gap: 4px;
-    background: var(--bg);
-    padding: 3px;
-    border-radius: 6px;
-  }
-  .ev-modes button {
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .ev-modes button.active {
-    background: var(--tint);
-    color: var(--accent);
   }
   .ev-lanes {
     display: grid;

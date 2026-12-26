@@ -60,17 +60,16 @@
 
 <div class="scat-wrap">
   <div class="scat-stats">
-    <span><strong>r</strong> {data.correlation != null ? data.correlation.toFixed(2) : '—'}</span>
-    {#if data.rSquared != null}<span><strong>R²</strong> {data.rSquared.toFixed(2)}</span>{/if}
-    <span><strong>n</strong> {data.sampleCount ?? 0} intervals</span>
-    <span><strong>Overlap</strong> {data.overlapPct ?? 0}%</span>
+    <span>
+      Correlation <strong>{data.correlation != null ? data.correlation.toFixed(2) : '—'}</strong>
+    </span>
     {#if data.hasTrend}
       <label class="trend-chk"><input type="checkbox" bind:checked={showTrend} />Trend line</label>
     {/if}
   </div>
 
   {#if !points.length}
-    <p class="viz-empty">No overlapping intervals available for scatter plot.</p>
+    <p class="viz-empty">No readings at the same time</p>
   {:else}
     <div class="scat-plot" role="img" aria-label="Scatter plot">
       {#each Array(5) as _, i}
@@ -124,14 +123,14 @@
       {#if hovered}
         <div class="tooltip" class:flip={sx(hovered.x) > 55} style:left={sx(hovered.x) + '%'}>
           <strong>{stamp(hovered.t)}</strong>
-          <div>{data.labelA} ({data.metricX}) <b>{hovered.x} {data.unitX}</b></div>
-          <div>{data.labelB} ({data.metricY}) <b>{hovered.y} {data.unitY}</b></div>
+          <div>{data.labelA} <b>{hovered.x} {data.unitX}</b></div>
+          <div>{data.labelB} <b>{hovered.y} {data.unitY}</b></div>
         </div>
       {/if}
     </div>
     <div class="scat-axes">
-      <span>X: {data.labelA} · {data.metricX} ({data.unitX})</span>
-      <span>Y: {data.labelB} · {data.metricY} ({data.unitY})</span>
+      <span>→ {data.labelA}, {data.unitX}</span>
+      <span>↑ {data.labelB}, {data.unitY}</span>
       <span class="tod-key">
         <i style:background="var(--s3)"></i>Night
         <i style:background="var(--s0)"></i>Morning

@@ -3,7 +3,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { Sparkles } from '@lucide/svelte'
-  import { label, metricLabels, format, units, type Metric, type Sensor } from './data'
+  import { label, type Metric, type Sensor } from './data'
   import {
     dateInput,
     describe,
@@ -30,9 +30,7 @@
     metric,
     period,
     reference,
-    rangeDescription,
     demo,
-    stale,
     rangeKey,
     initialMarker = null,
     canAnalyze = false,
@@ -43,9 +41,7 @@
     metric: Metric
     period: Period
     reference: Period | null
-    rangeDescription: string
     demo: boolean
-    stale: number
     rangeKey: string
     initialMarker?: number | null
     canAnalyze?: boolean
@@ -90,6 +86,7 @@
     ),
   )
   let summary = (s: Sensor) => getTrack(tracks, s)?.stats[metric]
+  let previous = (s: Sensor) => getTrack(prior, s)?.stats[metric]
   let stats = $derived(
     active.flatMap((s) => {
       const v = summary(s)
@@ -245,28 +242,39 @@
     void refresh(period, reference, demo)
   })
   const percent = (t: number) => (100 * (t - period.start)) / (period.end - period.start)
-  function delta(now: number, then: number) {
-    const diff = Number(format(now - then, metric))
-    return (diff > 0 ? '+' : '') + format(diff, metric)
-  }
-  const fields = ['mean', 'low', 'high', 'sd'] as const
 </script>
 
 {#if error}
   <p class="notice error" role="alert">{error}</p>
 {:else if loading && !Object.keys(tracks).length}
-  <p role="status">Loading history…</p>
+  <p role="status">Loading…</p>
 {:else if !active.length}
   <p>
-    {available.size
-      ? 'Select a sensor to compare'
-      : 'No readings in this range. Try a longer or earlier period.'}
+    {available.size ? 'Select a sensor' : 'No readings in this range'}
   </p>
 {:else}
   <div class="workspace">
     <div class="panel timeline" bind:this={timelinePanel}>
       <div class="heading-row">
-        <h2>Timeline</h2>
+        {#if cursor != null || reference}
+          <div class="selection">
+            {#if cursor != null}
+              <strong>{stamp(cursor)}</strong>
+              {#if selected && hover == null}<span>
+                  {label(selected.sensor)} · {eventLabels[selected.kind]} · {describe(selected)}
+                </span>{/if}
+              {#if pinned != null && (selected ? getTrack(tracks, selected.sensor)?.frames.length : hasPlayback)}
+                <button class="link" onclick={() => playbackPanel?.scrollIntoView({ block: 'start' })}>
+                  Go to playback
+                </button>
+              {/if}
+              {#if pinned != null}<button class="link" onclick={clearMarker}>Clear marker</button>{/if}
+            {:else if reference && hasBaseline}
+              <span class="earlier">{stamp(reference.start)} – {stamp(reference.end)}</span>
+            {:else if reference}<span>No readings to compare with</span>
+            {/if}
+          </div>
+        {/if}
         <div class="timeline-actions">
           {#if onAnalyzeRange && canAnalyze}
             <button
@@ -274,7 +282,7 @@
               class="secondary range-btn"
               class:active={selecting}
               disabled={demo}
-              title={demo ? 'Analysis is unavailable for demo data' : 'Select a time range to analyze'}
+              title={demo ? 'Not available for demo data' : undefined}
               aria-pressed={selecting}
               onclick={() => {
                 selecting = !selecting
@@ -283,23 +291,20 @@
                 }
               }}
             >
-              <Sparkles size={14} />{selecting ? 'Exit selection' : 'Analyze range'}
+              <Sparkles size={14} />{selecting ? 'Cancel' : 'Analyze range'}
             </button>
           {/if}
           <button class="link" aria-expanded={!folded} onclick={() => (folded = !folded)}>
-            {folded ? 'Show linked charts' : 'Single chart'}
+            {folded ? 'All charts' : 'One chart'}
           </button>
         </div>
       </div>
       {#if selecting && onAnalyzeRange && !demo}
         <div class="range-bar" role="region" aria-label="Analyze range selection">
-          <p>
-            Drag across any synchronized chart, tap two endpoints, or enter exact timestamps. Selecting a
-            range makes zero AI requests.
-          </p>
+          <p>Drag across a chart or enter times.</p>
           <div class="range-inputs">
             <label>
-              Selection start
+              From
               <input
                 type="datetime-local"
                 bind:value={selFromInput}
@@ -313,7 +318,7 @@
               />
             </label>
             <label>
-              Selection end
+              To
               <input
                 type="datetime-local"
                 bind:value={selToInput}
@@ -333,7 +338,7 @@
               class="link"
               onclick={() => syncSelectionInputs({ start: period.start, end: period.end })}
             >
-              Use displayed period
+              Everything shown
             </button>
             {#if selected}
               <button
@@ -345,46 +350,21 @@
                     end: Math.min(period.end, selected!.time + 3600),
                   })}
               >
-                Use selected event
+                Selected event
               </button>
             {/if}
-            <button type="button" class="link" onclick={() => syncSelectionInputs(null)}>Reset</button>
+            <button type="button" class="link" onclick={() => syncSelectionInputs(null)}>Clear</button>
             <button
               type="button"
               class="primary review-btn"
               disabled={!rangeSelection || rangeSelection.end <= rangeSelection.start}
               onclick={submitRangeToAnalysis}
             >
-              Review &amp; analyze
+              Continue
             </button>
           </div>
         </div>
       {/if}
-      {#if reference}
-        <div class="key">
-          <span>{stamp(period.start)} – {stamp(period.end)}</span><span>
-            {stamp(reference.start)} – {stamp(reference.end)}
-          </span>
-        </div>
-        {#if !hasBaseline}<p>
-            No matching comparison readings for {metricLabels[metric].toLowerCase()}.
-          </p>{/if}
-      {/if}
-      <div class="selection">
-        {#if cursor != null}
-          <strong>{stamp(cursor)}</strong>
-          {#if selected && hover == null}<span>
-              {label(selected.sensor)} · {eventLabels[selected.kind]} · {describe(selected)}
-            </span>{/if}
-          {#if pinned != null && (selected ? getTrack(tracks, selected.sensor)?.frames.length : hasPlayback)}
-            <button class="link" onclick={() => playbackPanel?.scrollIntoView({ block: 'start' })}>
-              Go to playback
-            </button>
-          {/if}
-          {#if pinned != null}<button class="link" onclick={clearMarker}>Clear marker</button>{/if}
-        {:else if hasPlayback}Select a point or event to see the nearest acceleration frame.
-        {:else}Select an event or a point on any chart to inspect that time.{/if}
-      </div>
       <div class="markers" role="group" aria-label="Event markers">
         {#each events as e}
           <button
@@ -416,32 +396,10 @@
         />
       {/each}
     </div>
-    <EventLog {events} bind:filter {selected} {choose} {omitted} gap={stale || 600} />
+    <EventLog {events} bind:filter {selected} {choose} {omitted} />
   </div>
   {#if stats.length}
-    <Summary {active} {metric} {rangeDescription} {bounds} {summary} explore />
-  {/if}
-  {#if reference && hasBaseline}
-    <section aria-label="Period comparison" class="comparison">
-      <h2>Period comparison</h2>
-      <p>{metricLabels[metric]} in {units[metric]} · Current / comparison · change from comparison</p>
-      <div class="panel">
-        {#each active as s}
-          {@const a = summary(s)}
-          {@const b = getTrack(prior, s)?.stats[metric]}
-          <div class="pair">
-            <strong>{label(s)}</strong>
-            {#each fields as key, i}
-              <div>
-                <small>{['Average', 'Minimum', 'Maximum', 'Std. deviation'][i]}</small>
-                <div>{a ? format(a[key], metric) : '—'} / {b ? format(b[key], metric) : '—'}</div>
-                {#if a && b}<span>{delta(a[key], b[key])}</span>{/if}
-              </div>
-            {/each}
-          </div>
-        {/each}
-      </div>
-    </section>
+    <Summary {active} {metric} {bounds} {summary} {previous} />
   {/if}
   <div bind:this={playbackPanel}>
     {#key rangeKey}
@@ -462,8 +420,7 @@
     min-width: 0;
   }
   .heading-row,
-  .selection,
-  .key {
+  .selection {
     display: flex;
     flex-wrap: wrap;
     gap: 7px 12px;
@@ -478,6 +435,8 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+    margin-left: auto;
+    min-height: 32px;
   }
   .range-btn {
     min-height: 32px;
@@ -524,8 +483,6 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  .selection,
-  .key,
   p {
     margin-top: 10px;
     font-size: 12px;
@@ -535,16 +492,19 @@
   .selection strong {
     color: var(--accent);
   }
-  .key span::before {
+  .selection {
+    min-height: 32px;
+    flex: 1 1 220px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .earlier::before {
     content: '';
     display: inline-block;
     width: 20px;
     vertical-align: middle;
-    border-top: 2px solid var(--ink);
-    margin-right: 6px;
-  }
-  .key span + span::before {
-    border-top-style: dashed;
+    border-top: 2px dashed var(--ink);
+    margin-right: 8px;
   }
   .markers {
     position: relative;
@@ -578,31 +538,6 @@
     outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
-  .comparison {
-    margin-top: 24px;
-  }
-  .comparison p {
-    margin: 4px 0 12px;
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: 1fr repeat(4, 1fr);
-    align-items: center;
-    gap: 10px;
-    font-size: 13px;
-    padding: 14px 18px;
-    overflow-wrap: anywhere;
-  }
-  .pair + .pair {
-    border-top: 1px solid var(--grid);
-  }
-  .pair small {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .pair span {
-    color: var(--accent);
-  }
   @media (max-width: 1020px) {
     .workspace {
       grid-template-columns: minmax(0, 1fr);
@@ -612,14 +547,13 @@
     .timeline {
       padding: 15px 12px;
     }
+    .timeline-actions {
+      order: -1;
+      flex: 1 1 100%;
+      justify-content: space-between;
+    }
     .markers {
       margin-inline: 44px 10px;
-    }
-    .pair {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .pair strong {
-      grid-column: span 2;
     }
   }
 </style>

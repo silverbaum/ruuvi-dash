@@ -36,20 +36,22 @@ type event struct {
 }
 
 type distribution struct {
-	Count int     `json:"count"`
-	Mean  float64 `json:"mean"`
-	Low   float64 `json:"low"`
-	High  float64 `json:"high"`
-	SD    float64 `json:"sd"`
-	m2    float64
+	Count    int     `json:"count"`
+	Mean     float64 `json:"mean"`
+	Low      float64 `json:"low"`
+	LowTime  int64   `json:"lowTime"`
+	High     float64 `json:"high"`
+	HighTime int64   `json:"highTime"`
+	SD       float64 `json:"sd"`
+	m2       float64
 }
 
-func (d *distribution) add(v float64) {
+func (d *distribution) add(v float64, at int64) {
 	if d.Count == 0 || d.Low > v {
-		d.Low = v
+		d.Low, d.LowTime = v, at
 	}
 	if d.Count == 0 || d.High < v {
-		d.High = v
+		d.High, d.HighTime = v, at
 	}
 	d.Count++
 	delta := v - d.Mean
@@ -240,7 +242,7 @@ func (s *store) explore(ctx context.Context, start, end, now int64) (map[string]
 			if d.Stats[key] == nil {
 				d.Stats[key] = &distribution{}
 			}
-			d.Stats[key].add(v)
+			d.Stats[key].add(v, p.Time)
 		}
 	}
 	if err = rows.Err(); err != nil {

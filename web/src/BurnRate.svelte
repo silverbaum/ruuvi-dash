@@ -1,35 +1,31 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { Zap, AlertTriangle, CloudOff } from '@lucide/svelte'
-  import { age } from './data'
+  import { Zap, AlertTriangle, Info } from '@lucide/svelte'
+  import EnergyInfo from './EnergyInfo.svelte'
   import {
     formatCents,
     formatEurPerHour,
     formatFactor,
     formatKW,
     formatTempC,
-    helsinkiDate,
     type EnergySnapshot,
   } from './energy'
 
-  let { energy, now }: { energy: EnergySnapshot; now: number } = $props()
+  let { energy }: { energy: EnergySnapshot } = $props()
 
+  let explain = $state(false)
   let burn = $derived(energy.burn)
-  let model = $derived(energy.model)
-
-  let modelBadge = $derived.by(() => {
-    if (energy.demo) return 'Demo · simulated model'
-    if (!model || model.kind === 'seed') return 'Estimate · seed model (uncalibrated)'
-    return `Estimate · fitted ${helsinkiDate(model.created)}`
-  })
-  let occupancyLabel = $derived.by(() => {
-    if (!burn?.occupancyMode || burn.occupancySource === 'default') return ''
-    const mode = burn.occupancyMode === 'occupied' ? 'there' : 'away'
-    if (burn.occupancySource === 'manual') return `${mode}, as planned`
-    if (burn.occupancySource === 'sensor') return `${mode}, from the indoor temperature`
-    return mode
-  })
+  let rough = $derived(
+    !energy.demo && (burn?.uncalibrated || !energy.model || energy.model.kind === 'seed'),
+  )
+  let occupancy = $derived(
+    !burn?.occupancyMode || burn.occupancySource === 'default'
+      ? ''
+      : burn.occupancyMode === 'occupied'
+        ? 'Home'
+        : 'Away',
+  )
 </script>
 
 <section class="burn-rate" aria-label="Heating burn rate">
@@ -52,70 +48,60 @@
           <span class="burn-rate-eur">{formatEurPerHour(burn.nowEurPerHour)}</span>
         {/if}
       {:else}
-        <span class="burn-unavailable">{burn?.message || 'No live heating estimate available'}</span>
+        <span class="burn-unavailable">{burn?.message || 'No estimate'}</span>
       {/if}
     </div>
-    <div class="burn-badges">
-      {#if energy.demo}
-        <span class="badge demo">Demo</span>
-      {/if}
-      <span class="badge" class:uncal={burn?.uncalibrated && !energy.demo}>
-        {modelBadge}
-      </span>
+    <div class="burn-side">
+      {#if rough}<span class="badge">Rough estimate</span>{/if}
+      <button
+        type="button"
+        class="icon"
+        aria-label="About these estimates"
+        title="About these estimates"
+        aria-expanded={explain}
+        aria-controls={explain ? 'energy-info' : undefined}
+        onclick={() => (explain = !explain)}
+      >
+        <Info size={18} />
+      </button>
     </div>
   </div>
 
   <div class="burn-context">
     {#if burn?.outdoorTemp != null}
-      <span>
+      <span title={burn.outdoorName || undefined}>
         Outdoor <b>{formatTempC(burn.outdoorTemp)}</b>
-        {#if burn.outdoorName}
-          ({burn.outdoorName}{#if burn.outdoorAge != null}, {age(
-              energy.now - burn.outdoorAge,
-              now,
-            )}{/if})
-        {/if}
       </span>
     {/if}
     {#if burn?.indoorTemp != null}
       <span>
         Indoor <b>{formatTempC(burn.indoorTemp)}</b>
-        {#if burn.indoorCount > 1}
-          (avg of {burn.indoorCount})
-        {/if}
       </span>
     {/if}
     {#if burn?.priceNowC != null}
       <span>
-        Price now <b>{formatCents(burn.priceNowC)}</b>
-        {energy.spotOnly ? 'spot' : 'all-in'}
+        {energy.spotOnly ? 'Spot price' : 'Price'} <b>{formatCents(burn.priceNowC)}</b>
       </span>
     {/if}
-    {#if occupancyLabel}
-      <span>
-        Today <b>{occupancyLabel}</b>
-      </span>
-    {/if}
+    {#if occupancy}<span>{occupancy}</span>{/if}
     {#if burn?.status === 'ready' && burn.comparison}
       <span
         title="Weather {formatFactor(burn.comparison.weatherFactor)}, price {formatFactor(
           burn.comparison.priceFactor,
         )}"
       >
-        Today <b>{formatFactor(burn.comparison.totalFactor)}</b> a typical day’s cost
+        Today <b>{formatFactor(burn.comparison.totalFactor)}</b> typical cost
       </span>
     {/if}
     {#if burn?.status === 'ready' && burn.forecastMode === 'persistence'}
-      <span class="assumption">
-        <CloudOff size={13} />
-        Flat-temperature assumption
-      </span>
+      <span title="Assumes the temperature stays the same">No forecast</span>
     {/if}
     {#if burn?.usesHiddenSensor}
-      <span class="assumption">Admin view (uses hidden role sensor)</span>
+      <span>Uses a hidden sensor</span>
     {/if}
   </div>
   {#if energy.forecastError}<p class="note">{energy.forecastError}</p>{/if}
+  {#if explain}<EnergyInfo />{/if}
 </section>
 
 <style>
@@ -145,8 +131,17 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 10px 16px;
+  }
+  .burn-side {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+    margin: -8px -8px -8px 0;
+  }
+  .icon[aria-expanded='true'] {
+    color: var(--accent);
   }
   .burn-primary {
     display: flex;
@@ -184,12 +179,6 @@
     font-size: 14px;
     font-weight: 500;
   }
-  .burn-badges {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
   .badge {
     display: inline-flex;
     align-items: center;
@@ -200,15 +189,6 @@
     background: var(--raised);
     border: 1px solid var(--grid);
     color: var(--muted);
-  }
-  .badge.demo {
-    background: var(--tint);
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-    color: var(--accent);
-    font-weight: 620;
-  }
-  .badge.uncal {
-    color: var(--faint);
   }
   .burn-context {
     display: flex;
@@ -221,13 +201,6 @@
   .burn-context b {
     color: var(--ink);
     font-weight: 560;
-  }
-  .assumption {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--faint);
-    font-size: 12px;
   }
   @media (max-width: 720px) {
     .burn-rate {

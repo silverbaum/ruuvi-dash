@@ -1288,7 +1288,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fit a candidate thermal building model from imported meter data and role sensors without activating it. */
+        /** @description Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it. */
         post: {
             parameters: {
                 query?: never;
@@ -1444,15 +1444,12 @@ export interface components {
             position: number;
             hidden: boolean;
             pinned: boolean;
-            location_type?: string;
             description?: string;
             temp_min?: number | null;
             temp_max?: number | null;
             humidity_min?: number | null;
             humidity_max?: number | null;
             movement_expected?: boolean | null;
-            /** @enum {string} */
-            role?: "" | "outdoor" | "indoor";
         };
         Sensor: {
             mac: string;
@@ -1461,8 +1458,8 @@ export interface components {
             hidden: boolean;
             latest: components["schemas"]["Point"] | null;
             pinned: boolean;
-            /** @enum {string} */
-            role?: "" | "outdoor" | "indoor";
+            /** @description ID of the gateway in the overview, or 0 when unknown. */
+            gateway: number;
         };
         Overview: {
             sensors: components["schemas"]["Sensor"][];
@@ -1471,8 +1468,15 @@ export interface components {
             csrf: string;
             ai: boolean;
             now: number;
-            inactive_hours: number;
-            archive_days: number;
+            /** @description Days without readings before a sensor counts as inactive. */
+            inactive_days: number;
+            /** @description Leave inactive sensors out of Overview unless they are pinned. */
+            hide_inactive: boolean;
+            /** @description Gateways with visible sensors. Addresses are left out. */
+            gateways: {
+                id: number;
+                name: string;
+            }[];
         };
         GatewayStatus: {
             mac: string;
@@ -1481,6 +1485,10 @@ export interface components {
         };
         Settings: {
             gateways: string[];
+            /** @description Names by gateway address. When saving, missing addresses keep their name. */
+            gateway_names: {
+                [key: string]: string;
+            };
             retention: number;
             record_on_change: boolean;
             max_interval_seconds: number;
@@ -1499,8 +1507,8 @@ export interface components {
             model: string;
             effort: string;
             sensors: components["schemas"]["SensorConfig"][];
-            inactive_hours: number;
-            archive_days: number;
+            inactive_days: number;
+            hide_inactive: boolean;
             auto_save_analyses?: boolean;
             analysis_retention?: number;
         };
@@ -1591,7 +1599,6 @@ export interface components {
             name: string;
             label: string;
             position: number;
-            locationType?: string;
             description?: string;
             tempMin?: number | null;
             tempMax?: number | null;
@@ -1704,7 +1711,6 @@ export interface components {
                 name: string;
                 label: string;
                 position: number;
-                locationType?: string;
                 tempMin?: number | null;
                 tempMax?: number | null;
                 humidityMin?: number | null;
@@ -1816,8 +1822,12 @@ export interface components {
         Distribution: {
             count: number;
             low: number;
+            /** @description When the value was first measured, in Unix seconds. */
+            lowTime: number;
             mean: number;
             high: number;
+            /** @description When the value was first measured, in Unix seconds. */
+            highTime: number;
             sd: number;
         };
         Timeline: {
@@ -1834,6 +1844,8 @@ export interface components {
             first: number;
             last: number;
             samples: number;
+            /** @description Address of the gateway that reports the sensor, blank when unknown. */
+            gateway: string;
         };
         GatewayReading: {
             id: string;
@@ -1874,6 +1886,10 @@ export interface components {
             station_id?: number | null;
             manual_targets: boolean;
             planned_stays: components["schemas"]["PlannedStay"][];
+            /** @description Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice. */
+            outdoor_sensor: string | null;
+            /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
+            indoor_sensors: string[] | null;
         };
         EnergyPriceSlot: {
             start: number;
@@ -2116,6 +2132,9 @@ export interface components {
             activeReport?: components["schemas"]["ModelFitResult"] | null;
             resolvedStation?: number | null;
             observationError: string;
+            sensors: components["schemas"]["EnergySensor"][];
+            /** @description The sensors in use differ from those the active model was fitted with. */
+            sensorsChanged: boolean;
         };
         PlannedStay: {
             /** Format: date */
@@ -2163,6 +2182,16 @@ export interface components {
             preheatEuro: number;
             days: number;
             timingEuro: number;
+        };
+        EnergySensor: {
+            mac: string;
+            name: string;
+            hidden: boolean;
+            /**
+             * @description The saved automatic pick. Blank means undecided.
+             * @enum {string}
+             */
+            pick: "" | "outdoor" | "indoor" | "other";
         };
     };
     responses: never;

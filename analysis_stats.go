@@ -116,7 +116,7 @@ type crossSensorPair struct {
 	SharedSeconds         int64    `json:"sharedSeconds"`
 	OverlapPct            float64  `json:"overlapPct"`
 	QualifyingSlots       int      `json:"qualifyingSlots"`
-	IndoorOutdoor         bool     `json:"indoorOutdoor,omitempty"`
+	IndoorOutdoor         bool     `json:"-"`
 }
 
 // supportedSegment represents one reading held across [Start, End) within a period.

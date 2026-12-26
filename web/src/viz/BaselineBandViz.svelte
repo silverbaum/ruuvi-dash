@@ -117,21 +117,21 @@
 
 <div class="band-wrap">
   <div class="band-key">
-    <span><i class="solid"></i>Selected period ({data.sensorLabel ?? 'Sensor'})</span>
+    <span><i class="solid"></i>{data.sensorLabel ?? 'Now'}</span>
     {#if data.mode === 'percentile'}
-      <span><i class="dashed"></i>Historical median</span>
-      <span><i class="swatch iqr"></i>25th–75th pct</span>
-      <span><i class="swatch outer"></i>10th–90th pct</span>
+      <span><i class="dashed"></i>Usual</span>
+      <span><i class="swatch iqr"></i>Middle 50%</span>
+      <span><i class="swatch outer"></i>Middle 80%</span>
     {:else if data.mode === 'lines'}
-      <span><i class="dashed"></i>Historical median ({data.qualifyingPeriods} prior periods)</span>
-      <span><i class="swatch outer"></i>Prior min–max</span>
+      <span><i class="dashed"></i>Usual</span>
+      <span><i class="swatch outer"></i>Earlier range</span>
     {:else}
-      <span>No historical baseline available</span>
+      <span>Not enough history</span>
     {/if}
   </div>
 
   {#if !points.some((p) => p.focus != null)}
-    <p class="viz-empty">No readings in the selected period.</p>
+    <p class="viz-empty">No readings</p>
   {:else}
     <div
       class="band-canvas"
@@ -194,7 +194,7 @@
             class:below={p.excursion === 'below'}
             style:left={xAt(i) + '%'}
             style:top={yAt(p.focus) + '%'}
-            title={`Outside historical band (${p.excursion}): ${p.focus} ${unit}`}
+            title={`${p.excursion === 'above' ? 'Above' : 'Below'} usual: ${p.focus} ${unit}`}
           ></span>
         {/if}
       {/each}
@@ -203,17 +203,17 @@
         <div class="cursor" style:left={frac + '%'}></div>
         <div class="tooltip" class:flip={frac > 55} style:left={frac + '%'}>
           <strong>{hovered.label}</strong>
-          <div>Current <b>{hovered.focus != null ? `${hovered.focus.toFixed(1)} ${unit}` : '—'}</b></div>
+          <div>Now <b>{hovered.focus != null ? `${hovered.focus.toFixed(1)} ${unit}` : '—'}</b></div>
           {#if hovered.median != null}
-            <div>Median <b>{hovered.median.toFixed(1)} {unit}</b></div>
+            <div>Usual <b>{hovered.median.toFixed(1)} {unit}</b></div>
           {/if}
           {#if data.mode === 'percentile' && hovered.p10 != null && hovered.p90 != null}
             <div>10–90% <b>{hovered.p10.toFixed(1)}–{hovered.p90.toFixed(1)} {unit}</b></div>
           {:else if hovered.min != null && hovered.max != null}
-            <div>Prior range <b>{hovered.min.toFixed(1)}–{hovered.max.toFixed(1)} {unit}</b></div>
+            <div>Earlier <b>{hovered.min.toFixed(1)}–{hovered.max.toFixed(1)} {unit}</b></div>
           {/if}
           {#if hovered.excursion}
-            <div class="exc-tag">Outside band ({hovered.excursion})</div>
+            <div class="exc-tag">{hovered.excursion === 'above' ? 'Above' : 'Below'} usual</div>
           {/if}
         </div>
       {/if}

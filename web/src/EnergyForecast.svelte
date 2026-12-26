@@ -11,11 +11,10 @@
   const kwhRange = (low: number, high: number) =>
     `${round(low, step(high))}–${round(high, step(high))} kWh`
   const eur = (v: number) => `${v < 0 ? '−' : ''}€${Math.abs(Math.round(v)).toLocaleString()}`
-  const eurRange = (low: number, high: number) => `${eur(low)}–${eur(high)}`
+  const eurRange = (low: number, high: number) =>
+    eur(low) === eur(high) ? eur(low) : `${eur(low)}–${eur(high)}`
   let weekEstimated = $derived(week?.days.some((d) => d.estimated) ?? false)
   const pct = (v: number) => (v / top) * 100 + '%'
-  const winters = (years: number) =>
-    years === 1 ? 'one year of station records' : `${years} years of station records`
 </script>
 
 {#if week}
@@ -27,9 +26,7 @@
         {#if week.weekEuroLow != null && week.weekEuroHigh != null}
           <b>{weekEstimated ? '~' : ''}{eurRange(week.weekEuroLow, week.weekEuroHigh)}</b>
         {/if}
-        {#if week.weekDays === 6}<span class="muted">excl. today</span>{/if}
-      {:else}
-        <span class="muted">Week total needs a forecast for every day</span>
+        {#if week.weekDays === 6}<span class="muted">without today</span>{/if}
       {/if}
     </div>
     <div class="days">
@@ -54,42 +51,27 @@
                 : (d.estimated ? '~' : '') + eurRange(d.euroLow, d.euroHigh)}
             </span>
           {:else}
-            <span class="none">{i === 0 ? 'Waiting for live sensors' : 'No weather forecast yet'}</span>
+            <span class="none">{i === 0 ? 'Waiting for sensors' : 'No forecast'}</span>
           {/if}
         </div>
       {/each}
     </div>
-    <div class="notes">
-      <p>
-        Ranges are scenarios, not measured odds: the model’s typical miss on past days plus a weather
-        forecast that gets less certain each day ahead.
-      </p>
-      {#if week.expectedC != null && week.days.some((d) => d.estimated)}
-        <p>
-          ~ Prices not yet published use {formatCents(week.expectedC)} ({week.priceBasis}). Prices often
-          rise in cold spells, so actual costs can be higher.
-        </p>
+    {#each [week.month, week.season] as estimate, i}
+      {#if estimate}
+        <div class="estimate">
+          <span>
+            {i === 0 ? 'This month' : 'Until ' + helsinkiDate(estimate.end - 1)}, average weather
+          </span>
+          <strong>{kwhRange(estimate.low, estimate.high)}</strong>
+        </div>
       {/if}
-      {#if week.month || week.season}
-        <details>
-          <summary>Longer-range estimates (uncertain)</summary>
-          <p>
-            A modelled scenario, not a forecast: what this month and the rest of the heating season would
-            use if each date’s weather matched its average over {winters(
-              Math.min(week.month?.years ?? 99, week.season?.years ?? 99),
-            )} and your planned stays hold. Winters differ a lot, so the range is wide on purpose.
-          </p>
-          {#each [week.month, week.season] as estimate, i}
-            {#if estimate}
-              <div class="estimate">
-                <span>{i === 0 ? 'This month' : 'Today through ' + helsinkiDate(estimate.end - 1)}</span>
-                <strong>{kwhRange(estimate.low, estimate.high)}</strong>
-              </div>
-            {/if}
-          {/each}
-        </details>
+    {/each}
+    <p>
+      Ranges are scenarios, not odds.
+      {#if week.expectedC != null && weekEstimated}
+        ~ uses an average price, {formatCents(week.expectedC)}.
       {/if}
-    </div>
+    </p>
   </section>
 {/if}
 
@@ -176,23 +158,12 @@
     margin-left: -1px;
     background: var(--s0);
   }
-  .notes p {
+  p {
     font-size: 12px;
     color: var(--muted);
   }
-  .notes p + p {
-    margin-top: 5px;
-  }
-  summary {
-    color: var(--accent);
-    padding: 12px 0;
-    cursor: pointer;
-    min-height: 44px;
-    font-size: 13px;
-  }
   .estimate {
-    margin-top: 10px;
-    font-size: 14px;
+    font-size: 13px;
   }
   .estimate span {
     margin-right: auto;
@@ -208,16 +179,7 @@
   @media (min-width: 940px) {
     .week {
       padding: 16px 22px 10px;
-      grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-      gap: 12px 32px;
-    }
-    .head,
-    .days {
-      grid-column: 1;
-    }
-    .notes {
-      grid-column: 2;
-      grid-row: 1 / span 2;
+      gap: 12px;
     }
     .head strong {
       font-size: 22px;

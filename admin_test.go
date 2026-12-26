@@ -68,8 +68,8 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 	cfg.Sensors[0].Hidden = true
 	cfg.Sensors[1].Name = "Kitchen"
 	cfg.Sensors[1].Pinned = true
-	cfg.ArchiveDays = 30
-	cfg.InactiveHours = 72
+	cfg.InactiveDays = 30
+	cfg.HideInactive = false
 	cfg.Sensors[0], cfg.Sensors[1] = cfg.Sensors[1], cfg.Sensors[0]
 	cfg.RecordIntervalSeconds = 60
 	cfg.Retention = 55
@@ -93,7 +93,7 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 		gateways, err := b.Gateways(t.Context())
 		check(t, err)
 		if len(gateways) != 2 || gateways[0].Mac != "NEW" || gateways[1].Mac != "SECOND" ||
-			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.ArchiveDays != 30 || config.InactiveHours != 72 || config.Site != "Test site" || config.Model != "model-x" || config.Effort != "medium" {
+			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.InactiveDays != 30 || config.HideInactive || config.Site != "Test site" || config.Model != "model-x" || config.Effort != "medium" {
 			t.Fatal("missing saved settings", gateways, config)
 		}
 		post(t, b, string(data), 403)
@@ -249,11 +249,11 @@ func TestLifecycleOrder(t *testing.T) {
 	res := call(t, a, "GET", "/api/admin", "", 200, c, "")
 	check(t, json.Unmarshal(res.Body.Bytes(), &data))
 	cfg := data.Settings
-	if cfg.Stale != 600 || cfg.InactiveHours != 24 || cfg.ArchiveDays != 7 {
+	if cfg.Stale != 600 || cfg.InactiveDays != 7 {
 		t.Fatal(cfg)
 	}
-	for _, bad := range [][3]int64{{3600, 1, 7}, {600, 48, 2}, {600, 0, 1}, {600, 24, 3651}} {
-		cfg.Stale, cfg.InactiveHours, cfg.ArchiveDays = bad[0], bad[1], bad[2]
+	for _, bad := range [][2]int64{{86400, 1}, {600, 0}, {600, 3651}} {
+		cfg.Stale, cfg.InactiveDays = bad[0], bad[1]
 		raw, err := json.Marshal(cfg)
 		check(t, err)
 		call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)

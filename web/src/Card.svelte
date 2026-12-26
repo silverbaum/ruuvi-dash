@@ -25,7 +25,7 @@
 >
   <span class="card-head">
     <strong>{label(sensor)}</strong>
-    <span class="age" class:late><i class="dot"></i>{p ? age(p.time, now) : 'No data'}</span>
+    {#if late}<span class="age">{p ? age(p.time, now) : 'No data'}</span>{/if}
   </span>
   <span class="value-row">
     <span class="value">
@@ -62,8 +62,10 @@
 
 <style>
   .card {
-    display: block;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
     min-width: 0;
     text-align: left;
     overflow: hidden;
@@ -100,22 +102,9 @@
     white-space: nowrap;
   }
   .age {
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    font-size: 11px;
-    gap: 6px;
-    white-space: nowrap;
-  }
-  .age .dot {
-    width: 5px;
-    height: 5px;
-  }
-  .late .dot {
-    background: var(--danger);
-  }
-  .late {
     color: var(--danger);
+    font-size: 12px;
+    white-space: nowrap;
   }
   .value-row {
     margin: 15px 0 6px;

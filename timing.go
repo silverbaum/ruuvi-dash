@@ -606,7 +606,7 @@ func buildCoastAdvice(
 	if tIn0 <= comfort {
 		return &coastAdvice{
 			Mode:    "unavailable",
-			Message: fmt.Sprintf("Indoor %.1f °C is already at or below comfort floor (%.1f °C).", tIn0, comfort),
+			Message: fmt.Sprintf("Indoor %.1f °C is already at or below the comfort minimum (%.1f °C).", tIn0, comfort),
 		}
 	}
 
@@ -614,7 +614,7 @@ func buildCoastAdvice(
 	if !ok {
 		return &coastAdvice{
 			Mode:    "unavailable",
-			Message: "Building is already at the floor temperature for coasting.",
+			Message: "The building is already at the comfort minimum.",
 		}
 	}
 
@@ -659,7 +659,7 @@ func buildCoastAdvice(
 	}
 	return &coastAdvice{
 		Mode:        "partial",
-		Message:     fmt.Sprintf("Can coast for about %.1f h of %s before reaching %.1f °C floor (saves ≈ €%.2f).", tCoast, peakRange, comfort, saving),
+		Message:     fmt.Sprintf("Can coast for about %.1f h of %s before reaching %.1f °C (saves ≈ €%.2f).", tCoast, peakRange, comfort, saving),
 		TCoastHours: tCoastPtr,
 		EndIndoorC:  floatPtr(comfort),
 		SavingEur:   floatPtr(saving),
