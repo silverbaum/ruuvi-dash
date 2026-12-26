@@ -223,7 +223,15 @@
   async function login() {
     await api('/api/login', { password })
     password = ''
-    await refresh()
+    try {
+      await refresh()
+    } catch (e) {
+      throw new Error(
+        e instanceof TypeError
+          ? 'Couldn’t confirm your sign-in. Check your network connection, then reload the page.'
+          : 'A server problem prevented sign-in confirmation. Reload the page and try again shortly.',
+      )
+    }
     if (!overview.csrf)
       throw new Error(
         'Couldn’t confirm your sign-in. Allow cookies for this site, then reload the page and try again.',

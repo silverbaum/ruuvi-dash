@@ -393,6 +393,36 @@ test('insecure pages never offer password entry', async ({ page }) => {
   await expect(page.locator('input[type=password]')).toHaveCount(0)
 })
 
+for (const [scenario, message] of [
+  ['503', /server problem/i],
+  ['connection reset', /check your network/i],
+  ['no session', /allow cookies.*reload/i],
+] as const) {
+  test(`sign-in explains an overview response with ${scenario}`, async ({ page }) => {
+    await page.goto('/settings')
+    const password = page.getByLabel('Password')
+    await password.fill('test ä☀')
+    await page.route('**/api/overview', async (route) => {
+      if (scenario === '503') return route.fulfill({ status: 503 })
+      if (scenario === 'connection reset') return route.abort('connectionreset')
+      const response = await route.fetch()
+      await route.fulfill({ json: { ...(await response.json()), csrf: '' } })
+    })
+    const login = page.waitForResponse('**/api/login')
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    expect((await login).ok()).toBe(true)
+    const status = page.locator('.toast [role=status]')
+    await expect(status).toHaveText(message)
+    if (scenario !== 'no session') {
+      await expect(status).not.toContainText(/cookies/i)
+      await page.unroute('**/api/overview')
+      await password.fill('test ä☀')
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await expect(page.getByLabel('Sign out')).toBeVisible()
+    }
+  })
+}
+
 test('logout clears overview analysis across tabs and back navigation', async ({ page, context }) => {
   await context.route('**/api/overview', async (route) => {
     const response = await route.fetch()
