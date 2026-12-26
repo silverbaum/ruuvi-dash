@@ -224,7 +224,10 @@
     await api('/api/login', { password })
     password = ''
     await refresh()
-    if (!overview.csrf) throw new Error('Use HTTPS or localhost to sign in.')
+    if (!overview.csrf)
+      throw new Error(
+        'Couldn’t confirm your sign-in. Allow cookies for this site, then reload the page and try again.',
+      )
     await load()
   }
   async function logout() {

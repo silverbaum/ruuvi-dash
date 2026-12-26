@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -200,4 +201,30 @@ func TestUpstreamRedirects(t *testing.T) {
 			t.Errorf("%s to %s made %d requests", tt.method, tt.target, calls)
 		}
 	}
+}
+
+func TestLoginErrorMessages(t *testing.T) {
+	a := isolated(t)
+	now := time.Now()
+	a.nowFn = func() time.Time { return now }
+	login := func(body string, code int, want string) {
+		t.Helper()
+		w := call(t, a, "POST", "/api/login", body, code, nil, "")
+		var got struct{ Message string }
+		check(t, json.Unmarshal(w.Body.Bytes(), &got))
+		if got.Message != want {
+			t.Fatalf("message %q, want %q", got.Message, want)
+		}
+	}
+	const wrong = "Incorrect password. Check it and try again."
+	for range 5 {
+		login(`{"password":"wrong"}`, 401, wrong)
+	}
+	// The wait in the message must match the limiter, also for the correct password.
+	login(`{"password":"wrong"}`, 429, "Too many sign-in attempts. Wait 1 second, then try again.")
+	now = now.Add(time.Second)
+	login(`{"password":"wrong"}`, 401, wrong)
+	login(`{"password":"`+a.password+`"}`, 429, "Too many sign-in attempts. Wait 2 seconds, then try again.")
+	a.password = ""
+	login(`{"password":"wrong"}`, 404, "Sign-in is turned off. Set RUUVIDASH_PASSWORD on the server, then restart it.")
 }

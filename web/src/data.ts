@@ -77,7 +77,8 @@ export function dashboardFetch(path: string, init: RequestInit) {
 export async function api<T>(path: string, body?: unknown, csrf = '', signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
   if (csrf) headers['X-CSRF-Token'] = csrf
-  if (path === '/api/login') headers['X-Ruuvi-Login'] = '1'
+  const login = path === '/api/login'
+  if (login) headers['X-Ruuvi-Login'] = '1'
   const form = body instanceof URLSearchParams
   if (body && !form) headers['Content-Type'] = 'application/json'
   const res = await dashboardFetch(path, {
@@ -85,12 +86,37 @@ export async function api<T>(path: string, body?: unknown, csrf = '', signal?: A
     headers,
     body: form ? body : JSON.stringify(body),
     signal,
+  }).catch((e) => {
+    if (!login) throw e
+    throw new Error(
+      'Can’t reach Ruuvi Dash. Check your network and that the server is running, then try again.',
+    )
   })
   if (!res.ok) {
+    if (login && res.status >= 500)
+      throw new Error(
+        'Sign-in failed because of a server problem. Try again shortly; if it continues, check the server logs.',
+      )
+    // A password too long for the server (400) or a proxy (413).
+    if (login && (res.status === 400 || res.status === 413))
+      throw new Error('The sign-in request was rejected. Re-enter only your password and try again.')
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.message || 'Unable to reach Ruuvi Dash')
+    // The server checks the origin before routing, so its message is not specific to sign-in.
+    if (login && err.message === 'Cross-origin request denied')
+      throw new Error(
+        'Sign-in was blocked as cross-origin. Open the dashboard at its own address and update your browser. Behind a reverse proxy, it must preserve the Host header.',
+      )
+    const fallback = login
+      ? 'Sign-in failed. Reload the page and try again.'
+      : 'Unable to reach Ruuvi Dash'
+    throw new Error(err.message || fallback)
   }
-  return res.json()
+  return res.json().catch((e) => {
+    if (!login) throw e
+    throw new Error(
+      'Sign-in got an unexpected reply. Check that this address opens Ruuvi Dash, then reload and try again.',
+    )
+  })
 }
 export function nearest(values: Bucket[], target: number, tolerance: number) {
   const item = values.reduce<Bucket | undefined>(
