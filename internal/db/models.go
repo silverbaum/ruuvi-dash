@@ -96,6 +96,7 @@ type EnergyConfig struct {
 	ForecastOccupancy string          `json:"forecast_occupancy"`
 	OutdoorSensor     sql.NullString  `json:"outdoor_sensor"`
 	IndoorSensors     sql.NullString  `json:"indoor_sensors"`
+	FixedPriceC       sql.NullFloat64 `json:"fixed_price_c"`
 }
 
 type EnergyModel struct {
@@ -162,6 +163,11 @@ type MeterReading struct {
 type PriceFeed struct {
 	Area        string `json:"area"`
 	PriceSource string `json:"price_source"`
+}
+
+type QuarantinedSensor struct {
+	Mac          string `json:"mac"`
+	HiddenBefore bool   `json:"hidden_before"`
 }
 
 type Reading struct {

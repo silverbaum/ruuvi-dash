@@ -238,7 +238,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 17 {
+	if version != 18 {
 		t.Fatal(version)
 	}
 }

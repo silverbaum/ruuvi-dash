@@ -397,6 +397,69 @@ test('saving another setting from a stale tab keeps the shared price source', as
   }
 })
 
+test('fixed price contract needs no spot feed and only shows the fixed price', async ({
+  page,
+  browser,
+  app,
+}) => {
+  await app.postReading('GW-A', 'SENSOR-A')
+  const { tab, priceSource, save } = settings(page)
+  await signIn(page, app)
+  await tab('Energy').click()
+  await expect(priceSource).toHaveValue('elering')
+  await priceSource.selectOption('fixed')
+  await expect(page.getByLabel('Margin')).toHaveCount(0)
+  await expect(page.getByLabel('Transfer 07–22')).toHaveCount(0)
+  await page.getByLabel('Fixed price', { exact: true }).fill('9.5')
+  await page.getByLabel('Show energy on Overview').check()
+  await page.getByLabel('Visible without signing in').check()
+  await save()
+  await page.reload()
+  await tab('Energy').click()
+  await expect(priceSource).toHaveValue('fixed')
+  await expect(page.getByLabel('Fixed price', { exact: true })).toHaveValue('9.5')
+
+  const visitor = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  await visitor.goto(app.url)
+  await expect(visitor.getByRole('heading', { name: 'Fixed price' })).toBeVisible()
+  await expect(visitor.getByText('9.5 c/kWh').first()).toBeVisible()
+  await expect(visitor.getByText('Fixed contract')).toBeVisible()
+  await visitor.close()
+
+  await priceSource.selectOption('elering')
+  await expect(page.getByLabel('Margin')).toBeVisible()
+  await expect(page.getByLabel('Fixed price', { exact: true })).toHaveCount(0)
+})
+
+test('a stale fixed-price tab does not revert a newer source change', async ({ page, browser, app }) => {
+  await app.postReading('GW-A', 'SENSOR-A')
+  const { tab, priceSource, save } = settings(page)
+  await signIn(page, app)
+  await tab('Energy').click()
+  await priceSource.selectOption('fixed')
+  await page.getByLabel('Fixed price', { exact: true }).fill('9.5')
+  await save()
+
+  const stalePage = await browser.newPage()
+  const stale = settings(stalePage)
+  await signIn(stalePage, app)
+  await stale.tab('Energy').click()
+  await expect(stale.priceSource).toHaveValue('fixed')
+  await expect(stalePage.getByLabel('Fixed price', { exact: true })).toHaveValue('9.5')
+
+  await priceSource.selectOption('elering')
+  await save()
+  await expect(priceSource).toHaveValue('elering')
+
+  await stalePage.getByLabel('Comfort minimum').fill('11')
+  await stale.save()
+  await stalePage.reload()
+  await stale.tab('Energy').click()
+  await expect(stale.priceSource).toHaveValue('elering')
+  await expect(stalePage.getByLabel('Fixed price', { exact: true })).toHaveCount(0)
+  await stalePage.close()
+})
+
 test('a slow meter preview does not replace the preview of a newer file', async ({ page, app }) => {
   const { tab, meterFile } = settings(page)
   await signIn(page, app)

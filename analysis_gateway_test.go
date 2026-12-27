@@ -246,6 +246,38 @@ func TestManualSaveIsIdempotent(t *testing.T) {
 	s.expectReports(1)
 }
 
+func TestLegacyUnsavedReportCanBeSaved(t *testing.T) {
+	s := newAnalysisSites(t)
+	rep := s.analyze(s.home, "legacy", `,"save":false`, 200)
+	rep.Scope.GatewayID = 0
+	for i := range rep.Sensors {
+		rep.Sensors[i].Ownership = ""
+	}
+	id := s.save(rep, 200)
+	if id == "" {
+		t.Fatal("legacy report was not saved")
+	}
+	var detail savedReportDetail
+	s.request("GET", "/api/analysis/reports/"+id, "", 200, &detail)
+	if detail.Scope.GatewayID != s.home {
+		t.Fatalf("saved legacy report got gateway %d, want %d", detail.Scope.GatewayID, s.home)
+	}
+	for _, sensor := range detail.Sensors {
+		if sensor.Ownership == "" {
+			t.Fatalf("saved legacy report did not record ownership: %+v", sensor)
+		}
+	}
+
+	mixed := s.analyze(s.home, "mixed-legacy", `,"save":false`, 200)
+	cabin := s.analyze(s.cabin, "cabin-sensor", `,"save":false`, 200)
+	mixed.Scope.GatewayID = 0
+	mixed.Sensors = append(mixed.Sensors, cabin.Sensors...)
+	for i := range mixed.Sensors {
+		mixed.Sensors[i].Ownership = ""
+	}
+	s.save(mixed, 409)
+}
+
 func TestMovedSensorReportStaysAtOriginalGateway(t *testing.T) {
 	s := newAnalysisSites(t)
 	rep := s.analyze(s.home, "moved", "", 200)

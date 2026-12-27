@@ -1052,7 +1052,7 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 
 	// Trigger background Elering backfill for missing spot prices in the imported range
 	// when energy is enabled (and without blocking the HTTP response).
-	if cfg, err := loadEnergyConfig(ctx, a.Queries, gw.mac); err == nil && cfg.Enabled && a.allowBackfill {
+	if cfg, err := loadEnergyConfig(ctx, a.Queries, gw.mac); err == nil && cfg.Enabled && !cfg.FixedPriceC.Valid && a.allowBackfill {
 		result.BackfillQueued = true
 		if cfg.ForecastSource == "fmi" {
 			a.wakeEnergyPoller()

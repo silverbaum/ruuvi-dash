@@ -194,7 +194,7 @@ func (q *Queries) AdoptWeatherForecast(ctx context.Context, gateway string) erro
 }
 
 const allEnergyConfigs = `-- name: AllEnergyConfigs :many
-SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config ORDER BY gateway
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors, fixed_price_c FROM energy_config ORDER BY gateway
 `
 
 func (q *Queries) AllEnergyConfigs(ctx context.Context) ([]EnergyConfig, error) {
@@ -231,6 +231,7 @@ func (q *Queries) AllEnergyConfigs(ctx context.Context) ([]EnergyConfig, error) 
 			&i.ForecastOccupancy,
 			&i.OutdoorSensor,
 			&i.IndoorSensors,
+			&i.FixedPriceC,
 		); err != nil {
 			return nil, err
 		}
@@ -297,6 +298,9 @@ const assignGateway = `-- name: AssignGateway :exec
 UPDATE sensors
 SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=?1 THEN '' ELSE sensors.pick END,
     ownership=CASE WHEN sensors.gateway!=?1 THEN hex(randomblob(16)) ELSE sensors.ownership END,
+    hidden=CASE WHEN sensors.gateway=''
+        THEN COALESCE((SELECT hidden_before FROM quarantined_sensors q WHERE q.mac=sensors.mac), sensors.hidden)
+        ELSE sensors.hidden END,
     gateway=?1,
     gateway_seen=?2
 WHERE sensors.mac=?3 AND (
@@ -334,6 +338,15 @@ DELETE FROM weather_forecast WHERE gateway = ?
 
 func (q *Queries) ClearForecast(ctx context.Context, gateway string) error {
 	_, err := q.db.ExecContext(ctx, clearForecast, gateway)
+	return err
+}
+
+const clearQuarantinedSensor = `-- name: ClearQuarantinedSensor :exec
+DELETE FROM quarantined_sensors WHERE mac=?
+`
+
+func (q *Queries) ClearQuarantinedSensor(ctx context.Context, mac string) error {
+	_, err := q.db.ExecContext(ctx, clearQuarantinedSensor, mac)
 	return err
 }
 
@@ -585,7 +598,7 @@ func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, 
 }
 
 const enabledPriceFeeds = `-- name: EnabledPriceFeeds :many
-SELECT area, price_source FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled)
+SELECT area, price_source FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled AND fixed_price_c IS NULL)
 `
 
 func (q *Queries) EnabledPriceFeeds(ctx context.Context) ([]PriceFeed, error) {
@@ -612,7 +625,7 @@ func (q *Queries) EnabledPriceFeeds(ctx context.Context) ([]PriceFeed, error) {
 }
 
 const energyConfig = `-- name: EnergyConfig :one
-SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config WHERE gateway = ?
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors, fixed_price_c FROM energy_config WHERE gateway = ?
 `
 
 func (q *Queries) EnergyConfig(ctx context.Context, gateway string) (EnergyConfig, error) {
@@ -643,6 +656,7 @@ func (q *Queries) EnergyConfig(ctx context.Context, gateway string) (EnergyConfi
 		&i.ForecastOccupancy,
 		&i.OutdoorSensor,
 		&i.IndoorSensors,
+		&i.FixedPriceC,
 	)
 	return i, err
 }
@@ -1660,6 +1674,24 @@ func (q *Queries) Register(ctx context.Context, mac string) error {
 	return err
 }
 
+const releaseQuarantinedSensor = `-- name: ReleaseQuarantinedSensor :execrows
+DELETE FROM quarantined_sensors WHERE quarantined_sensors.mac=?1
+AND EXISTS (SELECT 1 FROM sensors WHERE sensors.mac=?1 AND sensors.gateway=?2)
+`
+
+type ReleaseQuarantinedSensorParams struct {
+	Mac     string `json:"mac"`
+	Gateway string `json:"gateway"`
+}
+
+func (q *Queries) ReleaseQuarantinedSensor(ctx context.Context, arg ReleaseQuarantinedSensorParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseQuarantinedSensor, arg.Mac, arg.Gateway)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const removeProvisional = `-- name: RemoveProvisional :exec
 DELETE FROM readings WHERE id=? AND provisional
 `
@@ -1698,7 +1730,7 @@ func (q *Queries) RevokeSession(ctx context.Context, tokenHash string) error {
 }
 
 const saveEnergyConfig = `-- name: SaveEnergyConfig :exec
-UPDATE energy_config SET enabled=?, public_visible=?, area=?, forecast_source=?,
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, fixed_price_c=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
@@ -1710,6 +1742,7 @@ type SaveEnergyConfigParams struct {
 	Enabled           bool            `json:"enabled"`
 	PublicVisible     bool            `json:"public_visible"`
 	Area              string          `json:"area"`
+	FixedPriceC       sql.NullFloat64 `json:"fixed_price_c"`
 	ForecastSource    string          `json:"forecast_source"`
 	Latitude          sql.NullFloat64 `json:"latitude"`
 	Longitude         sql.NullFloat64 `json:"longitude"`
@@ -1738,6 +1771,7 @@ func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigPara
 		arg.Enabled,
 		arg.PublicVisible,
 		arg.Area,
+		arg.FixedPriceC,
 		arg.ForecastSource,
 		arg.Latitude,
 		arg.Longitude,

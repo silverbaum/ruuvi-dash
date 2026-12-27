@@ -7,6 +7,15 @@ UPDATE config SET site='' WHERE EXISTS (SELECT 1 FROM gateways);
 -- destroy retained measurements on upgrade or silently restore old picks.
 UPDATE analysis_reports SET invalidated=TRUE
 WHERE gateway!='' AND gateway NOT IN (SELECT mac FROM gateways);
+CREATE TABLE quarantined_sensors (
+    mac TEXT PRIMARY KEY NOT NULL,
+    hidden_before BOOLEAN NOT NULL
+);
+INSERT INTO quarantined_sensors(mac, hidden_before)
+SELECT mac, hidden FROM sensors
+WHERE gateway!='' AND gateway NOT IN (SELECT mac FROM gateways);
+CREATE TABLE _migration_017_marker (id INTEGER PRIMARY KEY);
+INSERT INTO _migration_017_marker VALUES (1);
 UPDATE sensors SET hidden=TRUE, gateway='', gateway_seen=0, pick=''
 WHERE gateway!='' AND gateway NOT IN (SELECT mac FROM gateways);
 

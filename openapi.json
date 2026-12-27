@@ -1091,7 +1091,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EnergyConfig"
+                "$ref": "#/components/schemas/EnergyConfigInput"
               }
             }
           }
@@ -3273,6 +3273,7 @@
           "public_visible",
           "area",
           "price_source",
+          "fixed_price_c",
           "forecast_source",
           "vat_percent",
           "margin_c",
@@ -3302,12 +3303,148 @@
             ]
           },
           "price_source": {
-            "description": "Preferred spot price feed shared by every gateway in this bidding area. Omitting the field in a request keeps the saved choice.",
+            "description": "Price source for this site: elering or porssisahko for the shared area spot feed, or fixed for this site’s contract price.",
             "type": "string",
             "enum": [
               "elering",
-              "porssisahko"
+              "porssisahko",
+              "fixed"
             ]
+          },
+          "fixed_price_c": {
+            "description": "All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price.",
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "forecast_source": {
+            "type": "string",
+            "enum": [
+              "",
+              "fmi"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "vat_percent": {
+            "type": "number"
+          },
+          "margin_c": {
+            "type": "number"
+          },
+          "transfer_day_c": {
+            "type": "number"
+          },
+          "transfer_night_c": {
+            "type": "number",
+            "nullable": true
+          },
+          "tax_c": {
+            "type": "number"
+          },
+          "comfort_floor": {
+            "type": "number"
+          },
+          "frost_floor": {
+            "type": "number"
+          },
+          "max_heat_kw": {
+            "type": "number",
+            "nullable": true
+          },
+          "occupied_temp_c": {
+            "type": "number"
+          },
+          "unoccupied_temp_c": {
+            "type": "number"
+          },
+          "forecast_occupancy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "occupied",
+              "unoccupied"
+            ]
+          },
+          "station_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "manual_targets": {
+            "type": "boolean"
+          },
+          "planned_stays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedStay"
+            }
+          },
+          "outdoor_sensor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice."
+          },
+          "indoor_sensors": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Null picks sensors automatically. Omitting the field in a request keeps the saved choice."
+          }
+        }
+      },
+      "EnergyConfigInput": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "public_visible",
+          "area",
+          "forecast_source",
+          "comfort_floor",
+          "frost_floor",
+          "occupied_temp_c",
+          "unoccupied_temp_c",
+          "forecast_occupancy",
+          "manual_targets",
+          "planned_stays"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "public_visible": {
+            "type": "boolean"
+          },
+          "area": {
+            "type": "string",
+            "enum": [
+              "FI"
+            ]
+          },
+          "price_source": {
+            "description": "Optional. Omit or use an empty string to keep the saved choice. Spot feeds are shared by area; fixed applies to this site.",
+            "type": "string",
+            "enum": [
+              "",
+              "elering",
+              "porssisahko",
+              "fixed"
+            ]
+          },
+          "fixed_price_c": {
+            "description": "All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price.",
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000
           },
           "forecast_source": {
             "type": "string",

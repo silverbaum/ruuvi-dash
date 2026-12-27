@@ -115,7 +115,13 @@
 
 <section class="panel timing-strip" aria-label="Electricity price timing">
   <div class="strip-head">
-    <h2>{energy.spotOnly ? 'Spot price' : 'Electricity price'}</h2>
+    <h2>
+      {energy.priceSource === 'fixed'
+        ? 'Fixed price'
+        : energy.spotOnly
+          ? 'Spot price'
+          : 'Electricity price'}
+    </h2>
     <div class="tier-legend" aria-label="Price tiers">
       <span><i style:background="var(--green)"></i>Cheap</span>
       <span><i style:background="var(--s3)"></i>Normal</span>
@@ -129,7 +135,7 @@
       {#if hoveredSlot}
         <strong>{helsinkiRange(hoveredSlot.start, hoveredSlot.end)}</strong>
         <b>{formatCents(hoveredSlot.allInC)}</b>
-        {#if !energy.spotOnly}
+        {#if !energy.spotOnly && energy.priceSource !== 'fixed'}
           <span>
             spot {hoveredSlot.spotInclC.toFixed(1)} · margin {hoveredSlot.marginC.toFixed(2)} · transfer {hoveredSlot.transferC.toFixed(
               1,
@@ -150,6 +156,8 @@
       {/if}
       {#if source === 'elering' || source === 'porssisahko'}
         <span>{source === 'elering' ? 'Elering' : 'porssisahko.net'}</span>
+      {:else if source === 'fixed'}
+        <span>Fixed contract</span>
       {/if}
     </div>
 

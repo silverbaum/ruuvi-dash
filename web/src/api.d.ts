@@ -1206,7 +1206,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["EnergyConfig"];
+                    "application/json": components["schemas"]["EnergyConfigInput"];
                 };
             };
             responses: {
@@ -1902,10 +1902,12 @@ export interface components {
             /** @enum {string} */
             area: "FI";
             /**
-             * @description Preferred spot price feed shared by every gateway in this bidding area. Omitting the field in a request keeps the saved choice.
+             * @description Price source for this site: elering or porssisahko for the shared area spot feed, or fixed for this site’s contract price.
              * @enum {string}
              */
-            price_source: "elering" | "porssisahko";
+            price_source: "elering" | "porssisahko" | "fixed";
+            /** @description All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price. */
+            fixed_price_c: number | null;
             /** @enum {string} */
             forecast_source: "" | "fmi";
             latitude?: number | null;
@@ -1929,6 +1931,42 @@ export interface components {
             outdoor_sensor: string | null;
             /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
             indoor_sensors: string[] | null;
+        };
+        EnergyConfigInput: {
+            enabled: boolean;
+            public_visible: boolean;
+            /** @enum {string} */
+            area: "FI";
+            /**
+             * @description Optional. Omit or use an empty string to keep the saved choice. Spot feeds are shared by area; fixed applies to this site.
+             * @enum {string}
+             */
+            price_source?: "" | "elering" | "porssisahko" | "fixed";
+            /** @description All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price. */
+            fixed_price_c?: number | null;
+            /** @enum {string} */
+            forecast_source: "" | "fmi";
+            latitude?: number | null;
+            longitude?: number | null;
+            vat_percent?: number;
+            margin_c?: number;
+            transfer_day_c?: number;
+            transfer_night_c?: number | null;
+            tax_c?: number;
+            comfort_floor: number;
+            frost_floor: number;
+            max_heat_kw?: number | null;
+            occupied_temp_c: number;
+            unoccupied_temp_c: number;
+            /** @enum {string} */
+            forecast_occupancy: "auto" | "occupied" | "unoccupied";
+            station_id?: number | null;
+            manual_targets: boolean;
+            planned_stays: components["schemas"]["PlannedStay"][];
+            /** @description Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice. */
+            outdoor_sensor?: string | null;
+            /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
+            indoor_sensors?: string[] | null;
         };
         EnergyPriceSlot: {
             source: string;

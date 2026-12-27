@@ -161,12 +161,16 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 	var maxEnd int64
 	var trailingPrices []float64
 	thirtyDaysAgo := nowQ - 30*86400
-	for _, p := range in.Prices {
-		if p.End > maxEnd {
-			maxEnd = p.End
-		}
-		for q := max(p.Start, thirtyDaysAgo); q < min(p.End, nowQ); q += 900 {
-			trailingPrices = append(trailingPrices, computePriceBreakdown(q, p.EurMwh, in.Config).AllInC)
+	if in.Config.FixedPriceC.Valid {
+		maxEnd = nowQ + 48*3600
+	} else {
+		for _, p := range in.Prices {
+			if p.End > maxEnd {
+				maxEnd = p.End
+			}
+			for q := max(p.Start, thirtyDaysAgo); q < min(p.End, nowQ); q += 900 {
+				trailingPrices = append(trailingPrices, computePriceBreakdown(q, p.EurMwh, in.Config).AllInC)
+			}
 		}
 	}
 
@@ -202,13 +206,12 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 	var shortfall float64
 	allInVals := make([]float64, 0, (limitEnd-nowQ)/900)
 	for q := nowQ; q < limitEnd; q += 900 {
-		p, ok := lookupSpotPrice(in.Prices, q)
+		bd, source, ok := priceAt(in.Config, in.Prices, q)
 		if !ok {
 			continue
 		}
-		bd := computePriceBreakdown(q, p.EurMwh, in.Config)
 		slot := energyPriceSlot{
-			Source:    p.Source,
+			Source:    source,
 			Start:     q,
 			End:       q + 900,
 			SpotInclC: bd.SpotInclC,

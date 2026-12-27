@@ -81,7 +81,7 @@ UPDATE price_feeds SET price_source=sqlc.arg(price_source)
 WHERE area=sqlc.arg(area) AND price_source!=sqlc.arg(price_source);
 
 -- name: EnabledPriceFeeds :many
-SELECT * FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled);
+SELECT * FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled AND fixed_price_c IS NULL);
 
 -- name: AdoptEnergyConfig :exec
 UPDATE energy_config SET gateway=?1
@@ -128,6 +128,9 @@ ON CONFLICT(mac) DO NOTHING;
 UPDATE sensors
 SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=sqlc.arg(gateway) THEN '' ELSE sensors.pick END,
     ownership=CASE WHEN sensors.gateway!=sqlc.arg(gateway) THEN hex(randomblob(16)) ELSE sensors.ownership END,
+    hidden=CASE WHEN sensors.gateway=''
+        THEN COALESCE((SELECT hidden_before FROM quarantined_sensors q WHERE q.mac=sensors.mac), sensors.hidden)
+        ELSE sensors.hidden END,
     gateway=sqlc.arg(gateway),
     gateway_seen=sqlc.arg(now)
 WHERE sensors.mac=sqlc.arg(mac) AND (
@@ -135,6 +138,13 @@ WHERE sensors.mac=sqlc.arg(mac) AND (
     OR sensors.gateway_seen < sqlc.arg(now) - (SELECT max(stale, 600) FROM config)
     OR NOT EXISTS (SELECT 1 FROM gateways WHERE gateways.mac=sensors.gateway)
 );
+
+-- name: ReleaseQuarantinedSensor :execrows
+DELETE FROM quarantined_sensors WHERE quarantined_sensors.mac=sqlc.arg(mac)
+AND EXISTS (SELECT 1 FROM sensors WHERE sensors.mac=sqlc.arg(mac) AND sensors.gateway=sqlc.arg(gateway));
+
+-- name: ClearQuarantinedSensor :exec
+DELETE FROM quarantined_sensors WHERE mac=?;
 
 -- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
@@ -244,7 +254,7 @@ SELECT * FROM energy_config WHERE gateway = ?;
 SELECT * FROM energy_config ORDER BY gateway;
 
 -- name: SaveEnergyConfig :exec
-UPDATE energy_config SET enabled=?, public_visible=?, area=?, forecast_source=?,
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, fixed_price_c=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,

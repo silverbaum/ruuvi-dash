@@ -397,7 +397,11 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 		if err = q.AssignGateway(ctx, db.AssignGatewayParams{Gateway: g, Now: now, Mac: mac}); err != nil {
 			return receipt{}, err
 		}
-		if oldGw != "" && oldGw != g {
+		if oldGw == "" {
+			if _, err = q.ReleaseQuarantinedSensor(ctx, db.ReleaseQuarantinedSensorParams{Mac: mac, Gateway: g}); err != nil {
+				return receipt{}, err
+			}
+		} else if oldGw != g {
 			if cur, err := q.GetSensor(ctx, mac); err == nil && cur.Gateway == g {
 				if err := forgetChosenSensorInGateway(ctx, q, oldGw, mac); err != nil {
 					return receipt{}, err

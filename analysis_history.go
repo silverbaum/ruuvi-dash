@@ -82,6 +82,51 @@ func checkReportSensors(ctx context.Context, q *db.Queries, gateway string, refs
 	return nil
 }
 
+// inferLegacyReportScope assigns a report generated before gateway IDs and sensor
+// ownership were recorded. Every referenced sensor must still be visible and on
+// the same configured gateway.
+func inferLegacyReportScope(ctx context.Context, q *db.Queries, rep *insight) error {
+	if len(rep.Sensors) == 0 {
+		return reportSourceChanged
+	}
+	sensors, err := q.Sensors(ctx)
+	if err != nil {
+		return err
+	}
+	byMac := make(map[string]db.Sensor, len(sensors))
+	for _, sn := range sensors {
+		byMac[sn.Mac] = sn
+	}
+	gateway := ""
+	for i := range rep.Sensors {
+		ref := &rep.Sensors[i]
+		sn, ok := byMac[ref.Mac]
+		if !ok || sn.Hidden || sn.Gateway == "" {
+			return reportSourceChanged
+		}
+		if gateway == "" {
+			gateway = sn.Gateway
+		} else if gateway != sn.Gateway {
+			return reportSourceChanged
+		}
+		if ref.Ownership == "" {
+			ref.Ownership = sn.Ownership
+		} else if ref.Ownership != sn.Ownership {
+			return reportSourceChanged
+		}
+	}
+	gw, err := q.GatewayByMac(ctx, gateway)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reportSourceChanged
+	}
+	if err != nil {
+		return err
+	}
+	rep.Scope.Gateway = gw.Mac
+	rep.Scope.GatewayID = gw.ID
+	return nil
+}
+
 func (s *store) checkReportSource(ctx context.Context, rep analysisReport) error {
 	tx, err := s.beginReadSnapshot(ctx)
 	if err != nil {
@@ -106,7 +151,11 @@ func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap report
 	defer tx.Rollback()
 	q := s.WithTx(tx)
 
-	if rep.Scope.Gateway, err = reportGateway(ctx, q, rep.Scope); err != nil {
+	if rep.Scope.GatewayID > 0 {
+		if rep.Scope.Gateway, err = reportGateway(ctx, q, rep.Scope); err != nil {
+			return "", err
+		}
+	} else if err := inferLegacyReportScope(ctx, q, &rep); err != nil {
 		return "", err
 	}
 	if rep.RequestID == "" {

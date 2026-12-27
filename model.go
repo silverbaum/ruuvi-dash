@@ -523,13 +523,16 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	}
 
 	horizonEnd := now + 48*3600
-	allPrices, err := a.SpotPricesRange(ctx, db.SpotPricesRangeParams{
-		Area:  cfg.Area,
-		End:   today.AddDate(-1, 0, 0).Unix(),
-		Start: horizonEnd,
-	})
-	if err != nil {
-		return energySnapshot{}, err
+	var allPrices []db.SpotPrice
+	if !cfg.FixedPriceC.Valid {
+		allPrices, err = a.SpotPricesRange(ctx, db.SpotPricesRangeParams{
+			Area:  cfg.Area,
+			End:   today.AddDate(-1, 0, 0).Unix(),
+			Start: horizonEnd,
+		})
+		if err != nil {
+			return energySnapshot{}, err
+		}
 	}
 	var pricesUpdatedAt int64
 	for _, p := range allPrices {
@@ -559,6 +562,9 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	forecastErr := gwState.lastForecastErr
 	obsErr := gwState.observationError
 	a.energyMu.Unlock()
+	if cfg.FixedPriceC.Valid {
+		priceErr = ""
+	}
 	switch {
 	case cfg.ForecastSource != "fmi":
 		forecastRows, forecastErr = nil, ""
@@ -572,8 +578,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 
 	// Compute current price now (even if sensors are unconfigured or stale).
 	var priceNowC *float64
-	if p, ok := lookupSpotPrice(allPrices, now); ok {
-		bd := computePriceBreakdown(now, p.EurMwh, cfg)
+	if bd, _, ok := priceAt(cfg, allPrices, now); ok {
 		priceNowC = floatPtr(bd.AllInC)
 	}
 
@@ -806,8 +811,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 			}
 			kwh := kw * 0.25
 			todayKWh += kwh
-			if p, ok := lookupSpotPrice(allPrices, q); ok {
-				bd := computePriceBreakdown(q, p.EurMwh, cfg)
+			if bd, _, ok := priceAt(cfg, allPrices, q); ok {
 				todayEur += kwh * bd.AllInC / 100.0
 				pricedQ++
 			} else if expected != nil {
@@ -894,12 +898,16 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		TauCheck:         tauChk,
 	})
 
-	priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
-	if err != nil {
-		return energySnapshot{}, err
+	priceSource := "fixed"
+	if !cfg.FixedPriceC.Valid {
+		shared, err := a.sharedPriceSource(ctx, cfg.Area)
+		if err != nil {
+			return energySnapshot{}, err
+		}
+		priceSource = shared
 	}
 	return energySnapshot{
-		Outlook: outlook, Tips: tips, SpotOnly: cfg.MarginC == 0 && cfg.TransferDayC == 0 && cfg.TransferNightC.Float64 == 0 && cfg.TaxC == 0,
+		Outlook: outlook, Tips: tips, SpotOnly: !cfg.FixedPriceC.Valid && cfg.MarginC == 0 && cfg.TransferDayC == 0 && cfg.TransferNightC.Float64 == 0 && cfg.TaxC == 0,
 		Enabled:          true,
 		PublicVisible:    cfg.PublicVisible,
 		Demo:             false,
@@ -2621,13 +2629,16 @@ func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (ener
 	if err != nil {
 		return res, err
 	}
-	prices, err := a.SpotPricesRange(ctx, db.SpotPricesRangeParams{
-		Area:  cfg.Area,
-		End:   mStats.FirstTs,
-		Start: mStats.LastTs,
-	})
-	if err != nil {
-		return res, err
+	var prices []db.SpotPrice
+	if !cfg.FixedPriceC.Valid {
+		prices, err = a.SpotPricesRange(ctx, db.SpotPricesRangeParams{
+			Area:  cfg.Area,
+			End:   mStats.FirstTs,
+			Start: mStats.LastTs,
+		})
+		if err != nil {
+			return res, err
+		}
 	}
 
 	var wNum, wDen, avgSum float64
@@ -2642,7 +2653,7 @@ func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (ener
 			}
 		}
 	}
-	if avgN > 0 && wDen > 0 {
+	if avgN > 0 && wDen > 0 && !cfg.FixedPriceC.Valid {
 		wAvg := wNum / wDen
 		mAvg := avgSum / float64(avgN)
 		res.WeightedSpotC = floatPtr(wAvg)

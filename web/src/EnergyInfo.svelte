@@ -27,7 +27,10 @@
       <dt>Weather</dt>
       <dd>The FMI forecast. Without it, today is assumed to stay as cold as now.</dd>
       <dt>Price</dt>
-      <dd>Spot price for each 15 minutes, plus the margin, transfer and tax in Settings.</dd>
+      <dd>
+        Spot price for each 15 minutes, plus the margin, transfer and tax in Settings. A fixed-price
+        contract uses the fixed c/kWh set for that site.
+      </dd>
       <dt>Meter</dt>
       <dd>
         Your imported electricity use. It teaches the calculation. A fully metered day shows the metered

@@ -126,7 +126,7 @@ func loadEnergyConfig(ctx context.Context, q *db.Queries, gateway string) (db.En
 	return cfg, err
 }
 
-func disabledEnergySnapshot(now int64) energySnapshot {
+func disabledEnergySnapshot(now int64, priceSource string) energySnapshot {
 	return energySnapshot{
 		Enabled:       false,
 		PublicVisible: false,
@@ -134,9 +134,24 @@ func disabledEnergySnapshot(now int64) energySnapshot {
 		Now:           now,
 		Timezone:      "Europe/Helsinki",
 		Area:          "FI",
-		PriceSource:   "elering",
+		PriceSource:   priceSource,
 		Prices:        []energyPriceSlot{},
 	}
+}
+
+func gatewayPriceSource(c db.EnergyConfig, shared string) string {
+	if c.FixedPriceC.Valid {
+		return "fixed"
+	}
+	return shared
+}
+
+func (a *app) sharedPriceSource(ctx context.Context, area string) (string, error) {
+	source, err := a.AreaPriceSource(ctx, area)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "elering", nil
+	}
+	return source, err
 }
 
 type plannedStay struct {
@@ -172,6 +187,7 @@ type energyConfigJSON struct {
 	OccupiedTempC     float64       `json:"occupied_temp_c"`
 	UnoccupiedTempC   float64       `json:"unoccupied_temp_c"`
 	ForecastOccupancy string        `json:"forecast_occupancy"`
+	FixedPriceC       *float64      `json:"fixed_price_c"`
 	// Null picks sensors automatically. A missing field keeps the saved choice.
 	OutdoorSensor optField[string]   `json:"outdoor_sensor"`
 	IndoorSensors optField[[]string] `json:"indoor_sensors"`
@@ -185,7 +201,8 @@ func toEnergyConfigJSON(c db.EnergyConfig, priceSource string) energyConfigJSON 
 		Enabled:           c.Enabled,
 		PublicVisible:     c.PublicVisible,
 		Area:              c.Area,
-		PriceSource:       priceSource,
+		PriceSource:       gatewayPriceSource(c, priceSource),
+		FixedPriceC:       nullFloatPtr(c.FixedPriceC),
 		ForecastSource:    c.ForecastSource,
 		Latitude:          nullFloatPtr(c.Latitude),
 		Longitude:         nullFloatPtr(c.Longitude),
@@ -289,7 +306,14 @@ type priceBreakdown struct {
 	AllInC    float64
 }
 
+func fixedPriceBreakdown(fixedC float64) priceBreakdown {
+	return priceBreakdown{SpotInclC: fixedC, AllInC: fixedC}
+}
+
 func computePriceBreakdown(ts int64, eurMwh float64, cfg db.EnergyConfig) priceBreakdown {
+	if cfg.FixedPriceC.Valid {
+		return fixedPriceBreakdown(cfg.FixedPriceC.Float64)
+	}
 	spot := spotInclVAT(eurMwh, cfg.VatPercent)
 	tr := transferRate(ts, cfg.TransferDayC, cfg.TransferNightC)
 	return priceBreakdown{
@@ -299,6 +323,17 @@ func computePriceBreakdown(ts int64, eurMwh float64, cfg db.EnergyConfig) priceB
 		TaxC:      cfg.TaxC,
 		AllInC:    spot + cfg.MarginC + tr + cfg.TaxC,
 	}
+}
+
+func priceAt(cfg db.EnergyConfig, prices []db.SpotPrice, ts int64) (priceBreakdown, string, bool) {
+	if cfg.FixedPriceC.Valid {
+		return fixedPriceBreakdown(cfg.FixedPriceC.Float64), "fixed", true
+	}
+	p, ok := lookupSpotPrice(prices, ts)
+	if !ok {
+		return priceBreakdown{}, "", false
+	}
+	return computePriceBreakdown(ts, p.EurMwh, cfg), p.Source, true
 }
 
 func validateSpotPrice(p db.SpotPrice) error {
@@ -1102,7 +1137,11 @@ func (a *app) energyHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !gw.ok {
-		return respond(w, disabledEnergySnapshot(now))
+		shared, err := a.sharedPriceSource(ctx, "FI")
+		if err != nil {
+			return err
+		}
+		return respond(w, disabledEnergySnapshot(now, shared))
 	}
 	cfg, err := loadEnergyConfig(ctx, a.Queries, gw.mac)
 	if err != nil {
@@ -1110,9 +1149,13 @@ func (a *app) energyHandler(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !cfg.Enabled || (!cfg.PublicVisible && !isAdmin) {
 		if !isAdmin {
-			return respond(w, disabledEnergySnapshot(now))
+			shared, err := a.sharedPriceSource(ctx, cfg.Area)
+			if err != nil {
+				return err
+			}
+			return respond(w, disabledEnergySnapshot(now, shared))
 		}
-		priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
+		shared, err := a.sharedPriceSource(ctx, cfg.Area)
 		if err != nil {
 			return err
 		}
@@ -1123,7 +1166,7 @@ func (a *app) energyHandler(w http.ResponseWriter, r *http.Request) error {
 			Now:           now,
 			Timezone:      "Europe/Helsinki",
 			Area:          cfg.Area,
-			PriceSource:   priceSource,
+			PriceSource:   gatewayPriceSource(cfg, shared),
 			Prices:        []energyPriceSlot{},
 		})
 	}
@@ -1213,11 +1256,14 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 		obsErr = st.observationError
 	}
 	a.energyMu.Unlock()
+	if cfg.FixedPriceC.Valid {
+		priceErr = ""
+	}
 	if cfg.ForecastSource != "fmi" {
 		forecastErr, obsErr = "", ""
 	}
 
-	priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
+	priceSource, err := a.sharedPriceSource(ctx, cfg.Area)
 	if err != nil {
 		return err
 	}
@@ -1260,10 +1306,14 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	if body.Area != "FI" {
 		return problem{400, "Unsupported bidding area"}
 	}
-	switch body.PriceSource {
-	case "", "elering", "porssisahko":
+	source := strings.TrimSpace(body.PriceSource)
+	switch source {
+	case "", "elering", "porssisahko", "fixed":
 	default:
 		return problem{400, "Invalid price source"}
+	}
+	if body.FixedPriceC != nil && (!isFinite(*body.FixedPriceC) || *body.FixedPriceC < 0 || *body.FixedPriceC > 1000) {
+		return problem{400, "Fixed price must be between 0 and 1000 c/kWh"}
 	}
 	switch body.ForecastSource {
 	case "", "fmi":
@@ -1358,6 +1408,26 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
+	fixed := old.FixedPriceC
+	feedSource := ""
+	switch source {
+	case "fixed":
+		if body.FixedPriceC != nil {
+			fixed = sql.NullFloat64{Float64: *body.FixedPriceC, Valid: true}
+		} else if !old.FixedPriceC.Valid {
+			return problem{400, "Enter a fixed price"}
+		}
+	case "elering", "porssisahko":
+		fixed = sql.NullFloat64{}
+		feedSource = source
+	case "":
+		if body.FixedPriceC != nil {
+			if !old.FixedPriceC.Valid {
+				return problem{400, "Choose fixed price as the price source first"}
+			}
+			fixed = sql.NullFloat64{Float64: *body.FixedPriceC, Valid: true}
+		}
+	}
 	outdoorSensor, indoorSensors, err := manualSensors(ctx, q, gw.mac, body, old)
 	if err != nil {
 		return err
@@ -1381,6 +1451,7 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		Enabled:           body.Enabled,
 		PublicVisible:     body.PublicVisible,
 		Area:              body.Area,
+		FixedPriceC:       fixed,
 		ForecastSource:    body.ForecastSource,
 		Latitude:          ptrNullFloat(body.Latitude),
 		Longitude:         ptrNullFloat(body.Longitude),
@@ -1399,10 +1470,10 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	}); err != nil {
 		return err
 	}
-	// Every site shares the source, so a form that leaves it out must not revert it.
+	// Every spot site shares the feed, so a form that leaves it out must not revert it.
 	var feedChanged int64
-	if body.PriceSource != "" {
-		feedChanged, err = q.SetAreaPriceSource(ctx, db.SetAreaPriceSourceParams{Area: body.Area, PriceSource: body.PriceSource})
+	if feedSource != "" {
+		feedChanged, err = q.SetAreaPriceSource(ctx, db.SetAreaPriceSourceParams{Area: body.Area, PriceSource: feedSource})
 		if err != nil {
 			return err
 		}

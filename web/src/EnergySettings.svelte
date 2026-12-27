@@ -166,6 +166,7 @@
     data.config.outdoor_sensor = res.config.outdoor_sensor
     data.config.indoor_sensors = res.config.indoor_sensors
     data.config.price_source = res.config.price_source
+    data.config.fixed_price_c = res.config.fixed_price_c
     if (cfg) {
       if (cfg.outdoor_sensor && !known.has(cfg.outdoor_sensor)) {
         cfg.outdoor_sensor = res.config.outdoor_sensor
@@ -177,8 +178,12 @@
     }
     if (savedCfg) {
       const saved = JSON.parse(savedCfg) as Config
-      if (cfg?.price_source === saved.price_source) cfg.price_source = res.config.price_source
+      if (cfg?.price_source === saved.price_source) {
+        cfg.price_source = res.config.price_source
+        if (cfg.fixed_price_c === saved.fixed_price_c) cfg.fixed_price_c = res.config.fixed_price_c
+      }
       saved.price_source = res.config.price_source
+      saved.fixed_price_c = res.config.fixed_price_c
       saved.outdoor_sensor = res.config.outdoor_sensor
       saved.indoor_sensors = res.config.indoor_sensors
       savedCfg = JSON.stringify(saved)
@@ -239,6 +244,7 @@
 
   export async function saveConfig() {
     if (!cfg) return
+    const saved = JSON.parse(savedCfg) as Config
     const payload: Record<string, unknown> = {
       ...cfg,
       latitude: optionalNum(cfg.latitude),
@@ -246,8 +252,18 @@
       transfer_night_c: optionalNum(cfg.transfer_night_c),
       max_heat_kw: optionalNum(cfg.max_heat_kw),
     }
-    // Every site shares the price source, so an unchanged one must not undo a change made elsewhere.
-    if (cfg.price_source === (JSON.parse(savedCfg) as Config).price_source) delete payload.price_source
+    if (cfg.price_source === 'fixed') {
+      if (cfg.price_source !== saved.price_source) payload.price_source = 'fixed'
+      else delete payload.price_source
+      if (cfg.price_source !== saved.price_source || cfg.fixed_price_c !== saved.fixed_price_c)
+        payload.fixed_price_c = optionalNum(cfg.fixed_price_c)
+      else delete payload.fixed_price_c
+    } else {
+      // Spot feeds are shared by area; an unchanged source must not undo a change made elsewhere.
+      if (cfg.price_source === saved.price_source) delete payload.price_source
+      else payload.price_source = cfg.price_source
+      delete payload.fixed_price_c
+    }
     await api(gwUrl('/api/admin/energy'), payload, overview.csrf)
     await loadEnergy()
   }
@@ -547,35 +563,64 @@
     <p>c/kWh, VAT included</p>
     <div class="fields">
       <label>
-        Margin<input type="number" step="any" min="0" required bind:value={cfg.margin_c} />
-      </label>
-      <label>
-        Transfer 07–22<input type="number" step="any" min="0" required bind:value={cfg.transfer_day_c} />
-      </label>
-      <label>
-        Transfer 22–07
-        <input
-          type="number"
-          step="any"
-          min="0"
-          placeholder="Same as day"
-          value={cfg.transfer_night_c ?? ''}
-          oninput={(e) => (cfg!.transfer_night_c = optionalNum(e.currentTarget.value))}
-        />
-      </label>
-      <label>
-        Electricity tax<input type="number" step="any" min="0" required bind:value={cfg.tax_c} />
-      </label>
-      <label>
-        VAT (%)<input type="number" step="0.1" min="0" max="50" required bind:value={cfg.vat_percent} />
-      </label>
-      <label>
-        Price source (all sites in {cfg.area})
+        Price source
         <select bind:value={cfg.price_source}>
           <option value="elering">Elering</option>
           <option value="porssisahko">porssisahko.net</option>
+          <option value="fixed">Fixed price (this site)</option>
         </select>
       </label>
+      {#if cfg.price_source === 'fixed'}
+        <label>
+          Fixed price
+          <input
+            type="number"
+            step="any"
+            min="0"
+            max="1000"
+            required
+            value={cfg.fixed_price_c ?? ''}
+            oninput={(e) => (cfg!.fixed_price_c = optionalNum(e.currentTarget.value))}
+          />
+        </label>
+      {:else}
+        <label>
+          Margin<input type="number" step="any" min="0" required bind:value={cfg.margin_c} />
+        </label>
+        <label>
+          Transfer 07–22<input
+            type="number"
+            step="any"
+            min="0"
+            required
+            bind:value={cfg.transfer_day_c}
+          />
+        </label>
+        <label>
+          Transfer 22–07
+          <input
+            type="number"
+            step="any"
+            min="0"
+            placeholder="Same as day"
+            value={cfg.transfer_night_c ?? ''}
+            oninput={(e) => (cfg!.transfer_night_c = optionalNum(e.currentTarget.value))}
+          />
+        </label>
+        <label>
+          Electricity tax<input type="number" step="any" min="0" required bind:value={cfg.tax_c} />
+        </label>
+        <label>
+          VAT (%)<input
+            type="number"
+            step="0.1"
+            min="0"
+            max="50"
+            required
+            bind:value={cfg.vat_percent}
+          />
+        </label>
+      {/if}
     </div>
   </section>
 
@@ -689,11 +734,13 @@
       </ul>
       <div class="facts">
         <span>Total<b>{Math.round(data.meterStats.totalKWh).toLocaleString()} kWh</b></span>
-        {#if data.meterStats.weightedSpotC != null}
-          <span>Your spot price<b>{data.meterStats.weightedSpotC.toFixed(1)} c/kWh</b></span>
-        {/if}
-        {#if data.meterStats.marketAvgSpotC != null}
-          <span>Average spot price<b>{data.meterStats.marketAvgSpotC.toFixed(1)} c/kWh</b></span>
+        {#if cfg.price_source !== 'fixed'}
+          {#if data.meterStats.weightedSpotC != null}
+            <span>Your spot price<b>{data.meterStats.weightedSpotC.toFixed(1)} c/kWh</b></span>
+          {/if}
+          {#if data.meterStats.marketAvgSpotC != null}
+            <span>Average spot price<b>{data.meterStats.marketAvgSpotC.toFixed(1)} c/kWh</b></span>
+          {/if}
         {/if}
         {#if data.meterStats.kwhPerHDD != null}
           <span title="Per heating degree day">

@@ -687,6 +687,11 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if n != 1 {
 			return problem{400, "Unknown sensor"}
 		}
+		if s.Hidden != cur.Hidden {
+			if err = q.ClearQuarantinedSensor(ctx, s.Mac); err != nil {
+				return err
+			}
+		}
 	}
 	// Settings includes the previous sensor list, including any removed sites.
 	for _, mac := range removed {
