@@ -11,6 +11,7 @@
     insight,
     periodLabel = '',
     csrf = '',
+    gatewayId = null,
     dataExpired = false,
     returnTo = 'analysis',
     onViewExplore,
@@ -20,6 +21,7 @@
     insight: Schema['Insight']
     periodLabel?: string
     csrf?: string
+    gatewayId?: number | null
     dataExpired?: boolean
     returnTo?: 'overview' | 'analysis'
     onViewExplore?: (target: ExploreDeepLink) => void
@@ -218,6 +220,7 @@
                 highlightStart={hl.start}
                 highlightEnd={hl.end}
                 reportId={insight.id ?? ''}
+                gatewayId={insight.id ? null : gatewayId}
                 onOpenExplore={onViewExplore
                   ? (opts) =>
                       onViewExplore({

@@ -223,7 +223,7 @@ func TestPollerRetryFallbackCommitBeforeNotifyAndPersistence(t *testing.T) {
 	call(t, a, "POST", "/api/admin/energy", cfgBody, 200, c, csrf)
 
 	// Seed model must have been created on enable.
-	activeModel, err := a.ActiveEnergyModel(t.Context())
+	activeModel, err := a.ActiveEnergyModel(t.Context(), "")
 	check(t, err)
 	if activeModel.Kind != "seed" || math.Abs(activeModel.UaKwPerK-seedUAKWPerK) > 1e-9 {
 		t.Fatalf("unexpected seed model: %+v", activeModel)
@@ -317,7 +317,7 @@ func TestPollerRetryFallbackCommitBeforeNotifyAndPersistence(t *testing.T) {
 	if st2.Count != 192 {
 		t.Fatalf("spot prices did not survive restart: got %d", st2.Count)
 	}
-	fc2, err := b.ForecastIssued(t.Context())
+	fc2, err := b.ForecastIssued(t.Context(), "")
 	check(t, err)
 	if fc2 == 0 {
 		t.Fatal("forecast did not survive restart")
@@ -389,7 +389,7 @@ func TestSensorRolesHiddenPolicyStaleAndCSRF(t *testing.T) {
 	}
 	rawGood, _ := json.Marshal(goodCfg)
 	call(t, a, "POST", "/api/admin/settings", string(rawGood), 200, c, csrf)
-	if outdoorMACs, indoorMACs, err := a.roleMACs(t.Context()); err != nil || len(outdoorMACs) != 0 || len(indoorMACs) != 2 {
+	if outdoorMACs, indoorMACs, err := a.roleMACs(t.Context(), "GW"); err != nil || len(outdoorMACs) != 0 || len(indoorMACs) != 2 {
 		t.Fatalf("fits must not read hidden sensors: %v %v %v", outdoorMACs, indoorMACs, err)
 	}
 
@@ -1605,7 +1605,7 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 		t.Fatalf("unexpected commit: %+v", com)
 	}
 
-	sensorHours, _, _, err := a.joinedMeterHours(t.Context())
+	sensorHours, _, _, err := a.joinedMeterHours(t.Context(), "")
 	check(t, err)
 	if weatherPath := strings.TrimSpace(localEnv(weatherCSVEnv)); weatherPath != "" {
 		obs := loadWeatherCSV(t, weatherPath)
@@ -1647,9 +1647,9 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 		t.Fatalf("unexpected imports/stats: imports=%d count=%d max=%d", len(admEnergy.Imports), admEnergy.MeterStats.Count, expectedRows)
 	}
 
-	cfg, err := a.EnergyConfig(t.Context())
+	cfg, err := a.EnergyConfig(t.Context(), "")
 	check(t, err)
-	hours, _, _, err := a.joinedMeterHours(t.Context())
+	hours, _, _, err := a.joinedMeterHours(t.Context(), "")
 	check(t, err)
 	if histRef != nil && cfg.ResolvedStation.Valid && len(hours) <= len(sensorHours) {
 		t.Fatal("station history did not extend API fit")
@@ -1683,7 +1683,7 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 	assertDeployedReproducesMetrics(t, "API", fitRes, admEnergy.ActiveReport, calibrated, apiOpts)
 	todayStart, _ := helsinkiDayBounds(time.Unix(ref.Last, 0))
 	today := time.Unix(todayStart, 0).In(helsinkiLoc)
-	active, err := a.ActiveEnergyModel(t.Context())
+	active, err := a.ActiveEnergyModel(t.Context(), "")
 	check(t, err)
 	model := fromDBModel(active)
 	cfg = effectiveTargets(cfg, model)
@@ -1693,7 +1693,7 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 	for ts, v := range temps {
 		*v += offsets[localHour(ts)]
 	}
-	out, in, err := a.roleMACs(t.Context())
+	out, in, err := a.roleMACs(t.Context(), "")
 	check(t, err)
 	cfg.MarginC, cfg.TaxC, cfg.TransferDayC, cfg.TransferNightC = 0, 0, 0, sql.NullFloat64{}
 	tips, _, err := a.energyHistory(t.Context(), cfg, model, nil, today, out, in, temps)
@@ -1701,7 +1701,7 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 	if tips.YearPrice != nil && tips.AwayKWh != nil {
 		t.Logf("TIPS end=%s %d days %.4f c timing=€%+.2f/yr 3kWh=%.4f 15kWh=%.4f away=%.2f home=%.2f", today.Format(time.DateOnly), tips.Days, *tips.YearPrice, tips.TimingEuro, tips.SaunaEuro, tips.PreheatEuro, *tips.AwayKWh, *tips.HomeKWh)
 	}
-	cfg, err = a.EnergyConfig(t.Context())
+	cfg, err = a.EnergyConfig(t.Context(), "")
 	check(t, err)
 	var station []hourlyJoin
 	for _, h := range hours {
@@ -2068,7 +2068,7 @@ func TestMeterImportRejectsOverlapWithStoredReadings(t *testing.T) {
 	hourly := "Alkuaika;Loppuaika;Kulutus (kWh)\n5.1.2026 0:00;5.1.2026 1:00;4\n"
 	uploadMultipart(t, a, "/api/admin/energy/import?dry_run=1", "h.csv", []byte(hourly), 400, c, csrf)
 	uploadMultipart(t, a, "/api/admin/energy/import", "h.csv", []byte(hourly), 400, c, csrf)
-	stats, err := a.MeterReadingsStats(t.Context())
+	stats, err := a.MeterReadingsStats(t.Context(), "")
 	check(t, err)
 	if stats.Count != 4 || stats.TotalKwh != 4 {
 		t.Fatalf("stored readings changed: %+v", stats)

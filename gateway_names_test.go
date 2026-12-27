@@ -100,7 +100,7 @@ func TestGatewayNames(t *testing.T) {
 	if n := admin.Settings.GatewayNames; len(n) != 2 || n["11:22"] != "Koti ☀" || n["33:44"] != "Mökki" {
 		t.Fatal(n)
 	}
-	overview := func() (string, []int) {
+	overview := func() (string, []int64) {
 		t.Helper()
 		w := call(t, a, "GET", "/api/overview", "", 200, nil, "")
 		var o struct {
@@ -108,7 +108,7 @@ func TestGatewayNames(t *testing.T) {
 			Sensors  []sensor
 		}
 		check(t, json.Unmarshal(w.Body.Bytes(), &o))
-		ids := []int{}
+		ids := []int64{}
 		for _, s := range o.Sensors {
 			ids = append(ids, s.Gateway)
 		}

@@ -129,8 +129,22 @@ func (s *store) migrate() error {
 		if err != nil {
 			return err
 		}
-		for _, mac := range gateways {
+		now := time.Now().Unix()
+		for i, mac := range gateways {
 			if err = s.WithTx(tx).AddGateway(context.Background(), mac); err != nil {
+				return err
+			}
+			if err = adoptOrEnsureGatewayEnergy(context.Background(), s.WithTx(tx), mac, now, i == 0); err != nil {
+				return err
+			}
+			if cfg.Site != "" {
+				if err = s.WithTx(tx).SetGatewaySite(context.Background(), db.SetGatewaySiteParams{Site: cfg.Site, Mac: mac}); err != nil {
+					return err
+				}
+			}
+		}
+		if len(gateways) > 0 {
+			if err = s.WithTx(tx).ClearConfigSite(context.Background()); err != nil {
 				return err
 			}
 		}
@@ -245,9 +259,75 @@ type gatewayReading struct {
 }
 
 type receipt struct {
-	Status   string                    `json:"status"`
-	Data     map[string]gatewayReading `json:"data"`
-	inserted int64
+	Status         string                    `json:"status"`
+	Data           map[string]gatewayReading `json:"data"`
+	inserted       int64
+	adoptedGateway string
+}
+
+func adoptOrEnsureGatewayEnergy(ctx context.Context, q *db.Queries, mac string, now int64, isFirst bool) error {
+	if isFirst {
+		if err := q.AdoptEnergyConfig(ctx, mac); err != nil {
+			return err
+		}
+		if err := q.AdoptWeatherForecast(ctx, mac); err != nil {
+			return err
+		}
+		if err := q.AdoptMeterImports(ctx, mac); err != nil {
+			return err
+		}
+		if err := q.AdoptMeterReadings(ctx, mac); err != nil {
+			return err
+		}
+		if err := q.AdoptEnergyModels(ctx, mac); err != nil {
+			return err
+		}
+		if cfg, err := q.Settings(ctx); err == nil && cfg.Site != "" {
+			if err := q.SetGatewaySite(ctx, db.SetGatewaySiteParams{Site: cfg.Site, Mac: mac}); err != nil {
+				return err
+			}
+			if err := q.ClearConfigSite(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	if err := q.EnsureGatewayEnergyConfig(ctx, mac); err != nil {
+		return err
+	}
+	n, err := q.CountEnergyModels(ctx, mac)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := q.InsertEnergyModel(ctx, db.InsertEnergyModelParams{
+			Gateway:  mac,
+			Created:  now,
+			Kind:     "seed",
+			BaseKw:   seedBaseKW,
+			UaKwPerK: seedUAKWPerK,
+			LagHours: 0,
+			Active:   true,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteGatewayEnergy(ctx context.Context, q *db.Queries, mac string) error {
+	if err := q.DeleteGatewayForecast(ctx, mac); err != nil {
+		return err
+	}
+	if err := q.DeleteGatewayMeterReadings(ctx, mac); err != nil {
+		return err
+	}
+	if err := q.DeleteGatewayMeterImports(ctx, mac); err != nil {
+		return err
+	}
+	if err := q.DeleteGatewayEnergyModels(ctx, mac); err != nil {
+		return err
+	}
+	return q.DeleteGatewayEnergyConfig(ctx, mac)
 }
 
 func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error) {
@@ -278,6 +358,11 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 	}
 	defer tx.Rollback()
 	q := s.WithTx(tx)
+	existingGateways, err := q.Gateways(ctx)
+	if err != nil {
+		return receipt{}, err
+	}
+	isFirst := len(existingGateways) == 0
 	count, err := q.AcceptGateway(ctx, db.AcceptGatewayParams{
 		Mac: g, LastPost: now,
 		LastAuthorization: sql.NullBool{Bool: p.hasAuthorization, Valid: true},
@@ -287,6 +372,13 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 	}
 	if count == 0 {
 		return receipt{}, problem{403, "Unknown gateway"}
+	}
+	var adoptedGateway string
+	if isFirst {
+		if err = adoptOrEnsureGatewayEnergy(ctx, q, g, now, true); err != nil {
+			return receipt{}, err
+		}
+		adoptedGateway = g
 	}
 	policy, err := q.Recording(ctx)
 	if err != nil {
@@ -298,8 +390,19 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 		if err = q.Register(ctx, mac); err != nil {
 			return receipt{}, err
 		}
+		var oldGw string
+		if prev, err := q.GetSensor(ctx, mac); err == nil {
+			oldGw = prev.Gateway
+		}
 		if err = q.AssignGateway(ctx, db.AssignGatewayParams{Gateway: g, Now: now, Mac: mac}); err != nil {
 			return receipt{}, err
+		}
+		if oldGw != "" && oldGw != g {
+			if cur, err := q.GetSensor(ctx, mac); err == nil && cur.Gateway == g {
+				if err := forgetChosenSensorInGateway(ctx, q, oldGw, mac); err != nil {
+					return receipt{}, err
+				}
+			}
 		}
 		row := db.RecordParams{
 			Mac: mac, Measured: now, Received: now,
@@ -330,7 +433,7 @@ func (s *store) ingest(ctx context.Context, p packet, now int64) (receipt, error
 	if err := tx.Commit(); err != nil {
 		return receipt{}, err
 	}
-	return receipt{Status: "success", Data: data, inserted: inserted}, nil
+	return receipt{Status: "success", Data: data, inserted: inserted, adoptedGateway: adoptedGateway}, nil
 }
 
 func (s *store) retain(ctx context.Context, now time.Time) error {
@@ -388,9 +491,9 @@ type sensor struct {
 	Position int64  `json:"position"`
 	Hidden   bool   `json:"hidden"`
 	Pinned   bool   `json:"pinned"`
-	// Number of the gateway in the overview, 0 when unknown. The address stays
+	// Stable opaque ID of the gateway in the overview, 0 when unknown. The address stays
 	// private because uploads are accepted from any known gateway address.
-	Gateway    int `json:"gateway"`
+	Gateway    int64 `json:"gateway"`
 	gatewayMac string
 	Latest     *latestReading `json:"latest"`
 }

@@ -455,12 +455,12 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	if err != nil {
 		return energySnapshot{}, err
 	}
-	activeDB, err := a.ActiveEnergyModel(ctx)
+	activeDB, err := a.ActiveEnergyModel(ctx, cfg.Gateway)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err := a.ensureSeedModel(ctx, now); err != nil {
+		if err := a.ensureSeedModel(ctx, cfg.Gateway, now); err != nil {
 			return energySnapshot{}, err
 		}
-		activeDB, err = a.ActiveEnergyModel(ctx)
+		activeDB, err = a.ActiveEnergyModel(ctx, cfg.Gateway)
 	}
 	if err != nil {
 		return energySnapshot{}, err
@@ -474,12 +474,12 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		cfg.PlannedStays, cfg.ForecastOccupancy = "[]", "auto"
 	}
 
-	// Load sensors respecting the hidden-sensor invariant.
+	// Load sensors belonging to this gateway respecting the hidden-sensor invariant.
 	allSensors, err := a.list(ctx, true)
 	if err != nil {
 		return energySnapshot{}, err
 	}
-	chosen, _, err := loadSensorSet(ctx, a.Queries)
+	chosen, _, err := loadSensorSet(ctx, a.Queries, cfg.Gateway)
 	if err != nil {
 		return energySnapshot{}, err
 	}
@@ -489,6 +489,9 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	hiddenRole := false
 	for i := range allSensors {
 		sn := allSensors[i]
+		if sn.gatewayMac != cfg.Gateway {
+			continue
+		}
 		if !isAdmin && sn.Hidden {
 			hiddenRole = hiddenRole || chosen.role(sn.Mac) != ""
 			continue
@@ -536,6 +539,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	}
 
 	forecastRows, err := a.ForecastRange(ctx, db.ForecastRangeParams{
+		Gateway: cfg.Gateway,
 		Start:   todayStart,
 		Start_2: now + 8*86400,
 	})
@@ -551,7 +555,10 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 
 	a.energyMu.Lock()
 	priceErr := a.energy.lastPriceErr
-	forecastErr := a.energy.lastForecastErr
+	gwState := a.energy.gatewayState(cfg.Gateway)
+	forecastErr := gwState.lastForecastErr
+	obsErr := gwState.observationError
+	a.energyMu.Unlock()
 	switch {
 	case cfg.ForecastSource != "fmi":
 		forecastRows, forecastErr = nil, ""
@@ -559,10 +566,9 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		forecastRows = nil
 		forecastErr = strings.TrimSpace(forecastErr + " The weather forecast is more than 12 hours old, so it is not used.")
 	}
-	if cfg.ForecastSource == "fmi" && a.energy.observationError != "" {
-		forecastErr = strings.TrimSpace(forecastErr + " " + a.energy.observationError)
+	if cfg.ForecastSource == "fmi" && obsErr != "" {
+		forecastErr = strings.TrimSpace(forecastErr + " " + obsErr)
 	}
-	a.energyMu.Unlock()
 
 	// Compute current price now (even if sensors are unconfigured or stale).
 	var priceNowC *float64
@@ -693,6 +699,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 
 		// Check if meter_readings fully covers today (after the fact).
 		meterToday, err := a.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{
+			Gateway: cfg.Gateway,
 			Start:   todayStart,
 			Start_2: todayEnd,
 		})
@@ -2350,8 +2357,8 @@ func r2Slice(actual, pred []float64) float64 {
 
 // --- Store-backed joining, fitting, evaluation, period stats, and tau cross-check ---
 
-func (a *app) roleMACs(ctx context.Context) (outdoor []string, indoor []string, err error) {
-	chosen, sensors, err := loadSensorSet(ctx, a.Queries)
+func (a *app) roleMACs(ctx context.Context, gateway string) (outdoor []string, indoor []string, err error) {
+	chosen, sensors, err := loadSensorSet(ctx, a.Queries, gateway)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2495,13 +2502,13 @@ func (s *store) hourlyCoveredTemps(ctx context.Context, macs []string, start, en
 	return out, nil
 }
 
-func (a *app) joinedMeterHours(ctx context.Context) ([]hourlyJoin, []string, []string, error) {
-	outdoorMACs, indoorMACs, err := a.roleMACs(ctx)
+func (a *app) joinedMeterHours(ctx context.Context, gateway string) ([]hourlyJoin, []string, []string, error) {
+	outdoorMACs, indoorMACs, err := a.roleMACs(ctx, gateway)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
-	meters, err := a.AllMeterReadings(ctx)
+	meters, err := a.AllMeterReadings(ctx, gateway)
 	if err != nil {
 		return nil, outdoorMACs, indoorMACs, err
 	}
@@ -2550,7 +2557,7 @@ func (a *app) joinedMeterHours(ctx context.Context) ([]hourlyJoin, []string, []s
 			return nil, outdoorMACs, indoorMACs, err
 		}
 	}
-	cfg, err := a.EnergyConfig(ctx)
+	cfg, err := loadEnergyConfig(ctx, a.Queries, gateway)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -2592,7 +2599,7 @@ func (a *app) joinedMeterHours(ctx context.Context) ([]hourlyJoin, []string, []s
 
 // computePeriodStats computes total kWh, kWh/HDD, and spot capture ratio for all imported meter data.
 func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (energyPeriodStats, error) {
-	mStats, err := a.MeterReadingsStats(ctx)
+	mStats, err := a.MeterReadingsStats(ctx, cfg.Gateway)
 	if err != nil {
 		return energyPeriodStats{}, err
 	}
@@ -2606,7 +2613,7 @@ func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (ener
 	if mStats.Count == 0 {
 		return res, nil
 	}
-	meters, err := a.AllMeterReadings(ctx)
+	meters, err := a.AllMeterReadings(ctx, cfg.Gateway)
 	if err != nil {
 		return res, err
 	}
@@ -2642,7 +2649,7 @@ func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (ener
 	}
 
 	// kWh per heating degree day using outdoor sensor readings (base = mean indoor or 17 °C S17).
-	outdoorMACs, indoorMACs, err := a.roleMACs(ctx)
+	outdoorMACs, indoorMACs, err := a.roleMACs(ctx, cfg.Gateway)
 	if err != nil {
 		return res, err
 	}
@@ -2685,7 +2692,7 @@ func (a *app) computePeriodStats(ctx context.Context, cfg db.EnergyConfig) (ener
 }
 
 func (a *app) evaluateSavedModel(ctx context.Context, m db.EnergyModel, cfg db.EnergyConfig) (*modelFitResult, error) {
-	hours, _, _, err := a.joinedMeterHours(ctx)
+	hours, _, _, err := a.joinedMeterHours(ctx, cfg.Gateway)
 	if err != nil || len(hours) == 0 {
 		return nil, err
 	}
@@ -2752,11 +2759,15 @@ func (a *app) evaluateSavedModel(ctx context.Context, m db.EnergyModel, cfg db.E
 // Fits a candidate model and saves it inactive; models are never switched automatically.
 func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	cfg, err := a.EnergyConfig(ctx)
+	gw, err := a.resolveGateway(ctx, r, true)
 	if err != nil {
 		return err
 	}
-	hours, outdoorMACs, indoorMACs, err := a.joinedMeterHours(ctx)
+	cfg, err := loadEnergyConfig(ctx, a.Queries, gw.mac)
+	if err != nil {
+		return err
+	}
+	hours, outdoorMACs, indoorMACs, err := a.joinedMeterHours(ctx, gw.mac)
 	if err != nil {
 		return err
 	}
@@ -2788,6 +2799,7 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 	offsets, _ := json.Marshal(stationCalibration{cfg.ResolvedStation.Int64, result.offsets})
 	cooldown, _ := json.Marshal(result.TauCheck)
 	id, err := a.InsertEnergyModel(ctx, db.InsertEnergyModelParams{
+		Gateway:        gw.mac,
 		StationOffsets: string(offsets), Cooldown: string(cooldown),
 		Sensors:            sensorSet{strings.Join(outdoorMACs, ""), indoorMACs}.key(),
 		ForecastDaily:      ptrNullFloat(cand.ForecastDaily),

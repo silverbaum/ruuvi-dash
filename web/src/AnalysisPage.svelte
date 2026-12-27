@@ -36,6 +36,7 @@
     sensors,
     now,
     demo,
+    gatewayId = null,
     draft = $bindable<AnalyzeDraft | null>(null),
     activeReport = $bindable<Schema['Insight'] | undefined>(undefined),
     activeReportExpired = $bindable(false),
@@ -45,6 +46,7 @@
     sensors: Sensor[]
     now: number
     demo: boolean
+    gatewayId?: number | null
     draft?: AnalyzeDraft | null
     activeReport?: Schema['Insight']
     activeReportExpired?: boolean
@@ -125,6 +127,7 @@
       save: autoSave,
       requestId: currentRequestId,
     }
+    if (gatewayId != null) body.gateway = gatewayId
     if (selectedSensors.length > 0) body.sensors = selectedSensors
     if (windowKey === 'custom') {
       body.start = resolvedBounds.start
@@ -225,20 +228,24 @@
   let pageOffset = $state(0)
   const pageLimit = 12
 
+  let historySeq = 0
   async function loadHistory() {
+    const seq = ++historySeq
     historyLoading = true
     historyError = ''
     try {
       const qs = new URLSearchParams({ limit: String(pageLimit), offset: String(pageOffset) })
+      if (gatewayId != null) qs.set('gateway', String(gatewayId))
       if (searchQ.trim()) qs.set('q', searchQ.trim())
       if (filterObjective) qs.set('objective', filterObjective)
       if (filterImportance) qs.set('importance', filterImportance)
       if (filterSensor) qs.set('sensor', filterSensor)
-      historyList = await api<Schema['SavedReportList']>('/api/analysis/reports?' + qs)
+      const list = await api<Schema['SavedReportList']>('/api/analysis/reports?' + qs)
+      if (seq === historySeq) historyList = list
     } catch (e) {
-      historyError = (e as Error).message
+      if (seq === historySeq) historyError = (e as Error).message
     } finally {
-      historyLoading = false
+      if (seq === historySeq) historyLoading = false
     }
   }
 
@@ -326,6 +333,29 @@
       aiDiffLoading = false
     }
   }
+
+  let lastGatewayId: number | null | undefined = undefined
+  $effect(() => {
+    const gw = gatewayId
+    if (lastGatewayId !== undefined && gw !== lastGatewayId) {
+      selectedSensors = []
+      chartSensors = []
+      preview = null
+      previewError = ''
+      runError = ''
+      historyList = null
+      historyError = ''
+      filterSensor = ''
+      pageOffset = 0
+      compareA = ''
+      compareB = ''
+      comparison = null
+      compareError = ''
+      aiDiffResult = null
+      currentRequestId = generateRequestId()
+    }
+    lastGatewayId = gw
+  })
 
   $effect(() => {
     if ((tab === 'history' || tab === 'compare') && !historyList) {
@@ -554,6 +584,7 @@
           <AnalysisReport
             insight={activeReport}
             csrf={overview.csrf}
+            {gatewayId}
             dataExpired={activeReportExpired}
             returnTo="analysis"
             {onViewExplore}
@@ -674,6 +705,7 @@
           ? Math.floor(Date.parse(compareTo) / 1000)
           : null}
         {timezone}
+        {gatewayId}
         onOpenExplore={(opts) =>
           onViewExplore({
             title: vizCatalog.find((v) => v.type === chartType)?.label ?? 'Chart',

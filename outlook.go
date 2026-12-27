@@ -201,7 +201,7 @@ func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.Sp
 func (a *app) energyHistory(ctx context.Context, cfg db.EnergyConfig, m thermalModel, prices []db.SpotPrice, today time.Time, outdoor, indoor []string, station map[int64]*float64) (energyTips, *float64, error) {
 	from := today.AddDate(-1, 0, 0).Unix()
 	to := today.Unix()
-	meters, err := a.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{Start: from, Start_2: to})
+	meters, err := a.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{Gateway: cfg.Gateway, Start: from, Start_2: to})
 	if err != nil {
 		return energyTips{}, nil, err
 	}

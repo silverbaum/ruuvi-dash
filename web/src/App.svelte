@@ -77,18 +77,42 @@
   let data = $derived(demo ? preview(now - 86400, now, 'temperature') : null)
   let allSensors = $derived(data?.sensors ?? overview?.sensors ?? [])
   let shown = $derived(overview ? shownSensors(allSensors, now, overview) : [])
-  // Tabs only help when at least two gateways have something to show.
-  let gateways = $derived.by(() => {
-    const used = demo
-      ? []
-      : (overview?.gateways ?? []).filter((g) => shown.some((s) => s.gateway === g.id))
-    return used.length > 1 ? [{ id: 0, name: 'All' }, ...used] : []
+
+  type SettingsTab = 'sensors' | 'energy' | 'gateways' | 'ai' | 'data'
+  let settingsTab = $state<SettingsTab>(location.hash === '#tariff' ? 'energy' : 'sensors')
+  let settingsDirty = $state(false)
+  let settingsRef = $state<ReturnType<typeof Settings>>()
+  let adminGateways = $state<Schema['GatewayStatus'][]>([])
+  let storedGateway = $state<number | null>(null)
+
+  let availableGateways = $derived.by(() => {
+    if (demo) return []
+    if (page === 3 && signedIn && adminGateways.length) {
+      return adminGateways.map((g) => ({ id: g.id, name: g.name }))
+    }
+    return overview?.gateways ?? []
   })
-  let picked = $state(0)
-  let gateway = $derived(gateways.some((g) => g.id === picked) ? picked : 0)
+  let switcherGateways = $derived(availableGateways.length > 1 ? availableGateways : [])
+  let activeGateway = $derived(
+    availableGateways.find((g) => g.id === storedGateway) ?? availableGateways[0] ?? null,
+  )
+  let activeGatewayId = $derived(activeGateway?.id ?? null)
+  let showSiteSwitcher = $derived(
+    switcherGateways.length > 1 &&
+      !demo &&
+      (page === 0 ||
+        page === 1 ||
+        (page === 2 && signedIn) ||
+        (page === 3 && signedIn && (settingsTab === 'sensors' || settingsTab === 'energy'))),
+  )
+  let multiSite = $derived(!demo && (overview?.gateways.length ?? 0) > 1 && activeGatewayId != null)
+  let siteAllSensors = $derived(
+    multiSite ? allSensors.filter((s) => s.gateway === activeGatewayId) : allSensors,
+  )
+  let siteShown = $derived(multiSite ? shown.filter((s) => s.gateway === activeGatewayId) : shown)
   let available = $state.raw<Set<string>>(new Set())
-  let sensors = $derived(page || !gateway ? shown : shown.filter((s) => s.gateway === gateway))
-  let directory = $derived(page === 1 ? allSensors.filter((s) => available.has(s.mac)) : sensors)
+  let sensors = $derived(page === 1 ? siteAllSensors : siteShown)
+  let directory = $derived(page === 1 ? siteAllSensors.filter((s) => available.has(s.mac)) : siteShown)
   let sessionChannel: BroadcastChannel | undefined
   let resetting = false
   function resetSession() {
@@ -96,6 +120,7 @@
     resetting = true
     overview = undefined
     energy = null
+    adminGateways = []
     overviewInsight = undefined
     overviewAnalysisOpen = false
     studioReport = undefined
@@ -108,20 +133,39 @@
     sessionChannel?.postMessage('logout')
     resetSession()
   }
-  function switchTab(event: KeyboardEvent) {
-    const last = gateways.length - 1
-    const at = gateways.findIndex((g) => g.id === gateway)
+  function selectGateway(id: number): boolean {
+    if (id === activeGatewayId) return true
+    if (page === 3 && settingsDirty) {
+      if (!window.confirm('Discard unsaved changes?')) return false
+      settingsRef?.discard()
+    }
+    storedGateway = id
+    try {
+      localStorage.setItem('ruuvi-gateway', String(id))
+    } catch {}
+    overviewInsight = undefined
+    overviewAnalysisOpen = false
+    studioReport = undefined
+    studioReportExpired = false
+    analyzeDraft = null
+    deepLink = null
+    focus = ''
+    return true
+  }
+  function switchSiteTab(event: KeyboardEvent) {
+    const last = switcherGateways.length - 1
+    const at = switcherGateways.findIndex((g) => g.id === activeGatewayId)
     const next = {
-      ArrowLeft: at ? at - 1 : last,
+      ArrowLeft: at > 0 ? at - 1 : last,
       ArrowRight: at === last ? 0 : at + 1,
       Home: 0,
       End: last,
     }[event.key]
     if (next == null) return
     event.preventDefault()
-    picked = gateways[next].id
+    if (!selectGateway(switcherGateways[next].id)) return
     const tabs = event.currentTarget as HTMLElement
-    tabs.querySelectorAll('button')[next].focus()
+    tabs.querySelectorAll('button')[next]?.focus()
   }
   let end = $derived(demo ? now : (overview?.now ?? now))
   function go(index: number, mac = '') {
@@ -129,6 +173,9 @@
       index = 3
     }
     if (index !== 1) deepLink = null
+    if (index === 3 && page !== 3) {
+      settingsTab = location.hash === '#tariff' ? 'energy' : 'sensors'
+    }
     focus = mac
     page = index
     history.pushState({}, '', allPages[index].url)
@@ -154,21 +201,39 @@
     analyzeDraft = d
     go(2)
   }
+  function energyUrl(gwId: number | null) {
+    return gwId != null ? '/api/energy?gateway=' + gwId : '/api/energy'
+  }
+  let energySeq = 0
+  let energyController: AbortController | undefined
+  async function loadOverviewEnergy(ov: Schema['Overview'], gwId: number | null) {
+    energyController?.abort()
+    const controller = new AbortController()
+    energyController = controller
+    const seq = ++energySeq
+    try {
+      const en = await api<Schema['EnergySnapshot']>(energyUrl(gwId), undefined, '', controller.signal)
+      if (resetting || controller.signal.aborted || seq !== energySeq) return
+      energy = ov.csrf || en.publicVisible ? en : null
+    } catch {
+      if (resetting || controller.signal.aborted || seq !== energySeq) return
+      energy = null
+    }
+  }
   let queue = Promise.resolve()
   let queued: Promise<void> | undefined
   function refresh() {
     if (queued) return queued
     queued = queue.then(async () => {
       queued = undefined
-      const snapshot = api<Schema['EnergySnapshot']>('/api/energy').catch(() => null)
       const ov = await api<Schema['Overview']>('/api/overview')
       if (resetting) return
       if (signedIn && ov.csrf !== overview?.csrf) return resetSession()
       if (Boolean(ov.csrf) !== signedIn) energy = null
       overview = ov
       now = overview.now
-      const en = await snapshot
-      if (en && !resetting) energy = ov.csrf || en.publicVisible ? en : null
+      const ovGw = ov.gateways.find((g) => g.id === storedGateway)?.id ?? ov.gateways[0]?.id ?? null
+      await loadOverviewEnergy(ov, ovGw)
       error = ''
     })
     // Keep the queue running after failure while callers can still await the original result.
@@ -177,6 +242,19 @@
     })
     return queued
   }
+  let lastOverviewEnergyGw: number | null | undefined = undefined
+  $effect(() => {
+    const ov = overview
+    const ovGw = ov
+      ? (ov.gateways.find((g) => g.id === storedGateway)?.id ?? ov.gateways[0]?.id ?? null)
+      : null
+    if (!ov || demo) return
+    if (lastOverviewEnergyGw !== undefined && ovGw !== lastOverviewEnergyGw) {
+      energy = null
+      void loadOverviewEnergy(ov, ovGw)
+    }
+    lastOverviewEnergyGw = ovGw
+  })
   $effect(() => {
     const next = overview
     if (demo || page !== 0 || !next?.sensors.length) return
@@ -199,6 +277,8 @@
     try {
       dark = localStorage.getItem('ruuvi-theme') !== 'light'
       collapsed = localStorage.getItem('ruuvi-rail') === 'collapsed'
+      const savedGw = Number(localStorage.getItem('ruuvi-gateway'))
+      if (Number.isInteger(savedGw) && savedGw > 0) storedGateway = savedGw
     } catch {}
     refresh()
     if ('BroadcastChannel' in window) {
@@ -238,13 +318,18 @@
       }
     }, 15000)
     const back = () => {
-      page = current()
+      const next = current()
+      if (next === 3 && page !== 3) {
+        settingsTab = location.hash === '#tariff' ? 'energy' : 'sensors'
+      }
+      page = next
       if (page === 0 && overviewInsight) overviewAnalysisOpen = true
       if (page !== 1) deepLink = null
       focus = ''
     }
     window.addEventListener('popstate', back)
     return () => {
+      energyController?.abort()
       stream.close()
       sessionChannel?.close()
       window.removeEventListener('pageshow', restore)
@@ -344,9 +429,38 @@
     {#if error}<div class="notice error" role="alert">
         {error}<button class="link" onclick={refresh}><RefreshCw size={15} />Retry</button>
       </div>{/if}
+    {#if showSiteSwitcher}
+      <div class="site-bar">
+        <div
+          class="site-tabs"
+          role="tablist"
+          tabindex="-1"
+          aria-label="Gateways"
+          onkeydown={switchSiteTab}
+        >
+          {#each switcherGateways as g (g.id)}
+            <button
+              type="button"
+              role="tab"
+              id={'gateway-' + g.id}
+              tabindex={g.id === activeGatewayId ? 0 : -1}
+              aria-selected={g.id === activeGatewayId}
+              onclick={() => selectGateway(g.id)}
+            >
+              {gatewayName(g.name, g.id)}
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
     {#if page === 3}
       {#if overview}
         <Settings
+          bind:this={settingsRef}
+          bind:tab={settingsTab}
+          bind:dirty={settingsDirty}
+          gatewayId={activeGatewayId}
+          onGateways={(gws) => (adminGateways = gws)}
           {onLogout}
           {overview}
           {refresh}
@@ -362,7 +476,8 @@
         {#if signedIn}
           <AnalysisPage
             {overview}
-            sensors={allSensors}
+            sensors={siteAllSensors}
+            gatewayId={activeGatewayId}
             {now}
             {demo}
             bind:draft={analyzeDraft}
@@ -388,25 +503,7 @@
     {:else}
       <div class="heading">
         <div>
-          {#if !page && gateways.length}
-            <h1 class="sr-only">Overview</h1>
-            <div class="tabs" role="tablist" tabindex="-1" aria-label="Gateways" onkeydown={switchTab}>
-              {#each gateways as g (g.id)}
-                <button
-                  role="tab"
-                  id={'gateway-' + g.id}
-                  aria-controls="overview-panel"
-                  tabindex={g.id === gateway ? 0 : -1}
-                  aria-selected={g.id === gateway}
-                  onclick={() => (picked = g.id)}
-                >
-                  {gatewayName(g.name, g.id)}
-                </button>
-              {/each}
-            </div>
-          {:else}
-            <h1>{allPages[page].name}</h1>
-          {/if}
+          <h1>{allPages[page].name}</h1>
           {#if demo}
             <p>
               <FlaskConical size={14} /> Demo data
@@ -422,8 +519,9 @@
             </p>
           {/if}
         </div>
-        {#if !page && !gateway && overview?.enabled && overview.ai && !demo}<Analysis
+        {#if !page && overview?.enabled && overview.ai && !demo}<Analysis
             csrf={overview.csrf}
+            gatewayId={activeGatewayId}
             bind:insight={overviewInsight}
             bind:open={overviewAnalysisOpen}
             onViewExplore={openFindingInExplore}
@@ -450,8 +548,8 @@
       {:else}
         <div
           id="overview-panel"
-          role={!page && gateways.length ? 'tabpanel' : undefined}
-          aria-labelledby={!page && gateways.length ? 'gateway-' + gateway : undefined}
+          role={!page && showSiteSwitcher ? 'tabpanel' : undefined}
+          aria-labelledby={!page && showSiteSwitcher ? 'gateway-' + activeGatewayId : undefined}
         >
           {#if !page && !sensors.length}
             <div class="empty panel">
@@ -476,7 +574,7 @@
             {/if}
             <Chart
               {sparks}
-              sensors={page === 1 ? allSensors : sensors}
+              sensors={page === 1 ? siteAllSensors : sensors}
               bind:available
               {focus}
               {demo}
@@ -489,7 +587,7 @@
             />
             {#if !page}
               <Acceleration {sensors} {now} stale={overview.stale} />
-              {#if !gateway && activeEnergy}
+              {#if activeEnergy}
                 <div class="panel electricity">
                   <BurnRate energy={activeEnergy} />
                   <EnergyForecast energy={activeEnergy} />
@@ -505,10 +603,43 @@
 </div>
 
 <style>
-  @media (max-width: 720px) {
-    .heading:has(.tabs) :global(.ai) {
-      position: static;
-    }
+  .site-bar {
+    margin: -6px 0 18px;
+    border-bottom: 1px solid var(--grid);
+  }
+  .site-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 10px;
+  }
+  .site-tabs button {
+    flex-shrink: 0;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--grid);
+    background: transparent;
+    color: var(--muted);
+    font:
+      560 14px 'Inter Variable',
+      sans-serif;
+  }
+  .site-tabs button:hover {
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .site-tabs button[aria-selected='true'] {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--accent);
   }
   .electricity {
     margin: 24px 0 14px;

@@ -149,13 +149,18 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 		if err != nil {
 			return err
 		}
-		n, err := a.SetResolvedStation(ctx, db.SetResolvedStationParams{ResolvedStation: ptrNullInt(&found), Latitude: cfg.Latitude, Longitude: cfg.Longitude})
+		n, err := a.SetResolvedStation(ctx, db.SetResolvedStationParams{
+			ResolvedStation: ptrNullInt(&found),
+			Gateway:         cfg.Gateway,
+			Latitude:        cfg.Latitude,
+			Longitude:       cfg.Longitude,
+		})
 		if err != nil || n == 0 {
 			return err
 		}
 		id = found
 	}
-	meters, err := a.MeterImports(ctx)
+	meters, err := a.MeterImports(ctx, cfg.Gateway)
 	if err != nil {
 		return err
 	}

@@ -118,6 +118,8 @@ type analysisScope struct {
 	Objective    string         `json:"objective"`
 	Question     string         `json:"question"`
 	AsOf         int64          `json:"asOf"`
+	Gateway      string         `json:"-"`
+	Site         string         `json:"-"`
 }
 
 // Buckets come from a fixed ladder so that long ranges are decimated to roughly
@@ -780,10 +782,19 @@ func resolveVisualizationSpec(raw *rawVisualizationSpec, sensorByID map[string]s
 }
 
 // loadScopeSensors resolves visible sensors within a read snapshot transaction.
+// If scope.Gateway is non-empty, only sensors belonging to that gateway are eligible.
 // If scope.Sensors is non-empty, every requested sensor must exist and be visible (not hidden),
 // and the request order is kept because directional charts (difference, time lag, scatter) depend on it.
 func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope analysisScope) ([]db.Sensor, error) {
-	all, err := q.Sensors(ctx)
+	var (
+		all []db.Sensor
+		err error
+	)
+	if scope.Gateway != "" {
+		all, err = q.SensorsByGateway(ctx, scope.Gateway)
+	} else {
+		all, err = q.Sensors(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}

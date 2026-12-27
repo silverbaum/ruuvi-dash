@@ -536,6 +536,7 @@ export interface paths {
                     /** @description Browser IANA time zone for local report times. Defaults to UTC. */
                     timezone?: string;
                     objective?: string;
+                    gateway?: number;
                 };
                 header?: {
                     "X-CSRF-Token"?: string;
@@ -604,7 +605,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -712,7 +715,9 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1108,7 +1113,9 @@ export interface paths {
         /** @description Current spot prices, virtual burn rate estimate, timing advice, and active thermal model summary. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1153,7 +1160,9 @@ export interface paths {
         /** @description Admin energy configuration, models, imports, diagnostics, and active model report. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1184,7 +1193,9 @@ export interface paths {
         /** @description Save energy tariff, data sources, coordinates, and coasting floors. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1236,6 +1247,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
+                    gateway?: number;
                     dry_run?: "0" | "1";
                 };
                 header: {
@@ -1291,7 +1303,9 @@ export interface paths {
         /** @description Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1338,7 +1352,9 @@ export interface paths {
         /** @description Activate the seed model or a fitted candidate model. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1479,14 +1495,22 @@ export interface components {
             }[];
         };
         GatewayStatus: {
+            id: number;
             mac: string;
+            name: string;
+            site: string;
             lastPost: number;
             lastAuthorization: boolean | null;
+            hasEnergyData: boolean;
         };
         Settings: {
             gateways: string[];
             /** @description Names by gateway address. When saving, missing addresses keep their name. */
             gateway_names: {
+                [key: string]: string;
+            };
+            /** @description Site descriptions by gateway address. When saving, missing addresses keep their description. */
+            gateway_sites: {
                 [key: string]: string;
             };
             retention: number;
@@ -1692,6 +1716,7 @@ export interface components {
             highlightStart?: number | null;
             highlightEnd?: number | null;
             reportId?: string;
+            gateway?: number | null;
         };
         VisualizationResponse: {
             type: string;

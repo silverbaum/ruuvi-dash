@@ -24,7 +24,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	c, csrf := signIn(t, a)
 	now := time.Now().UTC().Truncate(time.Hour)
 	a.nowFn = func() time.Time { return now }
-	cfg, err := a.EnergyConfig(ctx)
+	cfg, err := a.EnergyConfig(ctx, "")
 	check(t, err)
 	body := toEnergyConfigJSON(cfg)
 	body.Enabled = true
@@ -39,7 +39,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	save(400)
 	body.PlannedStays = nil
 	save(200)
-	cfg, err = a.EnergyConfig(ctx)
+	cfg, err = a.EnergyConfig(ctx, "")
 	check(t, err)
 	first := now.Unix() - 65*86400
 	_, err = a.InsertMeterImport(ctx, db.InsertMeterImportParams{Sha256: []byte{1}, First: first, Last: first + 31*86400})
@@ -81,7 +81,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 		return makeHTTPResponse(200, b.String()), nil
 	})}
 	check(t, a.refreshObservations(ctx, cfg))
-	cfg, err = a.EnergyConfig(ctx)
+	cfg, err = a.EnergyConfig(ctx, "")
 	check(t, err)
 	check(t, a.refreshObservations(ctx, cfg))
 	obs, err := a.stationTemperatures(ctx, cfg, first, now.Unix())
@@ -117,7 +117,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	}
 	body.StationID = int64Ptr(9)
 	save(200)
-	cfg, err = a.EnergyConfig(ctx)
+	cfg, err = a.EnergyConfig(ctx, "")
 	check(t, err)
 	obs, err = a.stationTemperatures(ctx, cfg, first, now.Unix())
 	check(t, err)

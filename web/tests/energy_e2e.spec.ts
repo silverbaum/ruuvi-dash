@@ -328,7 +328,7 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     // Clear stored prices? Instead trigger error via a separate fresh range or simulate poll error:
     // Actually our poller checks coversHorizon; let's verify feed-down UI via mocked error response on Overview too.
     await page.getByRole('link', { name: 'Overview' }).click()
-    await page.route('**/api/energy', async (route) => {
+    await page.route('**/api/energy*', async (route) => {
       const resp = await route.fetch()
       const json = await resp.json()
       json.priceFeedError = 'Spot price feed (elering) unavailable: upstream returned HTTP 503'
@@ -337,6 +337,7 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     await page.reload()
     await expect(burn.locator('.feed-alert')).toContainText('Spot price feed')
   } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     proc.kill('SIGTERM')
     await new Promise<void>((r) => {
       proc.once('exit', () => r())

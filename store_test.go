@@ -238,7 +238,7 @@ func TestMigrationSafety(t *testing.T) {
 	}
 	var version int
 	check(t, a.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 15 {
+	if version != 16 {
 		t.Fatal(version)
 	}
 }
@@ -504,17 +504,17 @@ func TestEnergyMigrationFromV11KeepsData(t *testing.T) {
 	check(t, conn.Close())
 
 	a := boot(t, path, "")
-	cfg, err := a.EnergyConfig(t.Context())
+	cfg, err := a.EnergyConfig(t.Context(), "")
 	check(t, err)
 	if !cfg.Enabled || !cfg.PublicVisible || !cfg.MaxHeatKw.Valid || cfg.OccupiedTempC != 20 || cfg.ForecastOccupancy != "auto" {
 		t.Fatalf("upgrade lost energy settings: %+v", cfg)
 	}
-	model, err := a.ActiveEnergyModel(t.Context())
+	model, err := a.ActiveEnergyModel(t.Context(), "")
 	check(t, err)
 	if model.UaKwPerK != 0.15 || model.DailyBandPct.Valid {
 		t.Fatalf("upgrade changed the active model: %+v", model)
 	}
-	stats, err := a.MeterReadingsStats(t.Context())
+	stats, err := a.MeterReadingsStats(t.Context(), "")
 	check(t, err)
 	if stats.Count != 1 || stats.TotalKwh != 2.5 {
 		t.Fatalf("upgrade must keep the valid reading and drop overlapping, off-grid and implausible ones: %+v", stats)

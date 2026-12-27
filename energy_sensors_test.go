@@ -151,7 +151,7 @@ func TestAutomaticSensorsEndToEnd(t *testing.T) {
 	}
 	want := func(outdoor, indoor string) {
 		t.Helper()
-		out, in, err := a.roleMACs(t.Context())
+		out, in, err := a.roleMACs(t.Context(), "GW")
 		check(t, err)
 		if strings.Join(out, ",") != outdoor || strings.Join(in, ",") != indoor {
 			t.Fatalf("got %v and %v, want %s and %s", out, in, outdoor, indoor)
@@ -193,7 +193,7 @@ func TestAutomaticSensorsEndToEnd(t *testing.T) {
 	for _, mac := range []string{"A", "C"} {
 		call(t, a, "POST", "/api/admin/forget", `{"mac":"`+mac+`"}`, 200, c, csrf)
 	}
-	cfg, err := a.EnergyConfig(t.Context())
+	cfg, err := a.EnergyConfig(t.Context(), "GW")
 	check(t, err)
 	if cfg.OutdoorSensor.Valid || cfg.IndoorSensors.Valid {
 		t.Fatalf("forgotten sensors are still chosen: %+v", cfg)
@@ -221,7 +221,7 @@ func TestSpareOutdoorSensorTakesOver(t *testing.T) {
 				t.Helper()
 				_, err := a.refreshPicks(t.Context())
 				check(t, err)
-				outdoor, _, err := a.roleMACs(t.Context())
+				outdoor, _, err := a.roleMACs(t.Context(), "GW")
 				check(t, err)
 				if got := strings.Join(outdoor, ","); got != want {
 					t.Fatalf("got %q, want %q", got, want)
@@ -253,7 +253,7 @@ func TestSilentOutdoorSensorIsReplaced(t *testing.T) {
 		t.Helper()
 		_, err := a.refreshPicks(t.Context())
 		check(t, err)
-		outdoor, _, err := a.roleMACs(t.Context())
+		outdoor, _, err := a.roleMACs(t.Context(), "GW")
 		check(t, err)
 		if got := strings.Join(outdoor, ","); got != want {
 			t.Fatalf("got %q, want %q", got, want)
@@ -305,7 +305,7 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 			check(t, err)
 			check(t, conn.Close())
 			a := boot(t, path, "secret")
-			cfg, err := a.EnergyConfig(t.Context())
+			cfg, err := a.EnergyConfig(t.Context(), "")
 			check(t, err)
 			text := func(v sql.NullString) string {
 				if !v.Valid {
@@ -316,7 +316,7 @@ func TestMigrationTurnsRolesIntoChoices(t *testing.T) {
 			if text(cfg.OutdoorSensor) != tc.outdoor || text(cfg.IndoorSensors) != tc.indoor {
 				t.Fatalf("got %q and %q", text(cfg.OutdoorSensor), text(cfg.IndoorSensors))
 			}
-			models, err := a.EnergyModels(t.Context())
+			models, err := a.EnergyModels(t.Context(), "")
 			check(t, err)
 			for _, m := range models {
 				if m.Kind == "fit" && m.Sensors != tc.model || m.Kind == "seed" && m.Sensors != "" {
@@ -389,9 +389,9 @@ func TestSensorSetKeyAndSensorsChanged(t *testing.T) {
 	}
 
 	// Insert an active fitted model matching the current automatic sensors.
-	_, err = a.Exec(`UPDATE energy_models SET active=FALSE;
-		INSERT INTO energy_models(created,kind,base_kw,ua_kw_per_k,days,active,sensors)
-		VALUES(1,'fit',0.4,0.12,30,TRUE,'OUT|IN1 IN2')`)
+	_, err = a.Exec(`UPDATE energy_models SET active=FALSE WHERE gateway='GW';
+		INSERT INTO energy_models(gateway,created,kind,base_kw,ua_kw_per_k,days,active,sensors)
+		VALUES('GW',1,'fit',0.4,0.12,30,TRUE,'OUT|IN1 IN2')`)
 	check(t, err)
 	if sensorsChanged() {
 		t.Fatal("matching fitted model should not flag sensorsChanged")
@@ -444,7 +444,7 @@ func TestForgetSensorUpdatesPicksImmediately(t *testing.T) {
 	raw, _ := json.Marshal(adm.Settings)
 	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
 
-	out, _, err := a.roleMACs(t.Context())
+	out, _, err := a.roleMACs(t.Context(), "GW")
 	check(t, err)
 	if strings.Join(out, ",") != "A" {
 		t.Fatalf("got outdoor %v, want [A]", out)
@@ -454,7 +454,7 @@ func TestForgetSensorUpdatesPicksImmediately(t *testing.T) {
 	_, err = a.Exec("DELETE FROM readings WHERE mac='A'")
 	check(t, err)
 	call(t, a, "POST", "/api/admin/forget", `{"mac":"A"}`, 200, c, csrf)
-	out, _, err = a.roleMACs(t.Context())
+	out, _, err = a.roleMACs(t.Context(), "GW")
 	check(t, err)
 	if strings.Join(out, ",") != "B" {
 		t.Fatalf("spare outdoor sensor did not take over on forget: got %v, want [B]", out)
@@ -467,7 +467,7 @@ func TestForgetSensorUpdatesPicksImmediately(t *testing.T) {
 	_, err = a.Exec("DELETE FROM readings WHERE mac='C'")
 	check(t, err)
 	call(t, a, "POST", "/api/admin/forget", `{"mac":"C"}`, 200, c, csrf)
-	cfg, err := a.EnergyConfig(t.Context())
+	cfg, err := a.EnergyConfig(t.Context(), "GW")
 	check(t, err)
 	if !cfg.IndoorSensors.Valid || cfg.IndoorSensors.String != `["D"]` {
 		t.Fatalf("expected remaining manual indoor sensor [D], got %+v", cfg.IndoorSensors)
@@ -502,7 +502,7 @@ func TestChosenSensorsAndManualChoices(t *testing.T) {
 	}
 	want := func(outdoor, indoor string) {
 		t.Helper()
-		out, in, err := a.roleMACs(t.Context())
+		out, in, err := a.roleMACs(t.Context(), "GW")
 		check(t, err)
 		if strings.Join(out, ",") != outdoor || strings.Join(in, ",") != indoor {
 			t.Fatalf("got %v and %v, want %q and %q", out, in, outdoor, indoor)

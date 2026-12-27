@@ -226,6 +226,9 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if result.adoptedGateway != "" {
+		a.adoptGatewayEnergyState(result.adoptedGateway)
+	}
 	if result.inserted > 0 {
 		a.notify()
 	}
@@ -233,7 +236,7 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 }
 
 type overviewGateway struct {
-	ID   int    `json:"id"`
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
@@ -252,16 +255,16 @@ func (a *app) overview(w http.ResponseWriter, r *http.Request) error {
 	}
 	// List only gateways with visible sensors, so hidden ones leave no trace.
 	gateways := []overviewGateway{}
-	for i, g := range known {
+	for _, g := range known {
 		used := false
 		for j := range sensors {
 			if sensors[j].gatewayMac == g.Mac {
-				sensors[j].Gateway = i + 1
+				sensors[j].Gateway = g.ID
 				used = true
 			}
 		}
 		if used {
-			gateways = append(gateways, overviewGateway{ID: i + 1, Name: g.Name})
+			gateways = append(gateways, overviewGateway{ID: g.ID, Name: g.Name})
 		}
 	}
 	return respond(w, map[string]any{

@@ -15,12 +15,14 @@
 
   let {
     csrf,
+    gatewayId = null,
     insight = $bindable<Schema['Insight'] | undefined>(undefined),
     open = $bindable(false),
     onViewExplore,
     onOpenStudio,
   }: {
     csrf: string
+    gatewayId?: number | null
     insight?: Schema['Insight']
     open?: boolean
     onViewExplore?: (target: ExploreDeepLink) => void
@@ -48,11 +50,9 @@
       if (objective !== 'overview') form.set('objective', objective)
       if (question.trim()) form.set('question', question.trim())
       form.set('request_id', generateRequestId())
-      insight = await api<Schema['Insight']>(
-        '/analyze?' + new URLSearchParams({ window: period, timezone }),
-        form,
-        csrf,
-      )
+      const qs = new URLSearchParams({ window: period, timezone })
+      if (gatewayId != null) qs.set('gateway', String(gatewayId))
+      insight = await api<Schema['Insight']>('/analyze?' + qs, form, csrf)
     } catch (e) {
       error = (e as Error).message
     } finally {
@@ -123,6 +123,7 @@
           {insight}
           periodLabel={windowOptions.find((o) => o.key === period)?.label ?? ''}
           {csrf}
+          {gatewayId}
           returnTo="overview"
           {onViewExplore}
         />

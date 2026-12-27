@@ -343,7 +343,21 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	if err != nil {
 		return report, err
 	}
-	chosen, _, err := loadSensorSet(ctx, q)
+	sensorGw := scope.Gateway
+	if sensorGw == "" && len(scopeSensors) > 0 {
+		candidate := scopeSensors[0].Gateway
+		same := candidate != ""
+		for _, sn := range scopeSensors[1:] {
+			if sn.Gateway != candidate {
+				same = false
+				break
+			}
+		}
+		if same {
+			sensorGw = candidate
+		}
+	}
+	chosen, _, err := loadSensorSet(ctx, q, sensorGw)
 	if err != nil {
 		return report, err
 	}
@@ -436,7 +450,11 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	fmt.Fprintf(&out, "Objective: %s. Metrics: %s.\n", scope.Objective, strings.Join(scope.Metrics, ","))
 
 	writer := csv.NewWriter(&out)
-	writer.Write([]string{"site", cfg.Site})
+	site := scope.Site
+	if site == "" {
+		site = cfg.Site
+	}
+	writer.Write([]string{"site", site})
 	if scope.Question != "" {
 		writer.Write([]string{"owner_question", scope.Question})
 	}

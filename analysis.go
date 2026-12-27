@@ -400,6 +400,7 @@ type analyzeRequestParams struct {
 	CompareEnd   *int64   `json:"compareEnd"`
 	Save         *bool    `json:"save"`
 	RequestID    string   `json:"requestId"`
+	Gateway      *int64   `json:"gateway"`
 }
 
 func splitCSVParam(values []string) []string {
@@ -422,6 +423,18 @@ func parseOptionalInt64(raw string) (*int64, error) {
 	v, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return nil, problem{400, "Invalid timestamp"}
+	}
+	return &v, nil
+}
+
+func parseOptionalGatewayID(raw string) (*int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return nil, problem{400, "Unknown gateway"}
 	}
 	return &v, nil
 }
@@ -487,6 +500,9 @@ func parseAnalyzeRequest(w http.ResponseWriter, r *http.Request) (analyzeRequest
 		if p.CompareEnd, err = parseOptionalInt64(get("compare_end", "compareEnd")); err != nil {
 			return p, err
 		}
+		if p.Gateway, err = parseOptionalGatewayID(get("gateway")); err != nil {
+			return p, err
+		}
 		if sv := get("save"); sv != "" {
 			b, err := strconv.ParseBool(sv)
 			if err != nil {
@@ -504,6 +520,12 @@ func parseAnalyzeRequest(w http.ResponseWriter, r *http.Request) (analyzeRequest
 	}
 	if p.Objective == "" {
 		p.Objective = q.Get("objective")
+	}
+	if p.Gateway == nil && q.Get("gateway") != "" {
+		var err error
+		if p.Gateway, err = parseOptionalGatewayID(q.Get("gateway")); err != nil {
+			return p, err
+		}
 	}
 	return p, nil
 }
@@ -556,6 +578,15 @@ func (a *app) analyzePreview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	gw, err := a.resolveGatewayID(r.Context(), params.Gateway, isAdmin)
+	if err != nil {
+		return err
+	}
+	if !gw.ok {
+		return problem{400, "No visible sensors available for analysis"}
+	}
+	scope.Gateway = gw.mac
+	scope.Site = gw.site
 	cfg, err := a.Settings(r.Context())
 	if err != nil {
 		return err
@@ -604,6 +635,15 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	gw, err := a.resolveGatewayID(r.Context(), params.Gateway, isAdmin)
+	if err != nil {
+		return err
+	}
+	if !gw.ok {
+		return problem{400, "No visible sensors available for analysis"}
+	}
+	scope.Gateway = gw.mac
+	scope.Site = gw.site
 	reqID := strings.TrimSpace(params.RequestID)
 	if len(reqID) > 64 {
 		return problem{400, "Invalid request identifier"}

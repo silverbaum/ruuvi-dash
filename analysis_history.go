@@ -103,6 +103,29 @@ func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap report
 	defer tx.Rollback()
 	q := s.WithTx(tx)
 
+	gw := rep.Scope.Gateway
+	if gw == "" && len(rep.Sensors) > 0 {
+		sensors, err := q.Sensors(ctx)
+		if err != nil {
+			return "", err
+		}
+		byMac := make(map[string]string, len(sensors))
+		for _, sn := range sensors {
+			byMac[sn.Mac] = sn.Gateway
+		}
+		candidate := byMac[rep.Sensors[0].Mac]
+		same := candidate != ""
+		for _, sr := range rep.Sensors[1:] {
+			if byMac[sr.Mac] != candidate {
+				same = false
+				break
+			}
+		}
+		if same {
+			gw = candidate
+		}
+	}
+
 	err = q.InsertAnalysisReport(ctx, db.InsertAnalysisReportParams{
 		ID:                 id,
 		CreatedAt:          rep.AsOf,
@@ -127,6 +150,7 @@ func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap report
 		UnusualCount:       unusual,
 		PositiveCount:      positive,
 		SensorCount:        int64(len(rep.Sensors)),
+		Gateway:            gw,
 	})
 	if err != nil {
 		return "", err
@@ -158,12 +182,12 @@ func (s *store) findVisibleReportByRequestID(ctx context.Context, reqID string) 
 	err := s.QueryRowContext(ctx, `SELECT r.id, r.created_at, r.focus_start, r.focus_end, r.baseline_json, r.timezone, r.objective,
  r.question, r.window_key, r.model, r.reasoning_effort, r.prompt_version, r.schema_version, r.stats_version,
  r.report_json, r.coverage_json, r.visualizations_json, r.evidence_json, r.request_id,
- r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated
+ r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated, r.gateway
  FROM analysis_reports r WHERE r.request_id = ? AND `+visibleReportFilterSQL, reqID).Scan(
 		&row.ID, &row.CreatedAt, &row.FocusStart, &row.FocusEnd, &row.BaselineJson, &row.Timezone, &row.Objective,
 		&row.Question, &row.WindowKey, &row.Model, &row.ReasoningEffort, &row.PromptVersion, &row.SchemaVersion, &row.StatsVersion,
 		&row.ReportJson, &row.CoverageJson, &row.VisualizationsJson, &row.EvidenceJson, &row.RequestID,
-		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated,
+		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated, &row.Gateway,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return insight{}, false, nil
@@ -177,6 +201,7 @@ func (s *store) findVisibleReportByRequestID(ctx context.Context, reqID string) 
 	}
 	rep.ID = row.ID
 	rep.Saved = true
+	rep.Scope.Gateway = row.Gateway
 	return rep, true, nil
 }
 
@@ -185,12 +210,12 @@ func (s *store) getVisibleReport(ctx context.Context, id string) (savedReportDet
 	err := s.QueryRowContext(ctx, `SELECT r.id, r.created_at, r.focus_start, r.focus_end, r.baseline_json, r.timezone, r.objective,
  r.question, r.window_key, r.model, r.reasoning_effort, r.prompt_version, r.schema_version, r.stats_version,
  r.report_json, r.coverage_json, r.visualizations_json, r.evidence_json, r.request_id,
- r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated
+ r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated, r.gateway
  FROM analysis_reports r WHERE r.id = ? AND `+visibleReportFilterSQL, id).Scan(
 		&row.ID, &row.CreatedAt, &row.FocusStart, &row.FocusEnd, &row.BaselineJson, &row.Timezone, &row.Objective,
 		&row.Question, &row.WindowKey, &row.Model, &row.ReasoningEffort, &row.PromptVersion, &row.SchemaVersion, &row.StatsVersion,
 		&row.ReportJson, &row.CoverageJson, &row.VisualizationsJson, &row.EvidenceJson, &row.RequestID,
-		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated,
+		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated, &row.Gateway,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return savedReportDetail{}, problem{404, "Analysis report not found"}
@@ -204,6 +229,7 @@ func (s *store) getVisibleReport(ctx context.Context, id string) (savedReportDet
 	}
 	rep.ID = row.ID
 	rep.Saved = true
+	rep.Scope.Gateway = row.Gateway
 	var snap reportSnapshot
 	_ = json.Unmarshal([]byte(row.EvidenceJson), &snap)
 
@@ -235,6 +261,24 @@ func (a *app) listReportsHandler(w http.ResponseWriter, r *http.Request) error {
 
 	where := []string{visibleReportFilterSQL}
 	var args []any
+
+	if strings.TrimSpace(q.Get("gateway")) != "" {
+		gw, err := a.resolveGateway(r.Context(), r, true)
+		if err != nil {
+			return err
+		}
+		where = append(where, "r.gateway = ?")
+		args = append(args, gw.mac)
+	} else {
+		gw, err := a.resolveGateway(r.Context(), r, true)
+		if err != nil {
+			return err
+		}
+		if gw.mac != "" {
+			where = append(where, "r.gateway = ?")
+			args = append(args, gw.mac)
+		}
+	}
 
 	if obj := strings.TrimSpace(q.Get("objective")); obj != "" {
 		if !allowedObjectives[obj] {
@@ -706,8 +750,15 @@ func (a *app) compareAnalyzeHandler(w http.ResponseWriter, r *http.Request) erro
 // annotateRecurrence matches each finding in the new report against recent visible saved reports
 // using calculated evidence and stable (category, sensor, metric) classifications — never prose similarity.
 func (s *store) annotateRecurrence(ctx context.Context, current *insight, curSnap reportSnapshot) {
-	rows, err := s.QueryContext(ctx, `SELECT r.id, r.created_at, r.report_json, r.evidence_json
- FROM analysis_reports r WHERE `+visibleReportFilterSQL+` ORDER BY r.created_at DESC LIMIT 8`)
+	query := `SELECT r.id, r.created_at, r.report_json, r.evidence_json
+ FROM analysis_reports r WHERE ` + visibleReportFilterSQL
+	var args []any
+	if current.Scope.Gateway != "" {
+		query += ` AND r.gateway = ?`
+		args = append(args, current.Scope.Gateway)
+	}
+	query += ` ORDER BY r.created_at DESC LIMIT 8`
+	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return
 	}

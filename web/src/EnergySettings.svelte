@@ -1,22 +1,26 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { AlertTriangle, Plus, Trash2 } from '@lucide/svelte'
   import { api, dashboardFetch, localDate, type Schema } from './data'
 
   let {
     overview,
+    gatewayId = null,
     dirty = $bindable(false),
     refresh,
     onNotice,
     onError,
+    onHasEnergyData,
   }: {
     overview: Schema['Overview']
+    gatewayId?: number | null
     dirty?: boolean
     refresh: () => Promise<void>
     onNotice: (msg: string) => void
     onError: (msg: string) => void
+    onHasEnergyData?: () => void
   } = $props()
 
   let data = $state<Schema['AdminEnergy'] | null>(null)
@@ -48,6 +52,13 @@
     dirty = !!cfg && JSON.stringify(cfg) !== savedCfg
   })
 
+  function gwUrl(path: string, extra?: Record<string, string>, gw: number | null = gatewayId) {
+    const qs = new URLSearchParams(extra)
+    if (gw != null) qs.set('gateway', String(gw))
+    const q = qs.toString()
+    return q ? `${path}?${q}` : path
+  }
+
   const fmtC = (c: number | null) => (c == null ? '—' : `${Number(c).toFixed(1)} °C`)
   const perDegree = (kwh: number) =>
     `1 °C lower saves ${
@@ -64,11 +75,14 @@
   let displayedReport = $derived(fitResult?.ok ? fitResult : (data?.activeReport ?? null))
   let flaggedPoints = $derived((displayedReport?.dailyPoints ?? []).filter((p) => p.flagged))
 
-  async function loadEnergy() {
+  let loadSeq = 0
+  async function loadEnergy(gw: number | null = gatewayId) {
+    const seq = ++loadSeq
     const [res, snap] = await Promise.all([
-      api<Schema['AdminEnergy']>('/api/admin/energy'),
-      api<Schema['EnergySnapshot']>('/api/energy').catch(() => null),
+      api<Schema['AdminEnergy']>(gwUrl('/api/admin/energy', undefined, gw)),
+      api<Schema['EnergySnapshot']>(gwUrl('/api/energy', undefined, gw)).catch(() => null),
     ])
+    if (seq !== loadSeq) return
     data = res
     tips = snap?.tips ?? null
     cfg = { ...res.config, planned_stays: res.config.planned_stays.map((stay) => ({ ...stay })) }
@@ -78,6 +92,13 @@
       cfg.unoccupied_temp_c = m.learnedLow
     }
     savedCfg = JSON.stringify(cfg)
+  }
+
+  export function discard() {
+    if (savedCfg) {
+      cfg = JSON.parse(savedCfg) as Schema['EnergyConfig']
+    }
+    dirty = false
   }
 
   const nameOf = (s: Schema['EnergySensor']) => (s.name || s.mac) + (s.hidden ? ' (hidden)' : '')
@@ -104,7 +125,9 @@
   // Names, automatic picks and forgotten sensors change from the Sensors tab.
   export async function refreshSensors() {
     if (!data) return
-    const res = await api<Schema['AdminEnergy']>('/api/admin/energy')
+    const gw = gatewayId
+    const res = await api<Schema['AdminEnergy']>(gwUrl('/api/admin/energy', undefined, gw))
+    if (gw !== gatewayId || !data) return
     const known = new Set(res.sensors.map((s) => s.mac))
     data.sensors = res.sensors
     data.sensorsChanged = res.sensorsChanged
@@ -127,17 +150,31 @@
     }
   }
 
-  onMount(() => {
-    if (overview.csrf) {
-      void loadEnergy()
+  let scrolledTariff = false
+  let energyLoadKey = $derived(overview.csrf ? String(gatewayId ?? 'default') : '')
+  $effect(() => {
+    const key = energyLoadKey
+    if (!key) return
+    const gw = untrack(() => gatewayId)
+    untrack(() => {
+      data = null
+      cfg = null
+      savedCfg = ''
+      tips = null
+      fitResult = null
+      preview = null
+      selectedFile = null
+      if (fileInput) fileInput.value = ''
+      void loadEnergy(gw)
         .then(async () => {
-          if (location.hash === '#tariff') {
+          if (!scrolledTariff && location.hash === '#tariff') {
+            scrolledTariff = true
             await tick()
             document.getElementById('tariff')?.scrollIntoView({ block: 'center' })
           }
         })
         .catch((e) => onError((e as Error).message))
-    }
+    })
   })
 
   async function runWork(fn: () => Promise<void>) {
@@ -166,7 +203,7 @@
       unoccupied_temp_c: suggestion.learnedLow,
       manual_targets: suggestion.id !== activeModel?.id,
     }
-    await api('/api/admin/energy', { ...data.config, ...targets }, overview.csrf)
+    await api(gwUrl('/api/admin/energy'), { ...data.config, ...targets }, overview.csrf)
     Object.assign(cfg, targets)
     Object.assign(data.config, targets)
     savedCfg = JSON.stringify({ ...JSON.parse(savedCfg), ...targets })
@@ -183,7 +220,7 @@
       transfer_night_c: optionalNum(cfg.transfer_night_c),
       max_heat_kw: optionalNum(cfg.max_heat_kw),
     }
-    await api('/api/admin/energy', payload, overview.csrf)
+    await api(gwUrl('/api/admin/energy'), payload, overview.csrf)
     await loadEnergy()
   }
 
@@ -191,7 +228,7 @@
     if (!selectedFile) return
     const form = new FormData()
     form.append('file', selectedFile)
-    const url = '/api/admin/energy/import' + (dryRun ? '?dry_run=1' : '')
+    const url = gwUrl('/api/admin/energy/import', dryRun ? { dry_run: '1' } : undefined)
     const res = await dashboardFetch(url, {
       method: 'POST',
       headers: { 'X-CSRF-Token': overview.csrf },
@@ -209,15 +246,17 @@
       selectedFile = null
       if (fileInput) fileInput.value = ''
       await Promise.all([loadEnergy(), refresh()])
+      onHasEnergyData?.()
       onNotice(`Imported ${Math.round(result.totalKWh).toLocaleString()} kWh`)
     }
   }
 
   async function runFit() {
-    const res = await api<Schema['ModelFitResult']>('/api/admin/energy/fit', {}, overview.csrf)
+    const res = await api<Schema['ModelFitResult']>(gwUrl('/api/admin/energy/fit'), {}, overview.csrf)
     fitResult = res
     await loadEnergy()
     if (res.ok) {
+      onHasEnergyData?.()
       onNotice('Model fitted. Select Use to switch to it.')
     } else {
       onNotice(res.message)
@@ -225,7 +264,7 @@
   }
 
   async function activateModel(id: number) {
-    await api('/api/admin/energy/activate', { id }, overview.csrf)
+    await api(gwUrl('/api/admin/energy/activate'), { id }, overview.csrf)
     fitResult = null
     await Promise.all([loadEnergy(), refresh()])
     onNotice('Model in use')

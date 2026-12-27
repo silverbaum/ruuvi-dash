@@ -405,11 +405,22 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
     bytes: 65536,
     reportCount: 2,
     gatewayAuthRequired: false,
-    gateways: [{ mac: 'GW', lastPost: now - 10, lastAuthorization: false }],
+    gateways: [
+      {
+        id: 1,
+        mac: 'GW',
+        name: '',
+        site: 'Test home',
+        lastPost: now - 10,
+        lastAuthorization: false,
+        hasEnergyData: false,
+      },
+    ],
     activity: [{ mac, first: now - 86400, last: now - 10, samples: 120, gateway: 'GW' }],
     settings: {
       gateways: ['GW'],
       gateway_names: { GW: '' },
+      gateway_sites: { GW: 'Test home' },
       retention: 365,
       record_interval_seconds: 0,
       record_on_change: false,

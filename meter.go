@@ -839,8 +839,9 @@ func mergeMeterRanges(existing []db.MeterReading, rows []parsedMeterRow) (int, [
 	return replaced, nil
 }
 
-func checkMeterOverlaps(ctx context.Context, q *db.Queries, parsed *parsedMeterFile) (int, error) {
+func checkMeterOverlaps(ctx context.Context, q *db.Queries, gateway string, parsed *parsedMeterFile) (int, error) {
 	existing, err := q.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{
+		Gateway: gateway,
 		Start:   parsed.First - 3600,
 		Start_2: parsed.Last,
 	})
@@ -914,6 +915,10 @@ func inferMeterResolution(starts []int64) int64 {
 // adminEnergyImportHandler handles POST /api/admin/energy/import?dry_run=1 (preview) and commit.
 func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	gw, err := a.resolveGateway(ctx, r, true)
+	if err != nil {
+		return err
+	}
 	dryRun := r.URL.Query().Get("dry_run") == "1"
 
 	// Enforce strict 5 MiB upload limit.
@@ -958,13 +963,13 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	sumBytes := sha256.Sum256(data)
 	sumHex := hex.EncodeToString(sumBytes[:])
 
-	_, dupErr := a.MeterImportByHash(ctx, sumBytes[:])
+	_, dupErr := a.MeterImportByHash(ctx, db.MeterImportByHashParams{Gateway: gw.mac, Sha256: sumBytes[:]})
 	duplicateFile := dupErr == nil
 	if dupErr != nil && !errors.Is(dupErr, sql.ErrNoRows) {
 		return dupErr
 	}
 
-	overlaps, err := checkMeterOverlaps(ctx, a.Queries, parsed)
+	overlaps, err := checkMeterOverlaps(ctx, a.Queries, gw.mac, parsed)
 	if err != nil {
 		return err
 	}
@@ -1005,10 +1010,11 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	defer tx.Rollback()
 	q := a.WithTx(tx)
 	// Another import may have committed since the preview above.
-	if _, err := checkMeterOverlaps(ctx, q, parsed); err != nil {
+	if _, err := checkMeterOverlaps(ctx, q, gw.mac, parsed); err != nil {
 		return err
 	}
 	importID, err := q.InsertMeterImport(ctx, db.InsertMeterImportParams{
+		Gateway:  gw.mac,
 		Sha256:   sumBytes[:],
 		Filename: filename,
 		Imported: a.now().Unix(),
@@ -1024,6 +1030,7 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	}
 	for _, row := range parsed.Rows {
 		if err := q.UpsertMeterReading(ctx, db.UpsertMeterReadingParams{
+			Gateway:  gw.mac,
 			Start:    row.Start,
 			End:      row.End,
 			Kwh:      row.KWh,
@@ -1042,7 +1049,7 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 
 	// Trigger background Elering backfill for missing spot prices in the imported range
 	// when energy is enabled (and without blocking the HTTP response).
-	if cfg, err := a.EnergyConfig(ctx); err == nil && cfg.Enabled && a.allowBackfill {
+	if cfg, err := loadEnergyConfig(ctx, a.Queries, gw.mac); err == nil && cfg.Enabled && a.allowBackfill {
 		result.BackfillQueued = true
 		if cfg.ForecastSource == "fmi" {
 			a.wakeEnergyPoller()

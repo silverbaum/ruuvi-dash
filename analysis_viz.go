@@ -32,6 +32,7 @@ type vizRequest struct {
 	HighlightStart  *int64   `json:"highlightStart"`
 	HighlightEnd    *int64   `json:"highlightEnd"`
 	ReportID        string   `json:"reportId"`
+	Gateway         *int64   `json:"gateway"`
 }
 
 type vizSensorMeta struct {
@@ -105,15 +106,39 @@ func (a *app) visualizationHandler(w http.ResponseWriter, r *http.Request) error
 	if err := decode(r, &req); err != nil {
 		return err
 	}
+	if req.Gateway == nil && strings.TrimSpace(r.URL.Query().Get("gateway")) != "" {
+		id, err := parseOptionalGatewayID(r.URL.Query().Get("gateway"))
+		if err != nil {
+			if a.session(r) != "" {
+				return err
+			}
+			var invalid int64 = -1
+			req.Gateway = &invalid
+		} else {
+			req.Gateway = id
+		}
+	}
 	isAdmin := a.session(r) != ""
+	var gwMac string
+	gwOK := true
 	// Saved-report visualizations always require admin auth and report visibility check.
 	if req.ReportID != "" {
 		if !isAdmin {
 			return unauthorized
 		}
-		if _, err := a.getVisibleReport(r.Context(), req.ReportID); err != nil {
+		rep, err := a.getVisibleReport(r.Context(), req.ReportID)
+		if err != nil {
 			return err
 		}
+		gwMac = rep.Scope.Gateway
+	}
+	if req.Gateway != nil || req.ReportID == "" {
+		gw, err := a.resolveGatewayID(r.Context(), req.Gateway, isAdmin)
+		if err != nil {
+			return err
+		}
+		gwMac = gw.mac
+		gwOK = gw.ok
 	}
 	// Expected-range visualizations expose admin-configured thresholds.
 	if req.Type == "range_distribution" && !isAdmin {
@@ -141,14 +166,14 @@ func (a *app) visualizationHandler(w http.ResponseWriter, r *http.Request) error
 	if req.Start < 0 || req.End <= req.Start || req.End-req.Start > 366*86400 {
 		return problem{400, "Choose a range up to 366 days"}
 	}
-	res, err := a.computeVisualization(r.Context(), req, tzName, zone, isAdmin)
+	res, err := a.computeVisualization(r.Context(), req, gwMac, gwOK, tzName, zone, isAdmin)
 	if err != nil {
 		return err
 	}
 	return respond(w, res)
 }
 
-func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName string, zone *time.Location, isAdmin bool) (vizResponse, error) {
+func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac string, gwOK bool, tzName string, zone *time.Location, isAdmin bool) (vizResponse, error) {
 	tx, err := s.beginReadSnapshot(ctx)
 	if err != nil {
 		return vizResponse{}, err
@@ -171,6 +196,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 		Zone:         zone,
 		BaselineMode: req.CompareMode,
 		AsOf:         max(req.End, time.Now().Unix()),
+		Gateway:      gwMac,
 	}
 	if sc.BaselineMode == "" {
 		sc.BaselineMode = "previous"
@@ -214,11 +240,18 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, tzName
 		}
 	}
 
-	scopeSensors, err := loadScopeSensors(ctx, tx, q, sc)
-	if err != nil {
-		return vizResponse{}, err
+	var scopeSensors []db.Sensor
+	if !gwOK {
+		if len(sc.Sensors) > 0 {
+			return vizResponse{}, problem{400, "Selected sensor is unavailable or hidden"}
+		}
+	} else {
+		scopeSensors, err = loadScopeSensors(ctx, tx, q, sc)
+		if err != nil {
+			return vizResponse{}, err
+		}
 	}
-	chosen, _, err := loadSensorSet(ctx, q)
+	chosen, _, err := loadSensorSet(ctx, q, gwMac)
 	if err != nil {
 		return vizResponse{}, err
 	}

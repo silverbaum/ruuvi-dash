@@ -22,7 +22,13 @@ ON CONFLICT(mac) DO UPDATE SET
     last_authorization=excluded.last_authorization;
 
 -- name: Gateways :many
-SELECT mac, last_post, last_authorization, name FROM gateways ORDER BY mac;
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways ORDER BY id;
+
+-- name: GatewayByID :one
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways WHERE id=?;
+
+-- name: GatewayByMac :one
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways WHERE mac=?;
 
 -- name: AddGateway :exec
 INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING;
@@ -30,8 +36,59 @@ INSERT INTO gateways(mac) VALUES(?) ON CONFLICT(mac) DO NOTHING;
 -- name: NameGateway :exec
 UPDATE gateways SET name=? WHERE mac=?;
 
+-- name: SetGatewaySite :exec
+UPDATE gateways SET site=? WHERE mac=?;
+
+-- name: ClearConfigSite :exec
+UPDATE config SET site='' WHERE id=1;
+
 -- name: DeleteGateway :exec
 DELETE FROM gateways WHERE mac=?;
+
+-- name: GatewaysWithEnergyData :many
+SELECT gateway FROM meter_imports
+UNION
+SELECT gateway FROM energy_models WHERE kind='fit'
+UNION
+SELECT gateway FROM energy_config WHERE enabled;
+
+-- name: EnsureGatewayEnergyConfig :exec
+INSERT OR IGNORE INTO energy_config(gateway) VALUES(?);
+
+-- name: AdoptEnergyConfig :exec
+UPDATE energy_config SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM energy_config WHERE gateway=?1);
+
+-- name: AdoptWeatherForecast :exec
+UPDATE weather_forecast SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM weather_forecast WHERE gateway=?1);
+
+-- name: AdoptMeterImports :exec
+UPDATE meter_imports SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM meter_imports WHERE gateway=?1);
+
+-- name: AdoptMeterReadings :exec
+UPDATE meter_readings SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM meter_readings WHERE gateway=?1);
+
+-- name: AdoptEnergyModels :exec
+UPDATE energy_models SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM energy_models WHERE gateway=?1);
+
+-- name: DeleteGatewayForecast :exec
+DELETE FROM weather_forecast WHERE gateway=?;
+
+-- name: DeleteGatewayMeterReadings :exec
+DELETE FROM meter_readings WHERE gateway=?;
+
+-- name: DeleteGatewayMeterImports :exec
+DELETE FROM meter_imports WHERE gateway=?;
+
+-- name: DeleteGatewayEnergyModels :exec
+DELETE FROM energy_models WHERE gateway=?;
+
+-- name: DeleteGatewayEnergyConfig :exec
+DELETE FROM energy_config WHERE gateway=?;
 
 -- name: Register :exec
 INSERT INTO sensors(mac,position) VALUES(?,(SELECT COALESCE(MAX(position),-1)+1 FROM sensors))
@@ -39,7 +96,11 @@ ON CONFLICT(mac) DO NOTHING;
 
 -- name: AssignGateway :exec
 -- A sensor heard by several gateways stays with one until that one goes quiet.
-UPDATE sensors SET gateway=sqlc.arg(gateway), gateway_seen=sqlc.arg(now)
+-- Moving from one gateway to another clears any saved automatic pick.
+UPDATE sensors
+SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=sqlc.arg(gateway) THEN '' ELSE sensors.pick END,
+    gateway=sqlc.arg(gateway),
+    gateway_seen=sqlc.arg(now)
 WHERE sensors.mac=sqlc.arg(mac) AND (
     sensors.gateway=sqlc.arg(gateway)
     OR sensors.gateway_seen < sqlc.arg(now) - (SELECT max(stale, 600) FROM config)
@@ -79,6 +140,9 @@ SELECT * FROM sensors WHERE mac=?;
 -- name: Sensors :many
 SELECT * FROM sensors ORDER BY position,mac;
 
+-- name: SensorsByGateway :many
+SELECT * FROM sensors WHERE gateway=? ORDER BY position,mac;
+
 -- name: Latest :one
 SELECT * FROM readings WHERE mac=? ORDER BY measured DESC,id DESC LIMIT 1;
 
@@ -110,11 +174,11 @@ WHERE NOT s.hidden;
 
 -- name: InsertAnalysisReport :exec
 INSERT INTO analysis_reports(
-    id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key,
+    id, gateway, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key,
     model, reasoning_effort, prompt_version, schema_version, stats_version,
     report_json, coverage_json, visualizations_json, evidence_json, request_id,
     noteworthy_count, unusual_count, positive_count, sensor_count
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: InsertAnalysisReportSensor :exec
 INSERT INTO analysis_report_sensors(report_id, mac, sensor_label) VALUES(?,?,?);
@@ -148,7 +212,10 @@ WHERE NOT r.invalidated
 UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden;
 
 -- name: EnergyConfig :one
-SELECT * FROM energy_config WHERE id = 1;
+SELECT * FROM energy_config WHERE gateway = ?;
+
+-- name: AllEnergyConfigs :many
+SELECT * FROM energy_config ORDER BY gateway;
 
 -- name: SaveEnergyConfig :exec
 UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
@@ -156,14 +223,14 @@ UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, fo
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
     manual_targets=?, planned_stays=?, station_id=?, resolved_station=?,
-    outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
+    outdoor_sensor=?, indoor_sensors=? WHERE gateway = ?;
 
 -- name: SetChosenSensors :exec
-UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE id = 1;
+UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE gateway = ?;
 
 -- name: SetResolvedStation :execrows
 UPDATE energy_config SET resolved_station=?
-WHERE id=1 AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL;
+WHERE gateway=? AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL;
 
 -- name: SaveObservation :execrows
 INSERT INTO weather_observations(station, start, temperature) VALUES(?, ?, ?)
@@ -172,7 +239,6 @@ WHERE temperature IS NOT excluded.temperature;
 
 -- name: StationHours :many
 SELECT * FROM weather_observations WHERE station=? AND start>=? AND start<? ORDER BY start;
-
 
 -- name: UpsertSpotPrice :exec
 INSERT INTO spot_prices(area, start, "end", eur_mwh, source, fetched)
@@ -200,57 +266,59 @@ SELECT CAST(count(*) AS INTEGER) AS count,
 FROM spot_prices WHERE area = ?;
 
 -- name: ClearForecast :exec
-DELETE FROM weather_forecast;
+DELETE FROM weather_forecast WHERE gateway = ?;
 
 -- name: InsertForecast :exec
-INSERT INTO weather_forecast(start, temperature, wind, issued, source)
-VALUES(?, ?, ?, ?, ?)
-ON CONFLICT(start) DO UPDATE SET
+INSERT INTO weather_forecast(gateway, start, temperature, wind, issued, source)
+VALUES(?, ?, ?, ?, ?, ?)
+ON CONFLICT(gateway, start) DO UPDATE SET
     temperature = excluded.temperature,
     wind = excluded.wind,
     issued = excluded.issued,
     source = excluded.source;
 
 -- name: ForecastRange :many
-SELECT start, temperature, wind, issued, source
+SELECT gateway, start, temperature, wind, issued, source
 FROM weather_forecast
-WHERE start >= ? AND start <= ?
+WHERE gateway = ? AND start >= ? AND start <= ?
 ORDER BY start;
 
 -- name: ForecastIssued :one
-SELECT CAST(COALESCE(MAX(issued), 0) AS INTEGER) FROM weather_forecast;
+SELECT CAST(COALESCE(MAX(issued), 0) AS INTEGER) FROM weather_forecast WHERE gateway = ?;
 
 -- name: MeterImportByHash :one
-SELECT * FROM meter_imports WHERE sha256 = ?;
+SELECT * FROM meter_imports WHERE gateway = ? AND sha256 = ?;
 
 -- name: InsertMeterImport :one
-INSERT INTO meter_imports(sha256, filename, imported, rows, first, last)
-VALUES(?, ?, ?, ?, ?, ?)
+INSERT INTO meter_imports(gateway, sha256, filename, imported, rows, first, last)
+VALUES(?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: MeterImports :many
 SELECT id, filename, imported, rows, first AS first_ts, last AS last_ts
 FROM meter_imports
+WHERE gateway = ?
 ORDER BY imported DESC, id DESC;
 
 -- name: UpsertMeterReading :exec
-INSERT INTO meter_readings(start, "end", kwh, spot_c, import_id)
-VALUES(?, ?, ?, ?, ?)
-ON CONFLICT(start) DO UPDATE SET
+INSERT INTO meter_readings(gateway, start, "end", kwh, spot_c, import_id)
+VALUES(?, ?, ?, ?, ?, ?)
+ON CONFLICT(gateway, start) DO UPDATE SET
     "end" = excluded."end",
     kwh = excluded.kwh,
     spot_c = excluded.spot_c,
     import_id = excluded.import_id;
 
 -- name: MeterReadingsRange :many
-SELECT start, "end", kwh, spot_c, import_id
+SELECT gateway, start, "end", kwh, spot_c, import_id
 FROM meter_readings
-WHERE start >= ? AND start < ?
+WHERE gateway = ? AND start >= ? AND start < ?
 ORDER BY start;
 
 -- name: AllMeterReadings :many
-SELECT start, "end", kwh, spot_c, import_id
+SELECT gateway, start, "end", kwh, spot_c, import_id
 FROM meter_readings
+WHERE gateway = ?
 ORDER BY start;
 
 -- name: MeterReadingsStats :one
@@ -259,35 +327,36 @@ SELECT CAST(count(*) AS INTEGER) AS count,
        CAST(COALESCE(MAX("end"), 0) AS INTEGER) AS last_ts,
        CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh,
        CAST(COALESCE(SUM("end" - start), 0) / 3600.0 AS REAL) AS hours
-FROM meter_readings;
+FROM meter_readings
+WHERE gateway = ?;
 
 -- name: EnergyModels :many
-SELECT * FROM energy_models ORDER BY active DESC, created DESC, id DESC;
+SELECT * FROM energy_models WHERE gateway = ? ORDER BY active DESC, created DESC, id DESC;
 
 -- name: ActiveEnergyModel :one
-SELECT * FROM energy_models WHERE active = TRUE;
+SELECT * FROM energy_models WHERE gateway = ? AND active = TRUE;
 
 -- name: GetEnergyModel :one
-SELECT * FROM energy_models WHERE id = ?;
+SELECT * FROM energy_models WHERE gateway = ? AND id = ?;
 
 -- name: CountEnergyModels :one
-SELECT CAST(count(*) AS INTEGER) FROM energy_models;
+SELECT CAST(count(*) AS INTEGER) FROM energy_models WHERE gateway = ?;
 
 -- name: InsertEnergyModel :one
 INSERT INTO energy_models(
-    created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
+    gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
     solar_gain_kw_per_kwm2, occ_kw,
     residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
     forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: DeactivateEnergyModels :exec
-UPDATE energy_models SET active = FALSE WHERE active = TRUE;
+UPDATE energy_models SET active = FALSE WHERE gateway = ? AND active = TRUE;
 
 -- name: ActivateEnergyModel :execrows
-UPDATE energy_models SET active = TRUE WHERE id = ?;
+UPDATE energy_models SET active = TRUE WHERE gateway = ? AND id = ?;
 
 -- name: CreateSession :exec
 INSERT INTO admin_sessions(token_hash,expires) VALUES(?,?);
