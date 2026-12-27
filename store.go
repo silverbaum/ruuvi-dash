@@ -499,10 +499,11 @@ type sensor struct {
 }
 
 func (s *store) list(ctx context.Context, all bool) ([]sensor, error) {
-	rows, err := s.QueryContext(ctx, `SELECT s.mac,s.name,s.position,s.hidden,s.pinned,s.gateway,r.measured,r.temperature,r.humidity,r.pressure,
+	rows, err := s.QueryContext(ctx, `SELECT s.mac,s.name,s.position,s.hidden,s.pinned,s.gateway,COALESCE(g.id,0),r.measured,r.temperature,r.humidity,r.pressure,
  r.accel_x,r.accel_y,r.accel_z,r.acceleration
- FROM sensors s LEFT JOIN readings r ON r.id=(SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1)
- WHERE ? OR NOT s.hidden ORDER BY s.position,s.mac`, all)
+ FROM sensors s LEFT JOIN gateways g ON g.mac=s.gateway
+ LEFT JOIN readings r ON r.id=(SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1)
+ WHERE ? OR (NOT s.hidden AND g.id IS NOT NULL) ORDER BY s.position,s.mac`, all)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +514,7 @@ func (s *store) list(ctx context.Context, all bool) ([]sensor, error) {
 		var t sql.NullInt64
 		var temp, h, p sql.NullFloat64
 		var latest latestReading
-		if err := rows.Scan(&sn.Mac, &sn.Name, &sn.Position, &sn.Hidden, &sn.Pinned, &sn.gatewayMac, &t, &temp, &h, &p,
+		if err := rows.Scan(&sn.Mac, &sn.Name, &sn.Position, &sn.Hidden, &sn.Pinned, &sn.gatewayMac, &sn.Gateway, &t, &temp, &h, &p,
 			&latest.AccelX, &latest.AccelY, &latest.AccelZ, &latest.Acceleration); err != nil {
 			return nil, err
 		}
@@ -549,7 +550,7 @@ func (s *store) history(ctx context.Context, start, end int64, metric string) (m
 	step := (end-start)/480 + 1
 	rows, err := s.QueryContext(ctx, `SELECT r.mac,MIN(measured),AVG(temperature),AVG(humidity),AVG(pressure),
  AVG(`+column+`),MIN(`+column+`),MAX(`+column+`),COUNT(*)
- FROM readings r JOIN sensors s USING(mac) WHERE measured BETWEEN ? AND ? AND NOT hidden AND `+column+` IS NOT NULL
+ FROM readings r JOIN sensors s USING(mac) WHERE measured BETWEEN ? AND ? AND NOT hidden AND s.gateway IN (SELECT mac FROM gateways) AND `+column+` IS NOT NULL
  GROUP BY r.mac,(measured-?)/? ORDER BY r.mac,MIN(measured)`, start, end, start, step)
 	if err != nil {
 		return nil, err

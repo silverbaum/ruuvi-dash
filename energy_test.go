@@ -255,7 +255,7 @@ func TestPollerRetryFallbackCommitBeforeNotifyAndPersistence(t *testing.T) {
 			t.Fatalf("failure %d: got delay %v, want %v", i+1, got, want)
 		}
 		// Upstream error body must never be exposed in priceFeedError.
-		snap := call(t, a, "GET", "/api/energy", "", 200, nil, "")
+		snap := call(t, a, "GET", "/api/energy", "", 200, c, "")
 		if strings.Contains(snap.Body.String(), "do-not-expose-this-body") {
 			t.Fatal("leaked upstream error body")
 		}
@@ -287,6 +287,11 @@ func TestPollerRetryFallbackCommitBeforeNotifyAndPersistence(t *testing.T) {
 	}
 	if psCalls != 1 || fmiCalls != 2 {
 		t.Fatalf("expected fallback ps=1 and fmi=2, got ps=%d fmi=%d", psCalls, fmiCalls)
+	}
+	var fallback energySnapshot
+	check(t, json.Unmarshal(call(t, a, "GET", "/api/energy", "", 200, c, "").Body.Bytes(), &fallback))
+	if fallback.PriceSource != "elering" || len(fallback.Prices) == 0 || fallback.Prices[0].Source != "porssisahko" {
+		t.Fatalf("snapshot did not distinguish preferred and actual feeds: %s (%d prices)", fallback.PriceSource, len(fallback.Prices))
 	}
 	// Fixture covers tomorrow (Dec 14 23:00Z = Dec 15 01:00 Helsinki), so normal 15m interval applies.
 	if delayAfterSuccess != 15*time.Minute {
@@ -1736,6 +1741,7 @@ func TestLocalMeterFilesImportAndModelFit(t *testing.T) {
 
 func TestBurnRateMeasuredTrailingAndClockChange(t *testing.T) {
 	a := isolated(t)
+	post(t, a, `{"data":{"gw_mac":"GW","tags":{}}}`, 200)
 	c, csrf := signIn(t, a)
 	call(t, a, "POST", "/api/admin/energy", `{"enabled":true,"public_visible":true,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5}`, 200, c, csrf)
 
@@ -1749,9 +1755,9 @@ func TestBurnRateMeasuredTrailingAndClockChange(t *testing.T) {
 	q := a.WithTx(tx)
 	check(t, q.Register(t.Context(), "OUT"))
 	check(t, q.Register(t.Context(), "IN"))
-	_, err = tx.Exec("UPDATE sensors SET name='Outdoor', pick='outdoor' WHERE mac='OUT'")
+	_, err = tx.Exec("UPDATE sensors SET gateway='GW', name='Outdoor', pick='outdoor' WHERE mac='OUT'")
 	check(t, err)
-	_, err = tx.Exec("UPDATE sensors SET name='Indoor', pick='indoor' WHERE mac='IN'")
+	_, err = tx.Exec("UPDATE sensors SET gateway='GW', name='Indoor', pick='indoor' WHERE mac='IN'")
 	check(t, err)
 
 	// 20 trailing days at 0 °C outdoor (15 °C indoor) and 100 EUR/MWh spot,
@@ -1801,12 +1807,12 @@ func TestBurnRateMeasuredTrailingAndClockChange(t *testing.T) {
 	}
 
 	// Now cover today completely with meter_readings -> burn.Measured must flip to true!
-	impID, err := a.InsertMeterImport(t.Context(), db.InsertMeterImportParams{
+	impID, err := a.InsertMeterImport(t.Context(), db.InsertMeterImportParams{Gateway: "GW",
 		Sha256: []byte("today-meter"), Filename: "today.csv", Imported: now, Rows: 23, First: dayStart, Last: dayEnd,
 	})
 	check(t, err)
 	for ts := dayStart; ts < dayEnd; ts += 3600 {
-		check(t, a.UpsertMeterReading(t.Context(), db.UpsertMeterReadingParams{
+		check(t, a.UpsertMeterReading(t.Context(), db.UpsertMeterReadingParams{Gateway: "GW",
 			Start: ts, End: ts + 3600, Kwh: 4.0, ImportID: impID,
 		}))
 	}
@@ -1949,6 +1955,7 @@ func TestTimingCountsOnlyHeatingAndPreheatsCloseToThePeak(t *testing.T) {
 
 func TestUnifiedPredictionSolarAndForecastOccupancy(t *testing.T) {
 	a := isolated(t)
+	post(t, a, `{"data":{"gw_mac":"GW","tags":{}}}`, 200)
 	now := time.Date(2026, 4, 15, 12, 0, 0, 0, helsinkiLoc).Unix()
 	a.nowFn = func() time.Time { return time.Unix(now, 0) }
 	c, csrf := signIn(t, a)
@@ -1963,9 +1970,9 @@ func TestUnifiedPredictionSolarAndForecastOccupancy(t *testing.T) {
 	q := a.WithTx(tx)
 	check(t, q.Register(t.Context(), "OUT"))
 	check(t, q.Register(t.Context(), "IN"))
-	_, err = tx.Exec("UPDATE sensors SET name='Out', pick='outdoor' WHERE mac='OUT'")
+	_, err = tx.Exec("UPDATE sensors SET gateway='GW', name='Out', pick='outdoor' WHERE mac='OUT'")
 	check(t, err)
-	_, err = tx.Exec("UPDATE sensors SET name='In', pick='indoor' WHERE mac='IN'")
+	_, err = tx.Exec("UPDATE sensors SET gateway='GW', name='In', pick='indoor' WHERE mac='IN'")
 	check(t, err)
 	dayStart, dayEnd := helsinkiDayBounds(time.Unix(now, 0))
 	for ts := dayStart - 86400; ts <= now; ts += 900 {
@@ -1982,7 +1989,7 @@ func TestUnifiedPredictionSolarAndForecastOccupancy(t *testing.T) {
 
 	// Activate a fitted model with solar gain and occupancy load.
 	lat := 65.0
-	mID, err := a.InsertEnergyModel(t.Context(), db.InsertEnergyModelParams{
+	mID, err := a.InsertEnergyModel(t.Context(), db.InsertEnergyModelParams{Gateway: "GW",
 		Created:            now,
 		Kind:               "fit",
 		BaseKw:             0.40,
@@ -2000,7 +2007,7 @@ func TestUnifiedPredictionSolarAndForecastOccupancy(t *testing.T) {
 	// 1. Auto mode with indoor=14 °C -> unoccupied (sensor), solar reduces power below no-solar.
 	call(t, a, "POST", "/api/admin/energy", `{"enabled":true,"public_visible":true,"area":"FI","price_source":"elering","forecast_source":"fmi","latitude":65,"longitude":25,"vat_percent":25.5,"margin_c":0,"transfer_day_c":0,"tax_c":0,"comfort_floor":10,"frost_floor":5,"occupied_temp_c":20,"unoccupied_temp_c":14,"forecast_occupancy":"auto"}`, 200, c, csrf)
 	for ts := dayStart; ts < dayEnd+8*86400; ts += 3600 {
-		check(t, a.InsertForecast(t.Context(), db.InsertForecastParams{Start: ts, Temperature: -5, Issued: now, Source: "test"}))
+		check(t, a.InsertForecast(t.Context(), db.InsertForecastParams{Gateway: "GW", Start: ts, Temperature: -5, Issued: now, Source: "test"}))
 	}
 	var snapAuto energySnapshot
 	check(t, json.Unmarshal(call(t, a, "GET", "/api/energy", "", 200, nil, "").Body.Bytes(), &snapAuto))

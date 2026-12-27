@@ -213,6 +213,7 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await tab('Gateways')
   await expect(gateways).toHaveCount(2)
   await expect(page.getByLabel('Name gateway GW2')).toHaveValue('Cabin')
+  page.once('dialog', (dialog) => dialog.accept())
   await page.getByLabel('Remove gateway GW2').click()
   await page.getByText('Save changes').click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()

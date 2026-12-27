@@ -14,6 +14,7 @@
   import AnalysisReport from './AnalysisReport.svelte'
 
   let {
+    siteKey,
     csrf,
     gatewayId = null,
     insight = $bindable<Schema['Insight'] | undefined>(undefined),
@@ -21,6 +22,7 @@
     onViewExplore,
     onOpenStudio,
   }: {
+    siteKey: symbol
     csrf: string
     gatewayId?: number | null
     insight?: Schema['Insight']
@@ -37,10 +39,30 @@
     error = $state('')
 
   const timezone = browserTimezone()
+  let runId = 0
+
+  let lastKey: symbol | undefined
+  let lastSession: string | undefined
+  $effect(() => {
+    if (lastKey !== undefined && (siteKey !== lastKey || csrf !== lastSession)) {
+      runId++
+      busy = false
+      error = ''
+      password = ''
+      question = ''
+      insight = undefined
+    }
+    lastKey = siteKey
+    lastSession = csrf
+  })
 
   async function run(e: SubmitEvent) {
     e.preventDefault()
     if (busy) return
+    const id = ++runId
+    const key = siteKey
+    const session = csrf
+    const isCurrent = () => key === siteKey && csrf === session && id === runId
     busy = true
     error = ''
     insight = undefined
@@ -52,12 +74,15 @@
       form.set('request_id', generateRequestId())
       const qs = new URLSearchParams({ window: period, timezone })
       if (gatewayId != null) qs.set('gateway', String(gatewayId))
-      insight = await api<Schema['Insight']>('/analyze?' + qs, form, csrf)
+      const result = await api<Schema['Insight']>('/analyze?' + qs, form, csrf)
+      if (isCurrent()) insight = result
     } catch (e) {
-      error = (e as Error).message
+      if (isCurrent()) error = (e as Error).message
     } finally {
-      busy = false
-      password = ''
+      if (isCurrent()) {
+        busy = false
+        password = ''
+      }
     }
   }
 </script>
@@ -121,7 +146,8 @@
       {#if insight}
         <AnalysisReport
           {insight}
-          periodLabel={windowOptions.find((o) => o.key === period)?.label ?? ''}
+          periodLabel={windowOptions.find((o) => o.key === (insight?.scope?.windowKey || period))
+            ?.label ?? ''}
           {csrf}
           {gatewayId}
           returnTo="overview"

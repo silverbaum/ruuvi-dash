@@ -91,7 +91,7 @@ func TestDewPointAndMissingMeasurements(t *testing.T) {
 
 func TestTimelineBoundsAndSuppression(t *testing.T) {
 	a := isolated(t)
-	_, err := a.Exec(`INSERT INTO sensors(mac) VALUES ('AA');
+	_, err := a.Exec(`INSERT INTO gateways(mac) VALUES ('GW'); INSERT INTO sensors(mac,gateway) VALUES ('AA','GW');
  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1200)
  INSERT INTO readings(mac,measured,received,temperature,humidity,pressure,accel_x,accel_y,accel_z)
  SELECT 'AA',1+300*i,1+300*i,20,45,101,0,0,CASE WHEN i%2=0 THEN 1 ELSE -1 END FROM n`)

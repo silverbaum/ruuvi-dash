@@ -639,6 +639,14 @@
       "get": {
         "parameters": [
           {
+            "name": "legacy",
+            "in": "query",
+            "description": "Only unassigned reports from before site scoping. Omit gateway.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "gateway",
             "in": "query",
             "required": false,
@@ -1593,7 +1601,23 @@
           },
           "gateway": {
             "type": "integer",
-            "description": "ID of the gateway in the overview, or 0 when unknown."
+            "minimum": 1,
+            "description": "ID of a visible gateway listed in the overview."
+          }
+        }
+      },
+      "OverviewGateway": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -1644,19 +1668,14 @@
             "type": "array",
             "description": "Gateways with visible sensors. Addresses are left out.",
             "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "name"
-              ],
-              "properties": {
-                "id": {
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/OverviewGateway"
+            }
+          },
+          "configuredGateways": {
+            "type": "array",
+            "description": "All sites for signed-in History access. Omitted when identical to gateways or signed out.",
+            "items": {
+              "$ref": "#/components/schemas/OverviewGateway"
             }
           }
         }
@@ -1722,8 +1741,17 @@
         "properties": {
           "gateways": {
             "type": "array",
+            "description": "Every gateway address to keep. When saving, a missing or null list is rejected with 400. An empty list removes every gateway.",
             "items": {
               "type": "string"
+            }
+          },
+          "expected_gateway_ids": {
+            "type": "array",
+            "writeOnly": true,
+            "description": "Gateway IDs from the last GET /api/admin in ascending order. Required when the update removes a gateway. A removal without it, or a list that no longer matches, is rejected with 409 and changes nothing.",
+            "items": {
+              "type": "integer"
             }
           },
           "gateway_names": {
@@ -2111,6 +2139,9 @@
           "asOf"
         ],
         "properties": {
+          "gatewayId": {
+            "type": "integer"
+          },
           "start": {
             "type": "integer"
           },
@@ -2165,6 +2196,10 @@
           "position"
         ],
         "properties": {
+          "ownership": {
+            "description": "Opaque sensor assignment identifier for saving an analysis.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -3267,6 +3302,7 @@
             ]
           },
           "price_source": {
+            "description": "Preferred spot price feed shared by every gateway in this bidding area. Omitting the field in a request keeps the saved choice.",
             "type": "string",
             "enum": [
               "elering",
@@ -3359,6 +3395,7 @@
       "EnergyPriceSlot": {
         "type": "object",
         "required": [
+          "source",
           "start",
           "end",
           "spotInclC",
@@ -3370,6 +3407,9 @@
           "tempSource"
         ],
         "properties": {
+          "source": {
+            "type": "string"
+          },
           "start": {
             "type": "integer"
           },
@@ -3923,6 +3963,7 @@
             "type": "string"
           },
           "priceSource": {
+            "description": "Preferred feed shared by sites in this area. Each price slot records its actual source.",
             "type": "string"
           },
           "forecastSource": {

@@ -58,13 +58,18 @@ type gatewayEnergyState struct {
 	hasForecastPos   bool
 }
 
+type priceFeedState struct {
+	primary   string
+	failures  int
+	lastError string
+}
+
 type energyRuntime struct {
-	priceFailures int
-	lastPriceErr  string
-	byGateway     map[string]*gatewayEnergyState
+	prices    map[string]priceFeedState
+	byGateway map[string]*gatewayEnergyState
 	// Settled station months fetched once with gaps; refetching them every poll
 	// cannot fill an outage.
-	patchyChunks map[[2]int64]bool
+	patchyChunks map[[3]int64]bool
 }
 
 func (e *energyRuntime) gatewayState(gw string) *gatewayEnergyState {
@@ -103,7 +108,6 @@ func defaultEnergyConfig(gateway string) db.EnergyConfig {
 	return db.EnergyConfig{
 		Gateway:           gateway,
 		Area:              "FI",
-		PriceSource:       "elering",
 		VatPercent:        25.5,
 		ComfortFloor:      10,
 		FrostFloor:        5,
@@ -173,7 +177,7 @@ type energyConfigJSON struct {
 	IndoorSensors optField[[]string] `json:"indoor_sensors"`
 }
 
-func toEnergyConfigJSON(c db.EnergyConfig) energyConfigJSON {
+func toEnergyConfigJSON(c db.EnergyConfig, priceSource string) energyConfigJSON {
 	return energyConfigJSON{
 		StationID:         nullIntPtr(c.StationID),
 		ManualTargets:     c.ManualTargets,
@@ -181,7 +185,7 @@ func toEnergyConfigJSON(c db.EnergyConfig) energyConfigJSON {
 		Enabled:           c.Enabled,
 		PublicVisible:     c.PublicVisible,
 		Area:              c.Area,
-		PriceSource:       c.PriceSource,
+		PriceSource:       priceSource,
 		ForecastSource:    c.ForecastSource,
 		Latitude:          nullFloatPtr(c.Latitude),
 		Longitude:         nullFloatPtr(c.Longitude),
@@ -655,6 +659,9 @@ func (s *store) ensureSeedModel(ctx context.Context, gateway string, now int64) 
 	}
 	defer tx.Rollback()
 	q := s.WithTx(tx)
+	if _, err := q.EnergyConfig(ctx, gateway); err != nil {
+		return err
+	}
 	n, err := q.CountEnergyModels(ctx, gateway)
 	if err != nil {
 		return err
@@ -799,19 +806,23 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 	_, todayEnd := helsinkiDayBounds(now)
 	_, tomorrowEnd := helsinkiDayBounds(time.Unix(todayEnd+3600, 0))
 
-	a.energyMu.Lock()
-	failures := a.energy.priceFailures
-	a.energyMu.Unlock()
-
-	// Refresh shared spot prices once per distinct bidding area.
-	seenArea := map[string]bool{}
+	// All sites in an area share one preferred source and one retry schedule.
+	feeds, err := a.EnabledPriceFeeds(ctx)
+	if err != nil {
+		log.Printf("energy poller price feeds: %v", err)
+		return 15 * time.Minute
+	}
+	failures := 0
 	coversTomorrow := true
-	for _, cfg := range enabled {
-		if seenArea[cfg.Area] {
-			continue
+	for _, pref := range feeds {
+		area, primary := pref.Area, pref.PriceSource
+		a.energyMu.Lock()
+		feed := a.energy.prices[area]
+		a.energyMu.Unlock()
+		if feed.primary != primary {
+			feed = priceFeedState{primary: primary}
 		}
-		seenArea[cfg.Area] = true
-		latestEnd, err := a.LatestSpotPriceEnd(ctx, cfg.Area)
+		latestEnd, err := a.LatestSpotPriceEnd(ctx, area)
 		if err != nil {
 			log.Printf("energy poller latest price: %v", err)
 			return 15 * time.Minute
@@ -820,42 +831,47 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 		areaCoversTomorrow := latestEnd >= tomorrowEnd
 		needPrices := !coversHorizon || (afterHelsinkiReleaseStart(now) && !areaCoversTomorrow)
 
+		updated := false
 		if needPrices {
-			source := cfg.PriceSource
-			if failures >= 3 {
-				source = secondaryPriceSource(cfg.PriceSource)
+			source := primary
+			if feed.failures >= 3 && feed.failures%2 == 1 {
+				source = secondaryPriceSource(primary)
 			}
 			var rows []db.SpotPrice
 			if source == "porssisahko" {
-				rows, err = a.fetchPorssisahko(ctx, cfg.Area)
+				rows, err = a.fetchPorssisahko(ctx, area)
 			} else {
 				start := now.UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 				end := now.UTC().Add(48 * time.Hour).Truncate(time.Hour)
-				rows, err = a.fetchElering(ctx, start, end, cfg.Area)
+				rows, err = a.fetchElering(ctx, start, end, area)
 			}
 			if err != nil {
-				a.energyMu.Lock()
-				a.energy.priceFailures++
-				failures = a.energy.priceFailures
-				a.energy.lastPriceErr = fmt.Sprintf("Spot price feed (%s) unavailable: %v", source, err)
-				a.energyMu.Unlock()
+				feed.failures++
+				feed.lastError = fmt.Sprintf("Spot price feed (%s) unavailable: %v", source, err)
 				log.Printf("energy price fetch (%s): %v", source, err)
 			} else if err := a.saveSpotPricesTx(ctx, rows); err != nil {
 				log.Printf("energy price save: %v", err)
 			} else {
-				a.energyMu.Lock()
-				a.energy.priceFailures = 0
-				failures = 0
-				a.energy.lastPriceErr = ""
-				a.energyMu.Unlock()
+				feed.failures = 0
+				feed.lastError = ""
 				if len(rows) > 0 {
 					if end := rows[len(rows)-1].End; end > latestEnd {
 						latestEnd = end
 					}
 					areaCoversTomorrow = latestEnd >= tomorrowEnd
-					a.notify()
+					updated = true
 				}
 			}
+		}
+		failures = max(failures, feed.failures)
+		a.energyMu.Lock()
+		if a.energy.prices == nil {
+			a.energy.prices = make(map[string]priceFeedState)
+		}
+		a.energy.prices[area] = feed
+		a.energyMu.Unlock()
+		if updated {
+			a.notify()
 		}
 		if !areaCoversTomorrow {
 			coversTomorrow = false
@@ -863,6 +879,7 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 	}
 
 	// Optional FMI weather forecast and station observations per enabled gateway.
+	newObservations := false
 	for _, cfg := range enabled {
 		if cfg.ForecastSource != "fmi" || !cfg.Latitude.Valid || !cfg.Longitude.Valid {
 			a.energyMu.Lock()
@@ -907,8 +924,9 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 			}
 		}
 		obsCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		obsErr := a.refreshObservations(obsCtx, cfg)
+		stored, obsErr := a.refreshObservations(obsCtx, cfg)
 		cancel()
+		newObservations = newObservations || stored
 		a.energyMu.Lock()
 		st := a.energy.gatewayState(cfg.Gateway)
 		old := st.observationError
@@ -925,6 +943,10 @@ func (a *app) pollEnergyOnce(ctx context.Context) time.Duration {
 		if changed {
 			a.notify()
 		}
+	}
+
+	if newObservations && a.updatePicks(ctx) {
+		a.notify()
 	}
 
 	return nextEnergyPollDelay(now, coversTomorrow, failures)
@@ -994,6 +1016,7 @@ func (a *app) backfillEleringPrices(ctx context.Context, area string, from, to i
 // --- API response structs ---
 
 type energyPriceSlot struct {
+	Source     string   `json:"source"`
 	Start      int64    `json:"start"`
 	End        int64    `json:"end"`
 	SpotInclC  float64  `json:"spotInclC"`
@@ -1089,6 +1112,10 @@ func (a *app) energyHandler(w http.ResponseWriter, r *http.Request) error {
 		if !isAdmin {
 			return respond(w, disabledEnergySnapshot(now))
 		}
+		priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
+		if err != nil {
+			return err
+		}
 		return respond(w, energySnapshot{
 			Enabled:       false,
 			PublicVisible: cfg.PublicVisible,
@@ -1096,7 +1123,7 @@ func (a *app) energyHandler(w http.ResponseWriter, r *http.Request) error {
 			Now:           now,
 			Timezone:      "Europe/Helsinki",
 			Area:          cfg.Area,
-			PriceSource:   cfg.PriceSource,
+			PriceSource:   priceSource,
 			Prices:        []energyPriceSlot{},
 		})
 	}
@@ -1179,7 +1206,7 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 	}
 
 	a.energyMu.Lock()
-	priceErr := a.energy.lastPriceErr
+	priceErr := a.energy.prices[cfg.Area].lastError
 	var forecastErr, obsErr string
 	if st, ok := a.energy.byGateway[gw.mac]; ok {
 		forecastErr = st.lastForecastErr
@@ -1190,10 +1217,14 @@ func (a *app) adminEnergyGetHandler(w http.ResponseWriter, r *http.Request) erro
 		forecastErr, obsErr = "", ""
 	}
 
+	priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
+	if err != nil {
+		return err
+	}
 	return respond(w, adminEnergyResponse{
 		ResolvedStation:  nullIntPtr(cfg.ResolvedStation),
 		ObservationError: obsErr,
-		Config:           toEnergyConfigJSON(cfg),
+		Config:           toEnergyConfigJSON(cfg, priceSource),
 		Models:           models,
 		Imports:          imports,
 		MeterStats:       meterStats,
@@ -1230,7 +1261,7 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return problem{400, "Unsupported bidding area"}
 	}
 	switch body.PriceSource {
-	case "elering", "porssisahko":
+	case "", "elering", "porssisahko":
 	default:
 		return problem{400, "Invalid price source"}
 	}
@@ -1317,6 +1348,9 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
+	if err := gw.requireCurrent(ctx, q); err != nil {
+		return err
+	}
 	if err := q.EnsureGatewayEnergyConfig(ctx, gw.mac); err != nil {
 		return err
 	}
@@ -1347,7 +1381,6 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		Enabled:           body.Enabled,
 		PublicVisible:     body.PublicVisible,
 		Area:              body.Area,
-		PriceSource:       body.PriceSource,
 		ForecastSource:    body.ForecastSource,
 		Latitude:          ptrNullFloat(body.Latitude),
 		Longitude:         ptrNullFloat(body.Longitude),
@@ -1365,6 +1398,14 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		Gateway:           gw.mac,
 	}); err != nil {
 		return err
+	}
+	// Every site shares the source, so a form that leaves it out must not revert it.
+	var feedChanged int64
+	if body.PriceSource != "" {
+		feedChanged, err = q.SetAreaPriceSource(ctx, db.SetAreaPriceSourceParams{Area: body.Area, PriceSource: body.PriceSource})
+		if err != nil {
+			return err
+		}
 	}
 	if body.Enabled {
 		n, err := q.CountEnergyModels(ctx, gw.mac)
@@ -1389,12 +1430,12 @@ func (a *app) adminEnergyPostHandler(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	a.updatePicks(ctx)
-	if body.Enabled {
-		if moved {
-			a.energyMu.Lock()
-			a.energy.gatewayState(gw.mac).hasForecastPos = false
-			a.energyMu.Unlock()
-		}
+	if body.Enabled && moved {
+		a.energyMu.Lock()
+		a.energy.gatewayState(gw.mac).hasForecastPos = false
+		a.energyMu.Unlock()
+	}
+	if body.Enabled || feedChanged > 0 {
 		a.wakeEnergyPoller()
 	}
 	a.notify()
@@ -1422,6 +1463,9 @@ func (a *app) adminEnergyActivateHandler(w http.ResponseWriter, r *http.Request)
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
+	if err := gw.requireCurrent(ctx, q); err != nil {
+		return err
+	}
 	if _, err := q.GetEnergyModel(ctx, db.GetEnergyModelParams{Gateway: gw.mac, ID: body.ID}); errors.Is(err, sql.ErrNoRows) {
 		return problem{404, "Model not found"}
 	} else if err != nil {

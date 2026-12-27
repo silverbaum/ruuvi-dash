@@ -124,6 +124,7 @@
   </div>
 
   {#if slots.length}
+    {@const source = (hoveredSlot ?? slots[0]).source}
     <div class="strip-readout" aria-live="polite">
       {#if hoveredSlot}
         <strong>{helsinkiRange(hoveredSlot.start, hoveredSlot.end)}</strong>
@@ -146,6 +147,9 @@
         <b>{formatCents(slots[0].allInC)}</b>
         {#if timing?.horizonAvgC != null}<span>average {timing.horizonAvgC.toFixed(1)}</span>{/if}
         {#if !helsinki}<span>Helsinki time</span>{/if}
+      {/if}
+      {#if source === 'elering' || source === 'porssisahko'}
+        <span>{source === 'elering' ? 'Elering' : 'porssisahko.net'}</span>
       {/if}
     </div>
 

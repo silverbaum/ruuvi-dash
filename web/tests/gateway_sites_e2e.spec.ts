@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { hold } from './hold.ts'
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolvePort, reject) => {
@@ -224,6 +225,26 @@ test('multi-gateway sites isolate sensors, energy, meter imports, analysis and U
     await expect(page.getByLabel('Margin')).toHaveValue('0.5')
     await expect(page.getByText('home-meter.csv')).toBeVisible()
     await expect(page.getByText('cabin-meter.csv')).toHaveCount(0)
+
+    await test.step('Late fit and meter preview results stay on their original site', async () => {
+      const fits = await hold(page, '/api/admin/energy/fit')
+      const imports = await hold(page, '/api/admin/energy/import')
+      const fit = page.getByRole('button', { name: 'Fit model' })
+      await fit.click()
+      const homeFit = await fits.take()
+      await siteTab('Cabin').click()
+      await expect(fit).toBeEnabled()
+      await page.getByLabel('Meter file', { exact: true }).setInputFiles(cabinCSV)
+      const cabinPreview = await imports.take()
+      await homeFit.reply({ ok: false, message: 'Home model has too few readings' })
+      await expect(page.getByText('Home model has too few readings')).toHaveCount(0)
+      await expect(fit).toBeDisabled()
+      await siteTab('Home').click()
+      await expect(fit).toBeEnabled()
+      await cabinPreview.reply({ first: nowSec - 3600, last: nowSec, rows: 1, totalKWh: 17, gaps: 0 })
+      await expect(page.locator('.preview-box')).toHaveCount(0)
+      await expect(page.getByLabel('Margin')).toHaveValue('0.5')
+    })
 
     // 4. Global Settings tabs hide the top-level switcher; Gateways tab shows Active badge and warns before removing gateway with energy data.
     for (const globalTab of ['Gateways', 'AI', 'Data']) {

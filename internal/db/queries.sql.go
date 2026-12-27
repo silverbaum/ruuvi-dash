@@ -194,7 +194,7 @@ func (q *Queries) AdoptWeatherForecast(ctx context.Context, gateway string) erro
 }
 
 const allEnergyConfigs = `-- name: AllEnergyConfigs :many
-SELECT gateway, enabled, public_visible, area, price_source, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config ORDER BY gateway
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config ORDER BY gateway
 `
 
 func (q *Queries) AllEnergyConfigs(ctx context.Context) ([]EnergyConfig, error) {
@@ -211,7 +211,6 @@ func (q *Queries) AllEnergyConfigs(ctx context.Context) ([]EnergyConfig, error) 
 			&i.Enabled,
 			&i.PublicVisible,
 			&i.Area,
-			&i.PriceSource,
 			&i.ForecastSource,
 			&i.Latitude,
 			&i.Longitude,
@@ -283,9 +282,21 @@ func (q *Queries) AllMeterReadings(ctx context.Context, gateway string) ([]Meter
 	return items, nil
 }
 
+const areaPriceSource = `-- name: AreaPriceSource :one
+SELECT price_source FROM price_feeds WHERE area=?
+`
+
+func (q *Queries) AreaPriceSource(ctx context.Context, area string) (string, error) {
+	row := q.db.QueryRowContext(ctx, areaPriceSource, area)
+	var price_source string
+	err := row.Scan(&price_source)
+	return price_source, err
+}
+
 const assignGateway = `-- name: AssignGateway :exec
 UPDATE sensors
 SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=?1 THEN '' ELSE sensors.pick END,
+    ownership=CASE WHEN sensors.gateway!=?1 THEN hex(randomblob(16)) ELSE sensors.ownership END,
     gateway=?1,
     gateway_seen=?2
 WHERE sensors.mac=?3 AND (
@@ -483,6 +494,36 @@ func (q *Queries) DeleteGatewayMeterReadings(ctx context.Context, gateway string
 	return err
 }
 
+const deleteGatewayReadings = `-- name: DeleteGatewayReadings :exec
+DELETE FROM readings WHERE mac IN (SELECT mac FROM sensors WHERE gateway=?)
+`
+
+func (q *Queries) DeleteGatewayReadings(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayReadings, gateway)
+	return err
+}
+
+const deleteGatewayReports = `-- name: DeleteGatewayReports :exec
+DELETE FROM analysis_reports WHERE analysis_reports.gateway=?1 OR analysis_reports.id IN (
+    SELECT ars.report_id FROM analysis_report_sensors ars
+    JOIN sensors s ON s.mac=ars.mac WHERE s.gateway=?1
+)
+`
+
+func (q *Queries) DeleteGatewayReports(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayReports, gateway)
+	return err
+}
+
+const deleteGatewaySensors = `-- name: DeleteGatewaySensors :exec
+DELETE FROM sensors WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewaySensors(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewaySensors, gateway)
+	return err
+}
+
 const diagnostics = `-- name: Diagnostics :one
 SELECT CAST(COALESCE(sum(samples),0) AS INTEGER) AS samples,
        CAST(COALESCE((SELECT MIN(measured) FROM readings),0) AS INTEGER) AS oldest
@@ -543,8 +584,35 @@ func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, 
 	return result.RowsAffected()
 }
 
+const enabledPriceFeeds = `-- name: EnabledPriceFeeds :many
+SELECT area, price_source FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled)
+`
+
+func (q *Queries) EnabledPriceFeeds(ctx context.Context) ([]PriceFeed, error) {
+	rows, err := q.db.QueryContext(ctx, enabledPriceFeeds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PriceFeed{}
+	for rows.Next() {
+		var i PriceFeed
+		if err := rows.Scan(&i.Area, &i.PriceSource); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const energyConfig = `-- name: EnergyConfig :one
-SELECT gateway, enabled, public_visible, area, price_source, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config WHERE gateway = ?
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config WHERE gateway = ?
 `
 
 func (q *Queries) EnergyConfig(ctx context.Context, gateway string) (EnergyConfig, error) {
@@ -555,7 +623,6 @@ func (q *Queries) EnergyConfig(ctx context.Context, gateway string) (EnergyConfi
 		&i.Enabled,
 		&i.PublicVisible,
 		&i.Area,
-		&i.PriceSource,
 		&i.ForecastSource,
 		&i.Latitude,
 		&i.Longitude,
@@ -754,7 +821,7 @@ SELECT s.mac, CAST(COALESCE(r.tag_id,s.mac) AS TEXT) AS tag_id,
 FROM sensors s JOIN readings r ON r.id=(
     SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1
 )
-WHERE NOT s.hidden
+WHERE NOT s.hidden AND s.gateway IN (SELECT mac FROM gateways)
 `
 
 type GatewaySnapshotRow struct {
@@ -859,43 +926,6 @@ func (q *Queries) GatewaysWithEnergyData(ctx context.Context) ([]string, error) 
 	return items, nil
 }
 
-const getAnalysisReportByRequestID = `-- name: GetAnalysisReportByRequestID :one
-SELECT id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key, model, reasoning_effort, prompt_version, schema_version, stats_version, report_json, coverage_json, visualizations_json, evidence_json, request_id, noteworthy_count, unusual_count, positive_count, sensor_count, invalidated, gateway FROM analysis_reports WHERE request_id = ?
-`
-
-func (q *Queries) GetAnalysisReportByRequestID(ctx context.Context, requestID string) (AnalysisReport, error) {
-	row := q.db.QueryRowContext(ctx, getAnalysisReportByRequestID, requestID)
-	var i AnalysisReport
-	err := row.Scan(
-		&i.ID,
-		&i.CreatedAt,
-		&i.FocusStart,
-		&i.FocusEnd,
-		&i.BaselineJson,
-		&i.Timezone,
-		&i.Objective,
-		&i.Question,
-		&i.WindowKey,
-		&i.Model,
-		&i.ReasoningEffort,
-		&i.PromptVersion,
-		&i.SchemaVersion,
-		&i.StatsVersion,
-		&i.ReportJson,
-		&i.CoverageJson,
-		&i.VisualizationsJson,
-		&i.EvidenceJson,
-		&i.RequestID,
-		&i.NoteworthyCount,
-		&i.UnusualCount,
-		&i.PositiveCount,
-		&i.SensorCount,
-		&i.Invalidated,
-		&i.Gateway,
-	)
-	return i, err
-}
-
 const getEnergyModel = `-- name: GetEnergyModel :one
 SELECT id, gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE gateway = ? AND id = ?
 `
@@ -943,7 +973,7 @@ func (q *Queries) GetEnergyModel(ctx context.Context, arg GetEnergyModelParams) 
 }
 
 const getSensor = `-- name: GetSensor :one
-SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors WHERE mac=?
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors WHERE mac=?
 `
 
 func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
@@ -964,6 +994,7 @@ func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
 		&i.GatewaySeen,
 		&i.Pick,
 		&i.Description,
+		&i.Ownership,
 	)
 	return i, err
 }
@@ -1526,6 +1557,27 @@ func (q *Queries) PruneAnalysisReports(ctx context.Context, createdAt int64) (in
 	return result.RowsAffected()
 }
 
+const publicGateway = `-- name: PublicGateway :one
+SELECT g.id, g.mac, g.name, g.site, g.last_post, g.last_authorization FROM gateways g
+WHERE (g.id=?1 OR ?1=0)
+  AND EXISTS (SELECT 1 FROM sensors s WHERE s.gateway=g.mac AND NOT s.hidden)
+ORDER BY g.id LIMIT 1
+`
+
+func (q *Queries) PublicGateway(ctx context.Context, gatewayID int64) (Gateway, error) {
+	row := q.db.QueryRowContext(ctx, publicGateway, gatewayID)
+	var i Gateway
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Name,
+		&i.Site,
+		&i.LastPost,
+		&i.LastAuthorization,
+	)
+	return i, err
+}
+
 const record = `-- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING
@@ -1646,7 +1698,7 @@ func (q *Queries) RevokeSession(ctx context.Context, tokenHash string) error {
 }
 
 const saveEnergyConfig = `-- name: SaveEnergyConfig :exec
-UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
@@ -1658,7 +1710,6 @@ type SaveEnergyConfigParams struct {
 	Enabled           bool            `json:"enabled"`
 	PublicVisible     bool            `json:"public_visible"`
 	Area              string          `json:"area"`
-	PriceSource       string          `json:"price_source"`
 	ForecastSource    string          `json:"forecast_source"`
 	Latitude          sql.NullFloat64 `json:"latitude"`
 	Longitude         sql.NullFloat64 `json:"longitude"`
@@ -1687,7 +1738,6 @@ func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigPara
 		arg.Enabled,
 		arg.PublicVisible,
 		arg.Area,
-		arg.PriceSource,
 		arg.ForecastSource,
 		arg.Latitude,
 		arg.Longitude,
@@ -1734,7 +1784,7 @@ func (q *Queries) SaveObservation(ctx context.Context, arg SaveObservationParams
 }
 
 const sensors = `-- name: Sensors :many
-SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors ORDER BY position,mac
 `
 
 func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
@@ -1761,6 +1811,7 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.GatewaySeen,
 			&i.Pick,
 			&i.Description,
+			&i.Ownership,
 		); err != nil {
 			return nil, err
 		}
@@ -1776,7 +1827,7 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 }
 
 const sensorsByGateway = `-- name: SensorsByGateway :many
-SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors WHERE gateway=? ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors WHERE gateway=? ORDER BY position,mac
 `
 
 func (q *Queries) SensorsByGateway(ctx context.Context, gateway string) ([]Sensor, error) {
@@ -1803,6 +1854,7 @@ func (q *Queries) SensorsByGateway(ctx context.Context, gateway string) ([]Senso
 			&i.GatewaySeen,
 			&i.Pick,
 			&i.Description,
+			&i.Ownership,
 		); err != nil {
 			return nil, err
 		}
@@ -1826,6 +1878,24 @@ func (q *Queries) SessionExpiry(ctx context.Context, tokenHash string) (int64, e
 	var expires int64
 	err := row.Scan(&expires)
 	return expires, err
+}
+
+const setAreaPriceSource = `-- name: SetAreaPriceSource :execrows
+UPDATE price_feeds SET price_source=?1
+WHERE area=?2 AND price_source!=?1
+`
+
+type SetAreaPriceSourceParams struct {
+	PriceSource string `json:"price_source"`
+	Area        string `json:"area"`
+}
+
+func (q *Queries) SetAreaPriceSource(ctx context.Context, arg SetAreaPriceSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setAreaPriceSource, arg.PriceSource, arg.Area)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setChosenSensors = `-- name: SetChosenSensors :exec
@@ -1858,17 +1928,23 @@ func (q *Queries) SetGatewaySite(ctx context.Context, arg SetGatewaySiteParams) 
 }
 
 const setPick = `-- name: SetPick :execrows
-UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden
+UPDATE sensors SET pick=? WHERE mac=? AND name=? AND ownership=? AND NOT hidden
 `
 
 type SetPickParams struct {
-	Pick string `json:"pick"`
-	Mac  string `json:"mac"`
-	Name string `json:"name"`
+	Pick      string `json:"pick"`
+	Mac       string `json:"mac"`
+	Name      string `json:"name"`
+	Ownership string `json:"ownership"`
 }
 
 func (q *Queries) SetPick(ctx context.Context, arg SetPickParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setPick, arg.Pick, arg.Mac, arg.Name)
+	result, err := q.db.ExecContext(ctx, setPick,
+		arg.Pick,
+		arg.Mac,
+		arg.Name,
+		arg.Ownership,
+	)
 	if err != nil {
 		return 0, err
 	}

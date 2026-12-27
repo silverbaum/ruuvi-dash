@@ -76,7 +76,6 @@ type EnergyConfig struct {
 	Enabled           bool            `json:"enabled"`
 	PublicVisible     bool            `json:"public_visible"`
 	Area              string          `json:"area"`
-	PriceSource       string          `json:"price_source"`
 	ForecastSource    string          `json:"forecast_source"`
 	Latitude          sql.NullFloat64 `json:"latitude"`
 	Longitude         sql.NullFloat64 `json:"longitude"`
@@ -160,6 +159,11 @@ type MeterReading struct {
 	ImportID int64           `json:"import_id"`
 }
 
+type PriceFeed struct {
+	Area        string `json:"area"`
+	PriceSource string `json:"price_source"`
+}
+
 type Reading struct {
 	ID           int64           `json:"id"`
 	Mac          string          `json:"mac"`
@@ -192,6 +196,7 @@ type Sensor struct {
 	GatewaySeen      int64           `json:"gateway_seen"`
 	Pick             string          `json:"pick"`
 	Description      string          `json:"description"`
+	Ownership        string          `json:"ownership"`
 }
 
 type SensorActivity struct {

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -119,7 +120,26 @@ type analysisScope struct {
 	Question     string         `json:"question"`
 	AsOf         int64          `json:"asOf"`
 	Gateway      string         `json:"-"`
+	GatewayID    int64          `json:"gatewayId,omitempty"`
 	Site         string         `json:"-"`
+	ReportID     string         `json:"-"`
+}
+
+// sameRequest ignores the bounds of preset windows because they follow the clock on every retry.
+func (sc analysisScope) sameRequest(other analysisScope) bool {
+	if sc.WindowKey != other.WindowKey || sc.BaselineMode != other.BaselineMode ||
+		sc.Timezone != other.Timezone || sc.Objective != other.Objective || sc.Question != other.Question ||
+		!slices.Equal(sc.Sensors, other.Sensors) || !slices.Equal(sc.Metrics, other.Metrics) {
+		return false
+	}
+	if sc.WindowKey == "custom" && (sc.Start != other.Start || sc.End != other.End) {
+		return false
+	}
+	return sc.BaselineMode != "custom" || slices.Equal(sc.Baseline, other.Baseline)
+}
+
+func (sc analysisScope) covers(start, end int64) bool {
+	return start >= sc.earliestStart() && end <= sc.latestEnd()
 }
 
 // Buckets come from a fixed ladder so that long ranges are decimated to roughly
@@ -451,6 +471,7 @@ type sensorRef struct {
 	HumidityMin      *float64 `json:"humidityMin,omitempty"`
 	HumidityMax      *float64 `json:"humidityMax,omitempty"`
 	MovementExpected *bool    `json:"movementExpected,omitempty"`
+	Ownership        string   `json:"ownership,omitempty"`
 	role             string   // outdoor, indoor or blank; never sent to the model
 }
 
@@ -782,7 +803,8 @@ func resolveVisualizationSpec(raw *rawVisualizationSpec, sensorByID map[string]s
 }
 
 // loadScopeSensors resolves visible sensors within a read snapshot transaction.
-// If scope.Gateway is non-empty, only sensors belonging to that gateway are eligible.
+// If scope.ReportID is set, exactly the sensors of that saved report are eligible, wherever they are now.
+// Otherwise, if scope.Gateway is non-empty, only sensors belonging to that gateway are eligible.
 // If scope.Sensors is non-empty, every requested sensor must exist and be visible (not hidden),
 // and the request order is kept because directional charts (difference, time lag, scatter) depend on it.
 func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope analysisScope) ([]db.Sensor, error) {
@@ -790,13 +812,20 @@ func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope anal
 		all []db.Sensor
 		err error
 	)
-	if scope.Gateway != "" {
+	if scope.Gateway != "" && scope.ReportID == "" {
 		all, err = q.SensorsByGateway(ctx, scope.Gateway)
 	} else {
 		all, err = q.Sensors(ctx)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if scope.ReportID != "" {
+		inReport, err := reportSensorMACs(ctx, tx, scope.ReportID)
+		if err != nil {
+			return nil, err
+		}
+		all = slices.DeleteFunc(all, func(s db.Sensor) bool { return !inReport[s.Mac] })
 	}
 	byMAC := make(map[string]db.Sensor, len(all))
 	var visible []db.Sensor
@@ -818,6 +847,23 @@ func loadScopeSensors(ctx context.Context, tx *sql.Tx, q *db.Queries, scope anal
 		selected = append(selected, s)
 	}
 	return selected, nil
+}
+
+func reportSensorMACs(ctx context.Context, tx *sql.Tx, reportID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT mac FROM analysis_report_sensors WHERE report_id = ?", reportID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	macs := map[string]bool{}
+	for rows.Next() {
+		var mac string
+		if err := rows.Scan(&mac); err != nil {
+			return nil, err
+		}
+		macs[mac] = true
+	}
+	return macs, rows.Err()
 }
 
 // beginReadSnapshot starts a read-only SQLite transaction for a consistent snapshot.

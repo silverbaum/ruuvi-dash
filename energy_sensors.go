@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -144,8 +145,8 @@ func nameKind(name string) string {
 }
 
 type pickCandidate struct {
-	mac, name, pick string
-	hours           map[int64]float64 // hourly means keyed by the start of the hour
+	mac, name, pick, ownership string
+	hours                      map[int64]float64 // hourly means keyed by the start of the hour
 }
 
 // temperatureTraits describes how a sensor's hourly temperatures behave.
@@ -387,8 +388,19 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 	return picks
 }
 
+// Only the scan schedule is cached. Picks themselves live in SQLite.
+type pickCheck struct {
+	at      int64
+	station sql.NullInt64
+	sensors [][3]string
+}
+
+const pickCheckInterval = 6 * 3600
+
 // refreshPicks updates the saved automatic picks per gateway and reports whether any changed.
 func (a *app) refreshPicks(ctx context.Context) (bool, error) {
+	a.pickMu.Lock()
+	defer a.pickMu.Unlock()
 	now := a.now().Unix()
 	gateways, err := a.Gateways(ctx)
 	if err != nil {
@@ -398,22 +410,27 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	ids := make(map[string]int64, len(gateways))
+	for _, g := range gateways {
+		ids[g.Mac] = g.ID
+	}
+	checks := make(map[int64]pickCheck, len(gateways))
 	byGateway := map[string][]pickCandidate{}
 	var gwOrder []string
 	for _, sn := range sensors {
 		if sn.Hidden {
 			continue
 		}
-		if sn.Gateway == "" && len(gateways) > 1 {
+		if ids[sn.Gateway] == 0 {
 			continue
 		}
 		if _, ok := byGateway[sn.Gateway]; !ok {
 			gwOrder = append(gwOrder, sn.Gateway)
 		}
-		byGateway[sn.Gateway] = append(byGateway[sn.Gateway], pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick})
+		byGateway[sn.Gateway] = append(byGateway[sn.Gateway], pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick, ownership: sn.Ownership})
 	}
 	type pickUpdate struct {
-		mac, name, pick string
+		mac, name, pick, ownership string
 	}
 	var updates []pickUpdate
 	for _, gw := range gwOrder {
@@ -422,6 +439,18 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+		id := ids[gw]
+		next := pickCheck{at: now, station: cfg.ResolvedStation}
+		for _, c := range candidates {
+			next.sensors = append(next.sensors, [3]string{c.mac, c.name, c.ownership})
+		}
+		prev, ok := a.pickChecks[id]
+		if ok && now >= prev.at && now-prev.at < pickCheckInterval &&
+			prev.station == next.station && slices.Equal(prev.sensors, next.sensors) {
+			checks[id] = prev
+			continue
+		}
+		checks[id] = next
 		settled, spare := true, false
 		for _, c := range candidates {
 			settled = settled && c.pick != pickUndecided
@@ -463,11 +492,12 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 		picks := guessPicks(candidates, station, now)
 		for _, c := range candidates {
 			if picks[c.mac] != c.pick {
-				updates = append(updates, pickUpdate{mac: c.mac, name: c.name, pick: picks[c.mac]})
+				updates = append(updates, pickUpdate{ownership: c.ownership, mac: c.mac, name: c.name, pick: picks[c.mac]})
 			}
 		}
 	}
 	if len(updates) == 0 {
+		a.pickChecks = checks
 		return false, nil
 	}
 	tx, err := a.BeginTx(ctx, nil)
@@ -478,14 +508,18 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 	q := a.WithTx(tx)
 	changed := false
 	for _, u := range updates {
-		// Skip a sensor that was renamed or hidden meanwhile.
-		n, err := q.SetPick(ctx, db.SetPickParams{Pick: u.pick, Mac: u.mac, Name: u.name})
+		// Skip a sensor that was renamed, moved, replaced or hidden meanwhile.
+		n, err := q.SetPick(ctx, db.SetPickParams{Ownership: u.ownership, Pick: u.pick, Mac: u.mac, Name: u.name})
 		if err != nil {
 			return false, err
 		}
 		changed = changed || n > 0
 	}
-	return changed, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	a.pickChecks = checks
+	return changed, nil
 }
 
 // updatePicks refreshes the picks where a failure must not fail the caller.
@@ -496,6 +530,14 @@ func (a *app) updatePicks(ctx context.Context) bool {
 		log.Printf("sensor picks: %v", err)
 	}
 	return changed
+}
+
+func (a *app) invalidatePickChecksForStation(stationID int64) {
+	a.pickMu.Lock()
+	defer a.pickMu.Unlock()
+	maps.DeleteFunc(a.pickChecks, func(_ int64, c pickCheck) bool {
+		return c.station.Valid && c.station.Int64 == stationID
+	})
 }
 
 // manualSensors validates the choices in an energy settings request for one gateway.

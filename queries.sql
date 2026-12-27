@@ -24,6 +24,12 @@ ON CONFLICT(mac) DO UPDATE SET
 -- name: Gateways :many
 SELECT id, mac, name, site, last_post, last_authorization FROM gateways ORDER BY id;
 
+-- name: PublicGateway :one
+SELECT g.* FROM gateways g
+WHERE (g.id=sqlc.arg(gateway_id) OR sqlc.arg(gateway_id)=0)
+  AND EXISTS (SELECT 1 FROM sensors s WHERE s.gateway=g.mac AND NOT s.hidden)
+ORDER BY g.id LIMIT 1;
+
 -- name: GatewayByID :one
 SELECT id, mac, name, site, last_post, last_authorization FROM gateways WHERE id=?;
 
@@ -45,6 +51,18 @@ UPDATE config SET site='' WHERE id=1;
 -- name: DeleteGateway :exec
 DELETE FROM gateways WHERE mac=?;
 
+-- name: DeleteGatewayReports :exec
+DELETE FROM analysis_reports WHERE analysis_reports.gateway=sqlc.arg(gateway) OR analysis_reports.id IN (
+    SELECT ars.report_id FROM analysis_report_sensors ars
+    JOIN sensors s ON s.mac=ars.mac WHERE s.gateway=sqlc.arg(gateway)
+);
+
+-- name: DeleteGatewayReadings :exec
+DELETE FROM readings WHERE mac IN (SELECT mac FROM sensors WHERE gateway=?);
+
+-- name: DeleteGatewaySensors :exec
+DELETE FROM sensors WHERE gateway=?;
+
 -- name: GatewaysWithEnergyData :many
 SELECT gateway FROM meter_imports
 UNION
@@ -54,6 +72,16 @@ SELECT gateway FROM energy_config WHERE enabled;
 
 -- name: EnsureGatewayEnergyConfig :exec
 INSERT OR IGNORE INTO energy_config(gateway) VALUES(?);
+
+-- name: AreaPriceSource :one
+SELECT price_source FROM price_feeds WHERE area=?;
+
+-- name: SetAreaPriceSource :execrows
+UPDATE price_feeds SET price_source=sqlc.arg(price_source)
+WHERE area=sqlc.arg(area) AND price_source!=sqlc.arg(price_source);
+
+-- name: EnabledPriceFeeds :many
+SELECT * FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled);
 
 -- name: AdoptEnergyConfig :exec
 UPDATE energy_config SET gateway=?1
@@ -99,6 +127,7 @@ ON CONFLICT(mac) DO NOTHING;
 -- Moving from one gateway to another clears any saved automatic pick.
 UPDATE sensors
 SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=sqlc.arg(gateway) THEN '' ELSE sensors.pick END,
+    ownership=CASE WHEN sensors.gateway!=sqlc.arg(gateway) THEN hex(randomblob(16)) ELSE sensors.ownership END,
     gateway=sqlc.arg(gateway),
     gateway_seen=sqlc.arg(now)
 WHERE sensors.mac=sqlc.arg(mac) AND (
@@ -170,7 +199,7 @@ SELECT s.mac, CAST(COALESCE(r.tag_id,s.mac) AS TEXT) AS tag_id,
 FROM sensors s JOIN readings r ON r.id=(
     SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1
 )
-WHERE NOT s.hidden;
+WHERE NOT s.hidden AND s.gateway IN (SELECT mac FROM gateways);
 
 -- name: InsertAnalysisReport :exec
 INSERT INTO analysis_reports(
@@ -196,9 +225,6 @@ DELETE FROM analysis_reports WHERE created_at < ?;
 -- name: PreviewPruneAnalysisReports :one
 SELECT count(*) FROM analysis_reports WHERE created_at < ?;
 
--- name: GetAnalysisReportByRequestID :one
-SELECT * FROM analysis_reports WHERE request_id = ?;
-
 -- name: VisibleAnalysisReportCount :one
 SELECT count(*) FROM analysis_reports r
 WHERE NOT r.invalidated
@@ -209,7 +235,7 @@ WHERE NOT r.invalidated
   );
 
 -- name: SetPick :execrows
-UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden;
+UPDATE sensors SET pick=? WHERE mac=? AND name=? AND ownership=? AND NOT hidden;
 
 -- name: EnergyConfig :one
 SELECT * FROM energy_config WHERE gateway = ?;
@@ -218,7 +244,7 @@ SELECT * FROM energy_config WHERE gateway = ?;
 SELECT * FROM energy_config ORDER BY gateway;
 
 -- name: SaveEnergyConfig :exec
-UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,

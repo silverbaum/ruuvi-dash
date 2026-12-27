@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { AlertTriangle, Plus, Trash2 } from '@lucide/svelte'
   import { api, dashboardFetch, localDate, type Schema } from './data'
 
@@ -9,23 +9,36 @@
     overview,
     gatewayId = null,
     dirty = $bindable(false),
+    scrollToTariff = $bindable(false),
     refresh,
     onNotice,
     onError,
-    onHasEnergyData,
   }: {
     overview: Schema['Overview']
     gatewayId?: number | null
     dirty?: boolean
+    scrollToTariff?: boolean
     refresh: () => Promise<void>
     onNotice: (msg: string) => void
     onError: (msg: string) => void
-    onHasEnergyData?: () => void
   } = $props()
 
+  type Config = Schema['EnergyConfig']
+
+  // Settings remounts this component per site. Only pairing the first gateway gives an instance its ID later.
+  let pinnedGateway: number | null = null
+  const currentGateway = () => (pinnedGateway ??= gatewayId)
+  let destroyed = false
+  let previewRequest: AbortController | undefined
+  onDestroy(() => {
+    destroyed = true
+    previewRequest?.abort()
+  })
+
   let data = $state<Schema['AdminEnergy'] | null>(null)
-  let cfg = $state<Schema['EnergyConfig'] | null>(null)
-  let busy = $state(false)
+  let cfg = $state<Config | null>(null)
+  let pending = $state(0)
+  let busy = $derived(pending > 0)
 
   // Meter import state
   let selectedFile = $state<File | null>(null)
@@ -52,9 +65,10 @@
     dirty = !!cfg && JSON.stringify(cfg) !== savedCfg
   })
 
-  function gwUrl(path: string, extra?: Record<string, string>, gw: number | null = gatewayId) {
+  function gwUrl(path: string, extra?: Record<string, string>) {
     const qs = new URLSearchParams(extra)
-    if (gw != null) qs.set('gateway', String(gw))
+    const gateway = currentGateway()
+    if (gateway != null) qs.set('gateway', String(gateway))
     const q = qs.toString()
     return q ? `${path}?${q}` : path
   }
@@ -75,28 +89,47 @@
   let displayedReport = $derived(fitResult?.ok ? fitResult : (data?.activeReport ?? null))
   let flaggedPoints = $derived((displayedReport?.dailyPoints ?? []).filter((p) => p.flagged))
 
+  async function fetchAdmin() {
+    try {
+      const res = await api<Schema['AdminEnergy']>(gwUrl('/api/admin/energy'))
+      return destroyed ? null : res
+    } catch (e) {
+      if (destroyed) return null
+      throw e
+    }
+  }
+
   let loadSeq = 0
-  async function loadEnergy(gw: number | null = gatewayId) {
+  function keepEdits(saved: Config, next: Config): Config {
+    const edits = Object.entries(cfg!).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(saved[key as keyof Config]),
+    )
+    return { ...next, ...Object.fromEntries(edits) }
+  }
+  async function loadEnergy(preserveDraft = false) {
+    if (destroyed) return
     const seq = ++loadSeq
     const [res, snap] = await Promise.all([
-      api<Schema['AdminEnergy']>(gwUrl('/api/admin/energy', undefined, gw)),
-      api<Schema['EnergySnapshot']>(gwUrl('/api/energy', undefined, gw)).catch(() => null),
+      fetchAdmin(),
+      api<Schema['EnergySnapshot']>(gwUrl('/api/energy')).catch(() => null),
     ])
-    if (seq !== loadSeq) return
+    if (!res || destroyed || seq !== loadSeq) return
+    const next = structuredClone(res.config)
+    const m = res.models.find((m) => m.active)
+    if (!next.manual_targets && m?.learnedHigh != null && m.learnedLow != null) {
+      next.occupied_temp_c = m.learnedHigh
+      next.unoccupied_temp_c = m.learnedLow
+    }
     data = res
     tips = snap?.tips ?? null
-    cfg = { ...res.config, planned_stays: res.config.planned_stays.map((stay) => ({ ...stay })) }
-    const m = res.models.find((m) => m.active)
-    if (!cfg.manual_targets && m?.learnedHigh != null && m.learnedLow != null) {
-      cfg.occupied_temp_c = m.learnedHigh
-      cfg.unoccupied_temp_c = m.learnedLow
-    }
-    savedCfg = JSON.stringify(cfg)
+    const saved = JSON.stringify(next)
+    cfg = preserveDraft && cfg ? keepEdits(JSON.parse(savedCfg), next) : next
+    savedCfg = saved
   }
 
   export function discard() {
     if (savedCfg) {
-      cfg = JSON.parse(savedCfg) as Schema['EnergyConfig']
+      cfg = JSON.parse(savedCfg) as Config
     }
     dirty = false
   }
@@ -122,17 +155,17 @@
     cfg!.indoor_sensors = (on ? [...rest, mac] : rest).sort()
   }
 
-  // Names, automatic picks and forgotten sensors change from the Sensors tab.
+  // Names, automatic picks and forgotten sensors change from the Sensors tab, the price source from any site.
   export async function refreshSensors() {
     if (!data) return
-    const gw = gatewayId
-    const res = await api<Schema['AdminEnergy']>(gwUrl('/api/admin/energy', undefined, gw))
-    if (gw !== gatewayId || !data) return
+    const res = await fetchAdmin()
+    if (!res) return
     const known = new Set(res.sensors.map((s) => s.mac))
     data.sensors = res.sensors
     data.sensorsChanged = res.sensorsChanged
     data.config.outdoor_sensor = res.config.outdoor_sensor
     data.config.indoor_sensors = res.config.indoor_sensors
+    data.config.price_source = res.config.price_source
     if (cfg) {
       if (cfg.outdoor_sensor && !known.has(cfg.outdoor_sensor)) {
         cfg.outdoor_sensor = res.config.outdoor_sensor
@@ -143,50 +176,40 @@
       }
     }
     if (savedCfg) {
-      const saved = JSON.parse(savedCfg) as Schema['EnergyConfig']
+      const saved = JSON.parse(savedCfg) as Config
+      if (cfg?.price_source === saved.price_source) cfg.price_source = res.config.price_source
+      saved.price_source = res.config.price_source
       saved.outdoor_sensor = res.config.outdoor_sensor
       saved.indoor_sensors = res.config.indoor_sensors
       savedCfg = JSON.stringify(saved)
     }
   }
 
-  let scrolledTariff = false
-  let energyLoadKey = $derived(overview.csrf ? String(gatewayId ?? 'default') : '')
-  $effect(() => {
-    const key = energyLoadKey
-    if (!key) return
-    const gw = untrack(() => gatewayId)
-    untrack(() => {
-      data = null
-      cfg = null
-      savedCfg = ''
-      tips = null
-      fitResult = null
-      preview = null
-      selectedFile = null
-      if (fileInput) fileInput.value = ''
-      void loadEnergy(gw)
-        .then(async () => {
-          if (!scrolledTariff && location.hash === '#tariff') {
-            scrolledTariff = true
-            await tick()
-            document.getElementById('tariff')?.scrollIntoView({ block: 'center' })
-          }
-        })
-        .catch((e) => onError((e as Error).message))
-    })
-  })
-
-  async function runWork(fn: () => Promise<void>) {
-    onError('')
-    onNotice('')
-    busy = true
+  onMount(async () => {
     try {
-      await fn()
+      await loadEnergy()
     } catch (e) {
       onError((e as Error).message)
+      return
+    }
+    if (destroyed || !scrollToTariff) return
+    scrollToTariff = false
+    await tick()
+    document.getElementById('tariff')?.scrollIntoView({ block: 'center' })
+  })
+
+  // The work returns the notice to show when it succeeds.
+  async function runWork(fn: () => Promise<string | undefined>) {
+    onError('')
+    onNotice('')
+    pending++
+    try {
+      const notice = await fn()
+      if (notice && !destroyed) onNotice(notice)
+    } catch (e) {
+      if (!destroyed) onError((e as Error).message)
     } finally {
-      busy = false
+      pending--
     }
   }
 
@@ -203,71 +226,91 @@
       unoccupied_temp_c: suggestion.learnedLow,
       manual_targets: suggestion.id !== activeModel?.id,
     }
-    await api(gwUrl('/api/admin/energy'), { ...data.config, ...targets }, overview.csrf)
+    const payload: Record<string, unknown> = { ...data.config, ...targets }
+    delete payload.price_source
+    await api(gwUrl('/api/admin/energy'), payload, overview.csrf)
+    if (destroyed) return
     Object.assign(cfg, targets)
     Object.assign(data.config, targets)
     savedCfg = JSON.stringify({ ...JSON.parse(savedCfg), ...targets })
     await refresh()
-    onNotice('Temperatures updated')
+    return 'Temperatures updated'
   }
 
   export async function saveConfig() {
     if (!cfg) return
-    const payload: Schema['EnergyConfig'] = {
+    const payload: Record<string, unknown> = {
       ...cfg,
       latitude: optionalNum(cfg.latitude),
       longitude: optionalNum(cfg.longitude),
       transfer_night_c: optionalNum(cfg.transfer_night_c),
       max_heat_kw: optionalNum(cfg.max_heat_kw),
     }
+    // Every site shares the price source, so an unchanged one must not undo a change made elsewhere.
+    if (cfg.price_source === (JSON.parse(savedCfg) as Config).price_source) delete payload.price_source
     await api(gwUrl('/api/admin/energy'), payload, overview.csrf)
     await loadEnergy()
   }
 
-  async function uploadMeter(dryRun: boolean) {
-    if (!selectedFile) return
+  async function uploadMeter(file: File, dryRun: boolean, signal?: AbortSignal) {
     const form = new FormData()
-    form.append('file', selectedFile)
+    form.append('file', file)
     const url = gwUrl('/api/admin/energy/import', dryRun ? { dry_run: '1' } : undefined)
     const res = await dashboardFetch(url, {
       method: 'POST',
       headers: { 'X-CSRF-Token': overview.csrf },
       body: form,
+      signal,
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
       throw new Error(err.message || 'Import failed')
     }
-    const result = (await res.json()) as Schema['MeterImportResult']
-    if (dryRun) {
-      preview = result
-    } else {
+    return (await res.json()) as Schema['MeterImportResult']
+  }
+
+  async function previewMeter() {
+    previewRequest?.abort()
+    preview = null
+    if (!selectedFile) return
+    const { signal } = (previewRequest = new AbortController())
+    try {
+      const result = await uploadMeter(selectedFile, true, signal)
+      if (!signal.aborted) preview = result
+    } catch (e) {
+      if (!signal.aborted) throw e
+    }
+    return undefined
+  }
+
+  async function importMeter() {
+    const file = selectedFile
+    if (!file) return
+    const result = await uploadMeter(file, false)
+    if (destroyed) return
+    if (selectedFile === file) {
       preview = null
       selectedFile = null
       if (fileInput) fileInput.value = ''
-      await Promise.all([loadEnergy(), refresh()])
-      onHasEnergyData?.()
-      onNotice(`Imported ${Math.round(result.totalKWh).toLocaleString()} kWh`)
     }
+    await Promise.all([loadEnergy(true), refresh()])
+    return `Imported ${Math.round(result.totalKWh).toLocaleString()} kWh`
   }
 
   async function runFit() {
     const res = await api<Schema['ModelFitResult']>(gwUrl('/api/admin/energy/fit'), {}, overview.csrf)
+    if (destroyed) return
     fitResult = res
-    await loadEnergy()
-    if (res.ok) {
-      onHasEnergyData?.()
-      onNotice('Model fitted. Select Use to switch to it.')
-    } else {
-      onNotice(res.message)
-    }
+    await loadEnergy(true)
+    return res.ok ? 'Model fitted. Select Use to switch to it.' : res.message
   }
 
   async function activateModel(id: number) {
     await api(gwUrl('/api/admin/energy/activate'), { id }, overview.csrf)
+    if (destroyed) return
     fitResult = null
-    await Promise.all([loadEnergy(), refresh()])
-    onNotice('Model in use')
+    await Promise.all([loadEnergy(true), refresh()])
+    return 'Model in use'
   }
 
   function modelFacts(m: Schema['EnergyModelSummary']) {
@@ -527,7 +570,7 @@
         VAT (%)<input type="number" step="0.1" min="0" max="50" required bind:value={cfg.vat_percent} />
       </label>
       <label>
-        Price source
+        Price source (all sites in {cfg.area})
         <select bind:value={cfg.price_source}>
           <option value="elering">Elering</option>
           <option value="porssisahko">porssisahko.net</option>
@@ -600,8 +643,7 @@
         accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onchange={(e) => {
           selectedFile = e.currentTarget.files?.[0] ?? null
-          preview = null
-          if (selectedFile) void runWork(() => uploadMeter(true))
+          void runWork(previewMeter)
         }}
       />
       {#if preview}
@@ -609,7 +651,7 @@
           type="button"
           class="primary"
           disabled={busy || preview.duplicateFile}
-          onclick={() => runWork(() => uploadMeter(false))}
+          onclick={() => runWork(importMeter)}
         >
           Import
         </button>

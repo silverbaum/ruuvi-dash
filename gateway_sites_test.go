@@ -249,11 +249,27 @@ func TestMigration016GatewaySites(t *testing.T) {
 
 		// Deleting GW-A must never shift GW-B's persistent ID (stays 2).
 		c, csrf := signIn(t, a)
+		legacy := "/api/analysis/reports?legacy=true"
+		call(t, a, "GET", legacy, "", 401, nil, "")
+		call(t, a, "GET", legacy+"&gateway=1", "", 400, c, "")
+		var archive struct{ Items []savedReportSummary }
+		check(t, json.Unmarshal(call(t, a, "GET", legacy, "", 200, c, "").Body.Bytes(), &archive))
+		if len(archive.Items) != 1 || archive.Items[0].ID != "r-mix" {
+			t.Fatalf("unexpected legacy reports: %+v", archive)
+		}
+		call(t, a, "GET", "/api/analysis/reports/r-mix", "", 200, c, "")
 		var adm struct{ Settings settings }
 		check(t, json.Unmarshal(call(t, a, "GET", "/api/admin", "", 200, c, "").Body.Bytes(), &adm))
 		adm.Settings.Gateways = []string{"GW-B"}
-		raw, _ := json.Marshal(adm.Settings)
-		call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+		call(t, a, "POST", "/api/admin/settings", settingsUpdate(t, a, adm.Settings), 200, c, csrf)
+		call(t, a, "GET", "/api/analysis/reports/r-a", "", 404, c, "")
+		call(t, a, "GET", "/api/analysis/reports/r-mix", "", 404, c, "")
+		call(t, a, "GET", "/api/analysis/reports/r-b", "", 200, c, "")
+		var remaining string
+		check(t, a.QueryRow("SELECT group_concat(id) FROM analysis_reports").Scan(&remaining))
+		if remaining != "r-b" {
+			t.Fatalf("reports remaining after removal: %s", remaining)
+		}
 		gwsAfter, err := a.Gateways(ctx)
 		check(t, err)
 		if len(gwsAfter) != 1 || gwsAfter[0].ID != 2 || gwsAfter[0].Mac != "GW-B" {
@@ -292,8 +308,7 @@ func TestMultiGatewayEnergyIsolationSecurityAndLifecycle(t *testing.T) {
 	}
 	saveAdmin := func() {
 		t.Helper()
-		raw, _ := json.Marshal(adm.Settings)
-		call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+		call(t, a, "POST", "/api/admin/settings", settingsUpdate(t, a, adm.Settings), 200, c, csrf)
 	}
 	loadAdmin()
 	adm.Settings.Gateways = []string{"GW1", "GW2", "GW3"}

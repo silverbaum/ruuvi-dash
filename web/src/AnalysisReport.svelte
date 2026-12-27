@@ -61,6 +61,7 @@
 
   async function saveLocally() {
     if (!csrf || saving) return
+    const report = insight
     saving = true
     saveMsg = ''
     try {
@@ -69,13 +70,14 @@
         { report: insight, snapshot: {} },
         csrf,
       )
+      if (insight !== report) return
       insight.id = res.id
       insight.saved = true
       insight.saveError = undefined
       saveMsg = ''
       onSaved?.(res.id)
     } catch (e) {
-      saveMsg = (e as Error).message
+      if (insight === report) saveMsg = (e as Error).message
     } finally {
       saving = false
     }

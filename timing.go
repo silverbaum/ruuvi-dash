@@ -208,6 +208,7 @@ func buildTiming(in timingInput) ([]energyPriceSlot, *timingAdvice) {
 		}
 		bd := computePriceBreakdown(q, p.EurMwh, in.Config)
 		slot := energyPriceSlot{
+			Source:    p.Source,
 			Start:     q,
 			End:       q + 900,
 			SpotInclC: bd.SpotInclC,

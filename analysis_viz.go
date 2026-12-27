@@ -120,6 +120,7 @@ func (a *app) visualizationHandler(w http.ResponseWriter, r *http.Request) error
 	}
 	isAdmin := a.session(r) != ""
 	var gwMac string
+	var report *analysisScope
 	gwOK := true
 	// Saved-report visualizations always require admin auth and report visibility check.
 	if req.ReportID != "" {
@@ -131,8 +132,21 @@ func (a *app) visualizationHandler(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		gwMac = rep.Scope.Gateway
-	}
-	if req.Gateway != nil || req.ReportID == "" {
+		if req.Gateway != nil {
+			gw, err := a.resolveGatewayID(r.Context(), req.Gateway, isAdmin)
+			if err != nil {
+				return err
+			}
+			if gw.mac != gwMac {
+				return problem{404, "Analysis report not found"}
+			}
+		}
+		// Readings outside the report may come from another site if a sensor has moved.
+		if !rep.Scope.covers(req.Start, req.End) {
+			return outsideReport
+		}
+		report = &rep.Scope
+	} else {
 		gw, err := a.resolveGatewayID(r.Context(), req.Gateway, isAdmin)
 		if err != nil {
 			return err
@@ -166,14 +180,17 @@ func (a *app) visualizationHandler(w http.ResponseWriter, r *http.Request) error
 	if req.Start < 0 || req.End <= req.Start || req.End-req.Start > 366*86400 {
 		return problem{400, "Choose a range up to 366 days"}
 	}
-	res, err := a.computeVisualization(r.Context(), req, gwMac, gwOK, tzName, zone, isAdmin)
+	res, err := a.computeVisualization(r.Context(), req, report, gwMac, gwOK, tzName, zone, isAdmin)
 	if err != nil {
 		return err
 	}
 	return respond(w, res)
 }
 
-func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac string, gwOK bool, tzName string, zone *time.Location, isAdmin bool) (vizResponse, error) {
+var outsideReport = problem{400, "Choose a range within the report"}
+
+// computeVisualization reads nothing outside the saved report when one is given.
+func (s *store) computeVisualization(ctx context.Context, req vizRequest, report *analysisScope, gwMac string, gwOK bool, tzName string, zone *time.Location, isAdmin bool) (vizResponse, error) {
 	tx, err := s.beginReadSnapshot(ctx)
 	if err != nil {
 		return vizResponse{}, err
@@ -197,6 +214,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac 
 		BaselineMode: req.CompareMode,
 		AsOf:         max(req.End, time.Now().Unix()),
 		Gateway:      gwMac,
+		ReportID:     req.ReportID,
 	}
 	if sc.BaselineMode == "" {
 		sc.BaselineMode = "previous"
@@ -227,6 +245,16 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac 
 		}
 	}
 
+	var earliest int64
+	if report != nil {
+		earliest = report.earliestStart()
+		outside := func(sp analysisSpan) bool { return !report.covers(sp.Start, sp.End) }
+		if req.CompareMode != "" && slices.ContainsFunc(sc.Baseline, outside) {
+			return vizResponse{}, outsideReport
+		}
+		sc.Baseline = slices.DeleteFunc(sc.Baseline, outside)
+	}
+
 	// For baseline_band, ensure we fetch enough historical days (up to 14 prior days) for percentile bands.
 	fetchStart := sc.earliestStart()
 	if req.Type == "baseline_band" {
@@ -236,7 +264,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac 
 			histLookback = min(int64(90*86400), dur*5)
 		}
 		if req.Start-histLookback < fetchStart {
-			fetchStart = max(int64(0), req.Start-histLookback)
+			fetchStart = max(earliest, req.Start-histLookback)
 		}
 	}
 
@@ -268,7 +296,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac 
 			placeholders = append(placeholders, "?")
 			args = append(args, sn.Mac)
 		}
-		args = append(args, fetchStart-limit, sc.latestEnd())
+		args = append(args, max(earliest-1, fetchStart-limit), sc.latestEnd())
 		query := `SELECT mac, measured, temperature, humidity, pressure, accel_x, accel_y, accel_z
  FROM readings WHERE mac IN (` + strings.Join(placeholders, ",") + `) AND measured > ? AND measured <= ?
  ORDER BY mac, measured, id`
@@ -340,7 +368,7 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, gwMac 
 	case "timeseries":
 		resp.Data = vizTimeseries(refs, readingsByMAC, sc, req.Metric, limit)
 	case "baseline_band":
-		resp.Data, resp.Note = vizBaselineBand(refs, readingsByMAC, sc, req.Metric, limit, zone)
+		resp.Data, resp.Note = vizBaselineBand(refs, readingsByMAC, sc, earliest, req.Metric, limit, zone)
 	case "daily_heatmap":
 		resp.Data, resp.Mode = vizDailyHeatmap(refs, readingsByMAC, sc, req.Metric, req.Mode, limit, zone, isAdmin)
 	case "difference":
@@ -471,7 +499,7 @@ func vizTimeseries(refs []sensorRef, readingsByMAC map[string][]observation, sc 
 }
 
 // 2. Historical baseline bands (percentile bands or fallback comparison lines)
-func vizBaselineBand(refs []sensorRef, readingsByMAC map[string][]observation, sc analysisScope, metric string, limit int64, zone *time.Location) (map[string]any, string) {
+func vizBaselineBand(refs []sensorRef, readingsByMAC map[string][]observation, sc analysisScope, earliest int64, metric string, limit int64, zone *time.Location) (map[string]any, string) {
 	if len(refs) == 0 {
 		return map[string]any{"mode": "none"}, "No sensor selected."
 	}
@@ -530,7 +558,7 @@ func vizBaselineBand(refs []sensorRef, readingsByMAC map[string][]observation, s
 	for p := 1; p <= maxHist; p++ {
 		pStart := sc.Start - int64(p)*periodShift
 		pEnd := sc.End - int64(p)*periodShift
-		if pStart < 0 {
+		if pStart < earliest {
 			break
 		}
 		segs := buildSegments(obs, pStart, pEnd, sc.End, limit)

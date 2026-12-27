@@ -1009,6 +1009,9 @@ func (a *app) adminEnergyImportHandler(w http.ResponseWriter, r *http.Request) e
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
+	if err := gw.requireCurrent(ctx, q); err != nil {
+		return err
+	}
 	// Another import may have committed since the preview above.
 	if _, err := checkMeterOverlaps(ctx, q, gw.mac, parsed); err != nil {
 		return err

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Topias Silfverhuth
 // SPDX-License-Identifier: MIT
 
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { preview, nowSeconds, type Schema } from '../src/data.ts'
 import { demoTracks } from '../src/explore.ts'
 
@@ -11,13 +11,13 @@ test('Phase 2 & 3 interactive analysis, visualizations, Explore navigation, and 
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   const overview: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: true,
     enabled: true,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: 'csrf-token',
     now,
   }
@@ -353,13 +353,13 @@ test('Analysis page and nav link are hidden from logged-out visitors', async ({ 
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   const overview: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: true,
     enabled: true,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: '',
     now,
   }
@@ -383,18 +383,18 @@ test('Analysis page and nav link are hidden from logged-out visitors', async ({ 
   await expect(page.getByRole('tab', { name: 'Charts' })).toHaveCount(0)
 })
 
-test('Settings sensor editor stays collapsed by default and saves sensor metadata', async ({ page }) => {
+async function settingsFixture(page: Page) {
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   let savedPayload: { sensors?: Schema['SensorConfig'][] } = {}
   const overview: Schema['Overview'] = {
-    sensors: sample.sensors.slice(0, 1),
+    sensors: sample.sensors.slice(0, 1).map((s) => ({ ...s, gateway: 1 })),
     ai: true,
     enabled: true,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: 'csrf-token',
     now,
   }
@@ -462,6 +462,11 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
     return route.fulfill({ json: { ok: true } })
   })
 
+  return { mac, saved: () => savedPayload }
+}
+
+test('Settings sensor editor stays collapsed by default and saves sensor metadata', async ({ page }) => {
+  const { mac, saved } = await settingsFixture(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/settings')
   const edit = page.getByRole('button', { name: 'Edit ' + mac })
@@ -480,11 +485,57 @@ test('Settings sensor editor stays collapsed by default and saves sensor metadat
   await expect(editor).toHaveCount(0)
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  const savedSensor = savedPayload.sensors![0]
+  const savedSensor = saved().sensors![0]
   expect(savedSensor.description).toBe('Upstairs north-facing bedroom.')
   expect(savedSensor.temp_min).toBe(18)
   expect(savedSensor.temp_max).toBe(23)
   expect(savedSensor.humidity_min).toBeNull()
   expect(savedSensor.humidity_max).toBe(60)
   expect(savedSensor.movement_expected).toBe(false)
+})
+
+test('mixed reports open in Settings without selecting a site or starting an analysis', async ({
+  page,
+}) => {
+  await settingsFixture(page)
+  const now = nowSeconds()
+  const requests: string[] = []
+  page.on('request', (req) => {
+    const url = new URL(req.url())
+    if (url.pathname === '/analyze' || url.pathname.startsWith('/api/analysis/'))
+      requests.push(url.pathname + url.search)
+  })
+  await page.route('**/api/analysis/reports?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: 'old', question: 'Two sites last winter', createdAt: now }],
+        total: 1,
+        offset: 0,
+        limit: 10,
+      },
+    }),
+  )
+  await page.route('**/api/analysis/reports/old', (route) =>
+    route.fulfill({
+      json: {
+        id: 'old',
+        analysis: 'Home and Cabin both cooled overnight.',
+        saved: true,
+        findings: [],
+        asOf: now,
+        quality: 'Good',
+      },
+    }),
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/settings')
+  await page.getByRole('tab', { name: 'Data', exact: true }).click()
+  await page.getByText('Legacy reports', { exact: true }).click()
+  await page.getByRole('button', { name: /Two sites last winter/ }).click()
+  await expect(page.getByText('Home and Cabin both cooled overnight.')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  expect(requests).toEqual([
+    '/api/analysis/reports?legacy=true&limit=10&offset=0',
+    '/api/analysis/reports/old',
+  ])
 })

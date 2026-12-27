@@ -74,8 +74,8 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 	cfg.RecordIntervalSeconds = 60
 	cfg.Retention = 55
 	cfg.Stale = 123
-	cfg.Gateways = []string{"second", "new"}
-	cfg.Site = "Test site"
+	cfg.Gateways = append(cfg.Gateways, "second", "new")
+	cfg.GatewaySites[cfg.Gateways[0]] = "Test site"
 	cfg.Model = "model-x"
 	cfg.Effort = "medium"
 	raw, err := json.Marshal(cfg)
@@ -92,11 +92,11 @@ func TestPersistentSettingsSessionAndBackup(t *testing.T) {
 		check(t, err)
 		gateways, err := b.Gateways(t.Context())
 		check(t, err)
-		if len(gateways) != 2 || gateways[0].Mac != "NEW" || gateways[1].Mac != "SECOND" ||
-			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.InactiveDays != 30 || config.HideInactive || config.Site != "Test site" || config.Model != "model-x" || config.Effort != "medium" {
+		if len(gateways) != 3 || gateways[1].Mac != "NEW" || gateways[2].Mac != "SECOND" ||
+			config.RecordIntervalSeconds != 60 || config.Retention != 55 || config.Stale != 123 || config.InactiveDays != 30 || config.HideInactive || config.Site != "" || gateways[0].Site != "Test site" || config.Model != "model-x" || config.Effort != "medium" {
 			t.Fatal("missing saved settings", gateways, config)
 		}
-		post(t, b, string(data), 403)
+		post(t, b, sample(1700000002, 20), 403)
 		post(t, b, strings.Replace(sample(1700000002, 20), "GW", "new", 1), 200)
 		post(t, b, strings.Replace(sample(1700000003, 21), "GW", "SECOND", 1), 200)
 		sensors, err := b.list(t.Context(), false)
@@ -132,9 +132,7 @@ func TestAdminWriteRollsBack(t *testing.T) {
 	unknown := cfg.Sensors[0]
 	unknown.Mac = "unknown"
 	cfg.Sensors = append(cfg.Sensors, unknown)
-	raw, err := json.Marshal(cfg)
-	check(t, err)
-	call(t, a, "POST", "/api/admin/settings", string(raw), 400, c, csrf)
+	call(t, a, "POST", "/api/admin/settings", settingsUpdate(t, a, cfg), 400, c, csrf)
 	policy, err := a.Recording(t.Context())
 	check(t, err)
 	gateways, err := a.Gateways(t.Context())
@@ -187,9 +185,7 @@ func TestAdminGatewaysPreserveStatusAndValidation(t *testing.T) {
 	}
 	// Clearing all gateways re-enables automatic pairing.
 	cfg.Gateways = []string{}
-	raw, err = json.Marshal(cfg)
-	check(t, err)
-	call(t, a, "POST", "/api/admin/settings", string(raw), 200, c, csrf)
+	call(t, a, "POST", "/api/admin/settings", settingsUpdate(t, a, cfg), 200, c, csrf)
 	post(t, a, strings.Replace(sample(101, 21), "GW", "fresh", 1), 200)
 	after, err := a.Gateways(t.Context())
 	check(t, err)

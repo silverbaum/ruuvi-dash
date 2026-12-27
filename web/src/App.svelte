@@ -55,10 +55,14 @@
   let focus = $state('')
   let deepLink = $state<ExploreDeepLink | null>(null)
   let analyzeDraft = $state<AnalyzeDraft | null>(null)
+  let siteKey = $state(Symbol())
   let overviewInsight = $state<Schema['Insight'] | undefined>(undefined)
   let overviewAnalysisOpen = $state(false)
   let studioReport = $state<Schema['Insight'] | undefined>(undefined)
   let studioReportExpired = $state(false)
+  let studioReportVersion = $state(0)
+  let studioRunning = $state(false)
+  let studioError = $state('')
   let dark = $state(true)
   let collapsed = $state(false)
   let connected = $state(false)
@@ -82,19 +86,30 @@
   let settingsTab = $state<SettingsTab>(location.hash === '#tariff' ? 'energy' : 'sensors')
   let settingsDirty = $state(false)
   let settingsRef = $state<ReturnType<typeof Settings>>()
+  let settingsBusy = $derived(page === 3 && settingsRef?.isBusy())
   let adminGateways = $state<Schema['GatewayStatus'][]>([])
   let storedGateway = $state<number | null>(null)
 
   let availableGateways = $derived.by(() => {
     if (demo) return []
+    const visible = overview?.gateways ?? []
+    const configured = (signedIn && overview?.configuredGateways) || visible
+    if (page === 2) return configured
+    // A finding opened from an empty site keeps that site selected.
+    if (page === 1 && deepLink) {
+      return configured.filter((g) => g.id === storedGateway || visible.some((v) => v.id === g.id))
+    }
     if (page === 3 && signedIn && adminGateways.length) {
       return adminGateways.map((g) => ({ id: g.id, name: g.name }))
     }
-    return overview?.gateways ?? []
+    return visible
   })
   let switcherGateways = $derived(availableGateways.length > 1 ? availableGateways : [])
   let activeGateway = $derived(
-    availableGateways.find((g) => g.id === storedGateway) ?? availableGateways[0] ?? null,
+    availableGateways.find((g) => g.id === storedGateway) ??
+      availableGateways.find((g) => g.id === overview?.gateways[0]?.id) ??
+      availableGateways[0] ??
+      null,
   )
   let activeGatewayId = $derived(activeGateway?.id ?? null)
   let showSiteSwitcher = $derived(
@@ -105,14 +120,19 @@
         (page === 2 && signedIn) ||
         (page === 3 && signedIn && (settingsTab === 'sensors' || settingsTab === 'energy'))),
   )
-  let multiSite = $derived(!demo && (overview?.gateways.length ?? 0) > 1 && activeGatewayId != null)
   let siteAllSensors = $derived(
-    multiSite ? allSensors.filter((s) => s.gateway === activeGatewayId) : allSensors,
+    demo ? allSensors : allSensors.filter((s) => s.gateway === activeGatewayId),
   )
-  let siteShown = $derived(multiSite ? shown.filter((s) => s.gateway === activeGatewayId) : shown)
+  // A finding can refer to a sensor that has since moved to another site.
+  let exploreSensors = $derived(
+    deepLink
+      ? allSensors.filter((s) => siteAllSensors.includes(s) || deepLink!.sensors.includes(s.mac))
+      : siteAllSensors,
+  )
+  let siteShown = $derived(demo ? shown : shown.filter((s) => s.gateway === activeGatewayId))
   let available = $state.raw<Set<string>>(new Set())
-  let sensors = $derived(page === 1 ? siteAllSensors : siteShown)
-  let directory = $derived(page === 1 ? siteAllSensors.filter((s) => available.has(s.mac)) : siteShown)
+  let sensors = $derived(page === 1 ? exploreSensors : siteShown)
+  let directory = $derived(page === 1 ? exploreSensors.filter((s) => available.has(s.mac)) : siteShown)
   let sessionChannel: BroadcastChannel | undefined
   let resetting = false
   function resetSession() {
@@ -121,12 +141,7 @@
     overview = undefined
     energy = null
     adminGateways = []
-    overviewInsight = undefined
-    overviewAnalysisOpen = false
-    studioReport = undefined
-    studioReportExpired = false
-    analyzeDraft = null
-    deepLink = null
+    clearSiteState()
     location.reload()
   }
   function onLogout() {
@@ -134,6 +149,7 @@
     resetSession()
   }
   function selectGateway(id: number): boolean {
+    if (settingsBusy) return false
     if (id === activeGatewayId) return true
     if (page === 3 && settingsDirty) {
       if (!window.confirm('Discard unsaved changes?')) return false
@@ -143,14 +159,19 @@
     try {
       localStorage.setItem('ruuvi-gateway', String(id))
     } catch {}
+    return true
+  }
+  function clearSiteState() {
+    siteKey = Symbol()
     overviewInsight = undefined
     overviewAnalysisOpen = false
     studioReport = undefined
     studioReportExpired = false
+    studioRunning = false
+    studioError = ''
     analyzeDraft = null
     deepLink = null
     focus = ''
-    return true
   }
   function switchSiteTab(event: KeyboardEvent) {
     const last = switcherGateways.length - 1
@@ -182,6 +203,7 @@
     window.scrollTo(0, 0)
   }
   function openFindingInExplore(target: ExploreDeepLink) {
+    storedGateway = activeGatewayId
     focus = ''
     deepLink = target
     page = 1
@@ -198,6 +220,8 @@
   }
   function startAnalyzeFromExplore(d: AnalyzeDraft) {
     if (!signedIn) return
+    // History can also select empty sites. Keep the one the range came from.
+    storedGateway = activeGatewayId
     analyzeDraft = d
     go(2)
   }
@@ -242,6 +266,12 @@
     })
     return queued
   }
+  let previousSite: number | null | undefined
+  $effect.pre(() => {
+    const site = activeGatewayId
+    if (previousSite !== undefined && previousSite !== site) clearSiteState()
+    previousSite = site
+  })
   let lastOverviewEnergyGw: number | null | undefined = undefined
   $effect(() => {
     const ov = overview
@@ -443,6 +473,7 @@
               type="button"
               role="tab"
               id={'gateway-' + g.id}
+              disabled={settingsBusy}
               tabindex={g.id === activeGatewayId ? 0 : -1}
               aria-selected={g.id === activeGatewayId}
               onclick={() => selectGateway(g.id)}
@@ -475,6 +506,7 @@
       {#if overview}
         {#if signedIn}
           <AnalysisPage
+            {siteKey}
             {overview}
             sensors={siteAllSensors}
             gatewayId={activeGatewayId}
@@ -483,6 +515,9 @@
             bind:draft={analyzeDraft}
             bind:activeReport={studioReport}
             bind:activeReportExpired={studioReportExpired}
+            bind:reportVersion={studioReportVersion}
+            bind:running={studioRunning}
+            bind:runError={studioError}
             onViewExplore={openFindingInExplore}
             onGoSettings={() => go(3)}
           />
@@ -520,7 +555,8 @@
           {/if}
         </div>
         {#if !page && overview?.enabled && overview.ai && !demo}<Analysis
-            csrf={overview.csrf}
+            {siteKey}
+            csrf={overview?.csrf ?? ''}
             gatewayId={activeGatewayId}
             bind:insight={overviewInsight}
             bind:open={overviewAnalysisOpen}
@@ -574,7 +610,7 @@
             {/if}
             <Chart
               {sparks}
-              sensors={page === 1 ? siteAllSensors : sensors}
+              {sensors}
               bind:available
               {focus}
               {demo}
@@ -582,7 +618,7 @@
               explore={page === 1}
               expand={() => go(1)}
               deepLink={page === 1 ? deepLink : null}
-              canAnalyze={signedIn}
+              canAnalyze={signedIn && exploreSensors.length === siteAllSensors.length}
               onAnalyzeRange={startAnalyzeFromExplore}
             />
             {#if !page}

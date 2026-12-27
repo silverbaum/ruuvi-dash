@@ -716,6 +716,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Only unassigned reports from before site scoping. Omit gateway. */
+                    legacy?: boolean;
                     gateway?: number;
                 };
                 header?: never;
@@ -1474,8 +1476,12 @@ export interface components {
             hidden: boolean;
             latest: components["schemas"]["Point"] | null;
             pinned: boolean;
-            /** @description ID of the gateway in the overview, or 0 when unknown. */
+            /** @description ID of a visible gateway listed in the overview. */
             gateway: number;
+        };
+        OverviewGateway: {
+            id: number;
+            name: string;
         };
         Overview: {
             sensors: components["schemas"]["Sensor"][];
@@ -1489,10 +1495,9 @@ export interface components {
             /** @description Leave inactive sensors out of Overview unless they are pinned. */
             hide_inactive: boolean;
             /** @description Gateways with visible sensors. Addresses are left out. */
-            gateways: {
-                id: number;
-                name: string;
-            }[];
+            gateways: components["schemas"]["OverviewGateway"][];
+            /** @description All sites for signed-in History access. Omitted when identical to gateways or signed out. */
+            configuredGateways?: components["schemas"]["OverviewGateway"][];
         };
         GatewayStatus: {
             id: number;
@@ -1504,7 +1509,10 @@ export interface components {
             hasEnergyData: boolean;
         };
         Settings: {
+            /** @description Every gateway address to keep. When saving, a missing or null list is rejected with 400. An empty list removes every gateway. */
             gateways: string[];
+            /** @description Gateway IDs from the last GET /api/admin in ascending order. Required when the update removes a gateway. A removal without it, or a list that no longer matches, is rejected with 409 and changes nothing. */
+            expected_gateway_ids?: number[];
             /** @description Names by gateway address. When saving, missing addresses keep their name. */
             gateway_names: {
                 [key: string]: string;
@@ -1605,6 +1613,7 @@ export interface components {
             period: number;
         };
         AnalysisScope: {
+            gatewayId?: number;
             start: number;
             end: number;
             windowKey: string;
@@ -1618,6 +1627,8 @@ export interface components {
             asOf: number;
         };
         SensorRef: {
+            /** @description Opaque sensor assignment identifier for saving an analysis. */
+            ownership?: string;
             id: string;
             mac: string;
             name: string;
@@ -1890,7 +1901,10 @@ export interface components {
             public_visible: boolean;
             /** @enum {string} */
             area: "FI";
-            /** @enum {string} */
+            /**
+             * @description Preferred spot price feed shared by every gateway in this bidding area. Omitting the field in a request keeps the saved choice.
+             * @enum {string}
+             */
             price_source: "elering" | "porssisahko";
             /** @enum {string} */
             forecast_source: "" | "fmi";
@@ -1917,6 +1931,7 @@ export interface components {
             indoor_sensors: string[] | null;
         };
         EnergyPriceSlot: {
+            source: string;
             start: number;
             end: number;
             spotInclC: number;
@@ -2051,6 +2066,7 @@ export interface components {
             now: number;
             timezone: string;
             area: string;
+            /** @description Preferred feed shared by sites in this area. Each price slot records its actual source. */
             priceSource: string;
             forecastSource: string;
             priceFeedError: string;

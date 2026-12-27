@@ -554,7 +554,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 	}
 
 	a.energyMu.Lock()
-	priceErr := a.energy.lastPriceErr
+	priceErr := a.energy.prices[cfg.Area].lastError
 	gwState := a.energy.gatewayState(cfg.Gateway)
 	forecastErr := gwState.lastForecastErr
 	obsErr := gwState.observationError
@@ -894,6 +894,10 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		TauCheck:         tauChk,
 	})
 
+	priceSource, err := a.AreaPriceSource(ctx, cfg.Area)
+	if err != nil {
+		return energySnapshot{}, err
+	}
 	return energySnapshot{
 		Outlook: outlook, Tips: tips, SpotOnly: cfg.MarginC == 0 && cfg.TransferDayC == 0 && cfg.TransferNightC.Float64 == 0 && cfg.TaxC == 0,
 		Enabled:          true,
@@ -902,7 +906,7 @@ func (a *app) buildEnergySnapshot(ctx context.Context, cfg db.EnergyConfig, now 
 		Now:              now,
 		Timezone:         "Europe/Helsinki",
 		Area:             cfg.Area,
-		PriceSource:      cfg.PriceSource,
+		PriceSource:      priceSource,
 		ForecastSource:   cfg.ForecastSource,
 		PriceFeedError:   priceErr,
 		ForecastError:    forecastErr,
@@ -2798,7 +2802,17 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 	result.TauCheck = meteredCooldown(result.offsets.apply(hours, false), *cand, opts)
 	offsets, _ := json.Marshal(stationCalibration{cfg.ResolvedStation.Int64, result.offsets})
 	cooldown, _ := json.Marshal(result.TauCheck)
-	id, err := a.InsertEnergyModel(ctx, db.InsertEnergyModelParams{
+	created := a.now().Unix()
+	tx, err := a.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := a.WithTx(tx)
+	if err := gw.requireCurrent(ctx, q); err != nil {
+		return err
+	}
+	id, err := q.InsertEnergyModel(ctx, db.InsertEnergyModelParams{
 		Gateway:        gw.mac,
 		StationOffsets: string(offsets), Cooldown: string(cooldown),
 		Sensors:            sensorSet{strings.Join(outdoorMACs, ""), indoorMACs}.key(),
@@ -2808,7 +2822,7 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 		WeeklyBandPct:      ptrNullFloat(cand.WeeklyBandPct),
 		LearnedLow:         ptrNullFloat(cand.LearnedLow),
 		LearnedHigh:        ptrNullFloat(cand.LearnedHigh),
-		Created:            a.now().Unix(),
+		Created:            created,
 		Kind:               "fit",
 		FittedFrom:         ptrNullInt(cand.FittedFrom),
 		FittedTo:           ptrNullInt(cand.FittedTo),
@@ -2830,7 +2844,10 @@ func (a *app) adminEnergyFitHandler(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
 	cand.ID = id
-	cand.Created = a.now().Unix()
+	cand.Created = created
 	return respond(w, result)
 }

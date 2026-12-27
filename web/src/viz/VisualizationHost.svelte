@@ -89,6 +89,7 @@
     const reqHEnd = highlightEnd
     const reqReportId = reportId
     const reqGateway = gatewayId
+    response = null
 
     if (!reqStart || !reqEnd || reqEnd <= reqStart) return
     const controller = new AbortController()

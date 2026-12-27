@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"math"
@@ -553,6 +554,26 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
+func cleanRequestID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if len(id) > 64 {
+		return "", problem{400, "Invalid request identifier"}
+	}
+	return id, nil
+}
+
+func (a *app) scopeToGateway(ctx context.Context, scope *analysisScope, id *int64, isAdmin bool) error {
+	resolved, err := a.resolveGatewayID(ctx, id, isAdmin)
+	if err != nil {
+		return err
+	}
+	if !resolved.ok || resolved.id == 0 {
+		return problem{400, "No visible sensors available for analysis"}
+	}
+	scope.Gateway, scope.GatewayID, scope.Site = resolved.mac, resolved.id, resolved.site
+	return nil
+}
+
 func (a *app) authenticateAnalyze(w http.ResponseWriter, r *http.Request) (analyzeRequestParams, bool, error) {
 	isAdmin := a.validCSRF(r)
 	params, err := parseAnalyzeRequest(w, r)
@@ -578,15 +599,9 @@ func (a *app) analyzePreview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	gw, err := a.resolveGatewayID(r.Context(), params.Gateway, isAdmin)
-	if err != nil {
+	if err := a.scopeToGateway(r.Context(), &scope, params.Gateway, isAdmin); err != nil {
 		return err
 	}
-	if !gw.ok {
-		return problem{400, "No visible sensors available for analysis"}
-	}
-	scope.Gateway = gw.mac
-	scope.Site = gw.site
 	cfg, err := a.Settings(r.Context())
 	if err != nil {
 		return err
@@ -635,22 +650,20 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	gw, err := a.resolveGatewayID(r.Context(), params.Gateway, isAdmin)
+	if err := a.scopeToGateway(r.Context(), &scope, params.Gateway, isAdmin); err != nil {
+		return err
+	}
+	reqID, err := cleanRequestID(params.RequestID)
 	if err != nil {
 		return err
 	}
-	if !gw.ok {
-		return problem{400, "No visible sensors available for analysis"}
-	}
-	scope.Gateway = gw.mac
-	scope.Site = gw.site
-	reqID := strings.TrimSpace(params.RequestID)
-	if len(reqID) > 64 {
-		return problem{400, "Invalid request identifier"}
-	}
 	// Recover completed report if the client retries the same request_id.
 	if reqID != "" && isAdmin {
-		if existing, ok, err := a.findVisibleReportByRequestID(r.Context(), reqID); err == nil && ok {
+		existing, ok, err := findReportByRequestID(r.Context(), a.DB, reqID, scope)
+		if err != nil {
+			return err
+		}
+		if ok {
 			return respond(w, existing)
 		}
 	}
@@ -667,7 +680,11 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 
 	// Re-check request_id after acquiring the lock in case a concurrent duplicate just finished.
 	if isAdmin {
-		if existing, ok, err := a.findVisibleReportByRequestID(r.Context(), reqID); err == nil && ok {
+		existing, ok, err := findReportByRequestID(r.Context(), a.DB, reqID, scope)
+		if err != nil {
+			return err
+		}
+		if ok {
 			return respond(w, existing)
 		}
 	}
@@ -687,16 +704,14 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// Recheck visibility immediately before returning or saving so a sensor hidden
-	// or forgotten while OpenAI was running can never leak.
+	// Recheck the source immediately before returning or saving so a sensor hidden,
+	// moved or forgotten while OpenAI was running can never leak.
+	if err := a.checkReportSource(r.Context(), rep); err != nil {
+		return err
+	}
 	visibleNow, err := a.visibleSensorMACs(r.Context())
 	if err != nil {
 		return err
-	}
-	for _, sr := range rep.sensors {
-		if !visibleNow[sr.Mac] {
-			return problem{409, "A sensor in this analysis was hidden or removed during generation"}
-		}
 	}
 
 	resolved := resolveFindings(raw, rep, visibleNow)
@@ -734,6 +749,9 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 	if shouldSave {
 		rep.snapshot.Evidence = response.Evidence
 		id, saveErr := a.saveAnalysisReport(r.Context(), response, rep.snapshot)
+		if conflict := (problem{}); errors.As(saveErr, &conflict) {
+			return conflict
+		}
 		if saveErr != nil {
 			log.Printf("save analysis report failed: %v", saveErr)
 			response.Saved = false

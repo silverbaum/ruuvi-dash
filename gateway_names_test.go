@@ -84,9 +84,7 @@ func TestGatewayNames(t *testing.T) {
 	}
 	save := func(status int) {
 		t.Helper()
-		raw, err := json.Marshal(admin.Settings)
-		check(t, err)
-		call(t, a, "POST", "/api/admin/settings", string(raw), status, c, csrf)
+		call(t, a, "POST", "/api/admin/settings", settingsUpdate(t, a, admin.Settings), status, c, csrf)
 	}
 	load()
 	if len(admin.Activity) != 2 || admin.Activity[0].Gateway != "11:22" || admin.Activity[1].Gateway != "33:44" {
@@ -148,8 +146,8 @@ func TestGatewayNames(t *testing.T) {
 	if len(ov.Gateways) != 1 || ov.Gateways[0].ID != 1 || ov.Gateways[0].Name != "" {
 		t.Fatalf("unexpected overview gateways: %+v", ov.Gateways)
 	}
-	if len(ov.Sensors) != 2 || ov.Sensors[0].Gateway != 1 || ov.Sensors[1].Gateway != 0 {
-		t.Fatalf("removed gateway should yield sensor gateway 0: %+v", ov.Sensors)
+	if len(ov.Sensors) != 1 || ov.Sensors[0].Gateway != 1 {
+		t.Fatalf("removed gateway should have no public sensors: %+v", ov.Sensors)
 	}
 }
 
