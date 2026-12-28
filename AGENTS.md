@@ -1,6 +1,6 @@
-# Ruuvi Dash v2
+# Ruuvi Dash
 
-Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the durable source of truth. This worktree targets v2. Keep the gateway's decoded tag contract and POST /request path compatible.
+Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the durable source of truth. Keep the gateway's decoded tag contract and POST /request path compatible.
 
 ## Workflow
 
@@ -24,7 +24,7 @@ Go serves a Svelte 5 and TypeScript dashboard from one executable. SQLite is the
 
 - Validate the entire packet. Pair the first valid gateway when none are configured and commit the batch atomically before HTTP success or SSE notification. Reject gateways not on the allowed list. Treat a null timestamp as a new arrival. Deduplicate stamped readings by sensor and measurement time. A sensor belongs to the gateway that reports it and moves only when that gateway has gone quiet about it. Public responses carry gateway names and numbers, never addresses. Preserve late arrivals without moving the latest reading backwards. Convert Pa to kPa once.
 - Preserve the Flask success response for POST /request in testdata/gateway-response.json. Keep hidden tags out of the response. Gateway Authorization is opt-in and independent of admin sessions. Never log or persist the received credential.
-- Use parameterized SQL and allowlist dynamic metrics. Never point v2 at the legacy database. Avoid in-memory state that determines durable behavior. SSE clients re-fetch committed snapshots after reconnect.
+- Use parameterized SQL and allowlist dynamic metrics. Never point the app at the legacy database. Avoid in-memory state that determines durable behavior. SSE clients re-fetch committed snapshots after reconnect.
 - Treat empty or whitespace-only passwords as disabled. Compare configured passwords exactly, including Unicode and spaces. Keep secure, HttpOnly, SameSite=Strict admin cookies and session-bound CSRF protection. Require the custom header for login. Use a form field for password-based analysis. Never expose database errors, credentials or upstream error bodies.
 - Analysis runs on explicit request only. Keep the hour/day/week/four-week comparisons and UTC buckets, stale filtering, dew point, changes and extrema. Send summaries and fresh latest values only. Keep hidden sensors out of public views and reports.
 - Keep energy private by default: `/api/energy` is public only when enabled and `public_visible`, and every `/api/admin/energy` route requires a session and CSRF. Send coordinates to FMI only when the weather forecast is explicitly enabled. Keep hidden sensors out of snapshots, projections, fits and reports.
