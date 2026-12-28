@@ -40,6 +40,6 @@ race:
 
 verify: generated check test race e2e smoke
 
-# Two billable Responses requests (preset overview, historical custom question) with anonymous summaries from a v2 backup.
+# Two billable Responses requests (preset overview, historical custom question) with anonymous summaries from a backup.
 analysis-live $RUUVIDASH_ANALYSIS_BACKUP:
     node scripts/analysis-live.mjs

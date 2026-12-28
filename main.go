@@ -40,7 +40,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	s, err := openStore(env("RUUVIDASH_DATABASE_PATH", "ruuvi-v2.db"))
+	s, err := openStore(env("RUUVIDASH_DATABASE_PATH", "ruuvi.db"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func main() {
 	}()
 	go a.runEnergyPoller(ctx)
 	go func() {
-		log.Printf("Ruuvi Dash v2 listening on %s", server.Addr)
+		log.Printf("Ruuvi Dash listening on %s", server.Addr)
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}

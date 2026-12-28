@@ -5,7 +5,7 @@ After=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/ruuvi
-Environment=RUUVIDASH_DATABASE_PATH=/var/lib/ruuvi-dash/ruuvi-v2.db
+Environment=RUUVIDASH_DATABASE_PATH=/var/lib/ruuvi-dash/ruuvi.db
 EnvironmentFile=/etc/ruuvi-dash/env
 DynamicUser=yes
 StateDirectory=ruuvi-dash
