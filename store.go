@@ -70,7 +70,7 @@ func (s *store) migrate() error {
 		return err
 	}
 	if n > 0 {
-		return errors.New("legacy database detected, choose a separate v2 database")
+		return errors.New("legacy database detected, choose a separate database")
 	}
 	if _, err := s.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return err

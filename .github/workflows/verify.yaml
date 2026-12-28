@@ -1,4 +1,4 @@
-name: Verify v2
+name: Verify
 on:
   push:
   pull_request:

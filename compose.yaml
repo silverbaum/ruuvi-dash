@@ -1,4 +1,4 @@
-name: ruuvi-dash-v2
+name: ruuvi-dash
 services:
   ruuvi-dash:
     build: .
@@ -20,9 +20,9 @@ services:
       RUUVIDASH_AI_REASONING_EFFORT: ${RUUVIDASH_AI_REASONING_EFFORT:-low}
       RUUVIDASH_SITE_DESCRIPTION: ${RUUVIDASH_SITE_DESCRIPTION:-}
     volumes:
-      - ruuvi-v2:/data
+      - ruuvi-dash:/data
 volumes:
-  ruuvi-v2:
+  ruuvi-dash:
 networks:
   default:
     ipam:

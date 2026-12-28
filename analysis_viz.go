@@ -243,6 +243,9 @@ func (s *store) computeVisualization(ctx context.Context, req vizRequest, report
 				sc.Baseline = []analysisSpan{{Start: req.Start - dur, End: req.Start, Period: 1}}
 			}
 		}
+		for i := range sc.Baseline {
+			sc.Baseline[i].Bucket = sc.baselineBucketSeconds()
+		}
 	}
 
 	var earliest int64
