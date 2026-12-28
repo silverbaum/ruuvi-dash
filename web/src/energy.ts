@@ -123,6 +123,7 @@ export function demoEnergy(nowSec: number): EnergySnapshot {
     slots.push({
       start,
       end: start + 900,
+      source: 'demo',
       spotInclC,
       marginC,
       transferC,

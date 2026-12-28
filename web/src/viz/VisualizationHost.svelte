@@ -33,6 +33,7 @@
     highlightStart = null,
     highlightEnd = null,
     reportId = '',
+    gatewayId = null,
     onOpenExplore,
     onDrilldown,
   }: {
@@ -51,6 +52,7 @@
     highlightStart?: number | null
     highlightEnd?: number | null
     reportId?: string
+    gatewayId?: number | null
     onOpenExplore?: (opts: {
       sensors: string[]
       metric: Metric
@@ -86,6 +88,8 @@
     const reqHStart = highlightStart
     const reqHEnd = highlightEnd
     const reqReportId = reportId
+    const reqGateway = gatewayId
+    response = null
 
     if (!reqStart || !reqEnd || reqEnd <= reqStart) return
     const controller = new AbortController()
@@ -109,6 +113,7 @@
         highlightStart: reqHStart,
         highlightEnd: reqHEnd,
         reportId: reqReportId || undefined,
+        gateway: reqGateway ?? undefined,
       },
       '',
       controller.signal,

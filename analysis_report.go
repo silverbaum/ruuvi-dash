@@ -343,14 +343,27 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	if err != nil {
 		return report, err
 	}
-	chosen, _, err := loadSensorSet(ctx, q)
+	sensorGw := scope.Gateway
+	if sensorGw == "" && len(scopeSensors) > 0 {
+		candidate := scopeSensors[0].Gateway
+		same := candidate != ""
+		for _, sn := range scopeSensors[1:] {
+			if sn.Gateway != candidate {
+				same = false
+				break
+			}
+		}
+		if same {
+			sensorGw = candidate
+		}
+	}
+	chosen, _, err := loadSensorSet(ctx, q, sensorGw)
 	if err != nil {
 		return report, err
 	}
 	if len(scopeSensors) == 0 {
 		return report, problem{400, "No visible sensors available for analysis"}
 	}
-
 	limit := cfg.Stale
 	if limit <= 0 {
 		limit = 600
@@ -436,7 +449,11 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 	fmt.Fprintf(&out, "Objective: %s. Metrics: %s.\n", scope.Objective, strings.Join(scope.Metrics, ","))
 
 	writer := csv.NewWriter(&out)
-	writer.Write([]string{"site", cfg.Site})
+	site := scope.Site
+	if scope.Gateway == "" && site == "" {
+		site = cfg.Site
+	}
+	writer.Write([]string{"site", site})
 	if scope.Question != "" {
 		writer.Write([]string{"owner_question", scope.Question})
 	}
@@ -481,6 +498,7 @@ func (s *store) buildAnalysisReport(ctx context.Context, scope analysisScope, cf
 
 		sid := fmt.Sprintf("s%d", len(activeRefs)+1)
 		ref := makeSensorRef(sid, sn, chosen.role(sn.Mac))
+		ref.Ownership = sn.Ownership
 		activeRefs = append(activeRefs, ref)
 		report.sensorByID[sid] = ref
 		report.sensorByMAC[sn.Mac] = ref

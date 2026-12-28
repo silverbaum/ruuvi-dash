@@ -258,15 +258,100 @@ func toSensorConfig(s db.Sensor) sensorConfig {
 type settings struct {
 	db.ConfigureParams
 	Gateways []string `json:"gateways"`
-	// Names by gateway address. Missing addresses keep their name.
+	// Names and site notes by gateway address. Missing addresses keep their value.
 	GatewayNames map[string]string `json:"gateway_names"`
+	GatewaySites map[string]string `json:"gateway_sites"`
 	Sensors      []sensorConfig    `json:"sensors"`
 }
 
 type gatewayStatus struct {
+	ID                int64  `json:"id"`
 	Mac               string `json:"mac"`
+	Name              string `json:"name"`
+	Site              string `json:"site"`
 	LastPost          int64  `json:"lastPost"`
 	LastAuthorization *bool  `json:"lastAuthorization"`
+	HasEnergyData     bool   `json:"hasEnergyData"`
+}
+
+type resolvedGateway struct {
+	id   int64
+	mac  string
+	site string
+	ok   bool
+}
+
+func (a *app) resolveGateway(ctx context.Context, r *http.Request, isAdmin bool) (resolvedGateway, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("gateway"))
+	if raw == "" {
+		return a.resolveGatewayID(ctx, nil, isAdmin)
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		if isAdmin {
+			return resolvedGateway{}, problem{400, "Unknown gateway"}
+		}
+		return resolvedGateway{ok: false}, nil
+	}
+	return a.resolveGatewayID(ctx, &id, isAdmin)
+}
+
+func (a *app) resolveGatewayID(ctx context.Context, id *int64, isAdmin bool) (resolvedGateway, error) {
+	if id != nil && *id <= 0 {
+		if isAdmin {
+			return resolvedGateway{}, problem{400, "Unknown gateway"}
+		}
+		return resolvedGateway{}, nil
+	}
+	var g db.Gateway
+	var err error
+	switch {
+	case !isAdmin:
+		var requested int64
+		if id != nil {
+			requested = *id
+		}
+		g, err = a.PublicGateway(ctx, requested)
+	case id != nil:
+		g, err = a.GatewayByID(ctx, *id)
+	default:
+		gateways, err := a.Gateways(ctx)
+		if err != nil {
+			return resolvedGateway{}, err
+		}
+		if len(gateways) == 0 {
+			return resolvedGateway{ok: true}, nil
+		}
+		g = gateways[0]
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		if isAdmin {
+			return resolvedGateway{}, problem{400, "Unknown gateway"}
+		}
+		return resolvedGateway{}, nil
+	}
+	if err != nil {
+		return resolvedGateway{}, err
+	}
+	return resolvedGateway{id: g.ID, mac: g.Mac, site: g.Site, ok: true}, nil
+}
+
+// Check the persisted ID inside the write transaction, after parsing an
+// upload or fitting a model. A re-paired address belongs to a new site.
+func (gw resolvedGateway) requireCurrent(ctx context.Context, q *db.Queries) error {
+	changed := problem{409, "Gateway changed. Reload settings and try again."}
+	if gw.id == 0 {
+		gateways, err := q.Gateways(ctx)
+		if len(gateways) != 0 {
+			return changed
+		}
+		return err
+	}
+	g, err := q.GatewayByID(ctx, gw.id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && g.Mac != gw.mac) {
+		return changed
+	}
+	return err
 }
 
 func editableConfig(c db.Config) db.ConfigureParams {
@@ -290,6 +375,14 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	gateways, err := a.Gateways(ctx)
 	if err != nil {
 		return err
+	}
+	energyGws, err := a.GatewaysWithEnergyData(ctx)
+	if err != nil {
+		return err
+	}
+	hasEnergy := make(map[string]bool, len(energyGws))
+	for _, mac := range energyGws {
+		hasEnergy[mac] = true
 	}
 	sensors, err := a.Sensors(ctx)
 	if err != nil {
@@ -319,21 +412,37 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 	allowed := make([]string, len(gateways))
 	status := make([]gatewayStatus, len(gateways))
 	names := make(map[string]string, len(gateways))
+	sites := make(map[string]string, len(gateways))
 	for i, g := range gateways {
 		allowed[i] = g.Mac
 		names[g.Mac] = g.Name
+		sites[g.Mac] = g.Site
 		var lastAuth *bool
 		if g.LastAuthorization.Valid {
 			v := g.LastAuthorization.Bool
 			lastAuth = &v
 		}
-		status[i] = gatewayStatus{Mac: g.Mac, LastPost: g.LastPost, LastAuthorization: lastAuth}
+		status[i] = gatewayStatus{
+			ID:                g.ID,
+			Mac:               g.Mac,
+			Name:              g.Name,
+			Site:              g.Site,
+			LastPost:          g.LastPost,
+			LastAuthorization: lastAuth,
+			HasEnergyData:     hasEnergy[g.Mac],
+		}
 	}
 	sensorConfigs := make([]sensorConfig, len(sensors))
 	for i, s := range sensors {
 		sensorConfigs[i] = toSensorConfig(s)
 	}
-	cfg := settings{editableConfig(c), allowed, names, sensorConfigs}
+	cfg := settings{
+		ConfigureParams: editableConfig(c),
+		Gateways:        allowed,
+		GatewayNames:    names,
+		GatewaySites:    sites,
+		Sensors:         sensorConfigs,
+	}
 	return respond(w, map[string]any{
 		"settings": cfg, "gateways": status, "activity": activity, "samples": diag.Samples, "oldest": diag.Oldest, "bytes": size,
 		"gatewayAuthRequired": a.gatewayAuthorization != "", "reportCount": reportCount,
@@ -359,13 +468,19 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var x settings
+	var x struct {
+		settings
+		ExpectedGatewayIDs []int64 `json:"expected_gateway_ids"`
+	}
 	x.RecordIntervalSeconds = -1
 	x.AutoSaveAnalyses = currentCfg.AutoSaveAnalyses
 	x.HideInactive = currentCfg.HideInactive
 	x.AnalysisRetention = currentCfg.AnalysisRetention
 	if err := decode(r, &x); err != nil {
 		return err
+	}
+	if x.Gateways == nil {
+		return problem{400, "Gateways list is required"}
 	}
 	gateways, err := parseGateways(x.Gateways)
 	if err != nil {
@@ -399,26 +514,72 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 	q := a.WithTx(tx)
-	if err = q.Configure(ctx, x.ConfigureParams); err != nil {
-		return err
-	}
 	existing, err := q.Gateways(ctx)
 	if err != nil {
 		return err
+	}
+	// A stale browser must not silently delete a newly paired or replaced site.
+	changed := problem{409, "Gateways changed. Reload settings and try again."}
+	if ids := x.ExpectedGatewayIDs; ids != nil {
+		if len(ids) != len(existing) {
+			return changed
+		}
+		for i, g := range existing {
+			if ids[i] != g.ID {
+				return changed
+			}
+		}
+	}
+	if len(existing) != 0 {
+		x.Site = ""
+	}
+	if err = q.Configure(ctx, x.ConfigureParams); err != nil {
+		return err
+	}
+	existingSet := make(map[string]bool, len(existing))
+	for _, g := range existing {
+		existingSet[g.Mac] = true
 	}
 	wanted := make(map[string]bool, len(gateways))
 	for _, mac := range gateways {
 		wanted[mac] = true
 	}
+	var removed []string
 	for _, g := range existing {
 		if !wanted[g.Mac] {
-			if err = q.DeleteGateway(ctx, g.Mac); err != nil {
+			removed = append(removed, g.Mac)
+		}
+	}
+	if len(removed) > 0 && x.ExpectedGatewayIDs == nil {
+		return changed
+	}
+	for _, mac := range removed {
+		if err = q.DeleteGateway(ctx, mac); err != nil {
+			return err
+		}
+		if err = deleteGatewayEnergy(ctx, q, mac); err != nil {
+			return err
+		}
+	}
+	now := a.now().Unix()
+	hadNone := len(existing) == 0
+	var adoptedMac string
+	for _, mac := range gateways {
+		if err = q.AddGateway(ctx, mac); err != nil {
+			return err
+		}
+		if !existingSet[mac] {
+			isFirst := hadNone && adoptedMac == ""
+			if err = adoptOrEnsureGatewayEnergy(ctx, q, mac, now, isFirst); err != nil {
 				return err
+			}
+			if isFirst {
+				adoptedMac = mac
 			}
 		}
 	}
-	for _, mac := range gateways {
-		if err = q.AddGateway(ctx, mac); err != nil {
+	if len(gateways) == 0 {
+		if err = q.EnsureGatewayEnergyConfig(ctx, ""); err != nil {
 			return err
 		}
 	}
@@ -435,6 +596,22 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	for raw, site := range x.GatewaySites {
+		mac := normalizeGateway(raw)
+		if !wanted[mac] {
+			continue
+		}
+		if mac == adoptedMac && strings.TrimSpace(site) == "" {
+			continue
+		}
+		if len(site) > 2000 {
+			return problem{400, "Check the settings and try again"}
+		}
+		if err = q.SetGatewaySite(ctx, db.SetGatewaySiteParams{Site: site, Mac: mac}); err != nil {
+			return err
+		}
+	}
+	picksChanged := false
 	seen := make(map[string]bool)
 	for i, s := range x.Sensors {
 		if seen[s.Mac] {
@@ -494,6 +671,7 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		}
 		// A new name or a hidden sensor needs a fresh automatic pick.
 		name, pick := strings.TrimSpace(s.Name), cur.Pick
+		picksChanged = picksChanged || name != cur.Name || s.Hidden != cur.Hidden
 		if name != cur.Name || s.Hidden {
 			pick = pickUndecided
 		}
@@ -509,11 +687,36 @@ func (a *app) configure(w http.ResponseWriter, r *http.Request) error {
 		if n != 1 {
 			return problem{400, "Unknown sensor"}
 		}
+		if s.Hidden != cur.Hidden {
+			if err = q.ClearQuarantinedSensor(ctx, s.Mac); err != nil {
+				return err
+			}
+		}
+	}
+	// Settings includes the previous sensor list, including any removed sites.
+	for _, mac := range removed {
+		if err = q.DeleteGatewayReports(ctx, mac); err != nil {
+			return err
+		}
+		if err = q.DeleteGatewayReadings(ctx, mac); err != nil {
+			return err
+		}
+		if err = q.DeleteGatewaySensors(ctx, mac); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	a.updatePicks(ctx)
+	if adoptedMac != "" {
+		a.adoptGatewayEnergyState(adoptedMac)
+	}
+	for _, mac := range removed {
+		a.dropGatewayEnergyState(mac)
+	}
+	if picksChanged {
+		a.updatePicks(ctx)
+	}
 	a.notify()
 	return respond(w, map[string]bool{"ok": true})
 }

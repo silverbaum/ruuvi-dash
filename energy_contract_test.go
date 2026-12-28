@@ -49,6 +49,21 @@ func TestEnergyJSONMatchesOpenAPI(t *testing.T) {
 		} `json:"components"`
 	}
 	check(t, json.Unmarshal(raw, &spec))
+	input, ok := spec.Components.Schemas["EnergyConfigInput"]
+	if !ok {
+		t.Fatal("EnergyConfigInput missing from openapi.json")
+	}
+	if slices.Contains(input.Required, "price_source") || slices.Contains(input.Required, "fixed_price_c") {
+		t.Fatal("EnergyConfigInput must allow omitting price_source and fixed_price_c")
+	}
+	for _, field := range []string{"margin_c", "transfer_day_c", "tax_c", "vat_percent"} {
+		if slices.Contains(input.Required, field) {
+			t.Fatalf("EnergyConfigInput must allow omitting spot tariff field %s", field)
+		}
+	}
+	if input.Properties["price_source"].Type != "string" {
+		t.Fatal("EnergyConfigInput price_source must be a string")
+	}
 	for name, v := range map[string]any{
 		"EnergyConfig":       energyConfigJSON{},
 		"EnergyPriceSlot":    energyPriceSlot{},

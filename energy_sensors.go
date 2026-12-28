@@ -7,7 +7,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -104,12 +106,12 @@ func chosenSensors(cfg db.EnergyConfig, sensors []db.Sensor) sensorSet {
 	return set
 }
 
-func loadSensorSet(ctx context.Context, q *db.Queries) (sensorSet, []db.Sensor, error) {
-	cfg, err := q.EnergyConfig(ctx)
+func loadSensorSet(ctx context.Context, q *db.Queries, gateway string) (sensorSet, []db.Sensor, error) {
+	cfg, err := loadEnergyConfig(ctx, q, gateway)
 	if err != nil {
 		return sensorSet{}, nil, err
 	}
-	sensors, err := q.Sensors(ctx)
+	sensors, err := q.SensorsByGateway(ctx, gateway)
 	if err != nil {
 		return sensorSet{}, nil, err
 	}
@@ -143,8 +145,8 @@ func nameKind(name string) string {
 }
 
 type pickCandidate struct {
-	mac, name, pick string
-	hours           map[int64]float64 // hourly means keyed by the start of the hour
+	mac, name, pick, ownership string
+	hours                      map[int64]float64 // hourly means keyed by the start of the hour
 }
 
 // temperatureTraits describes how a sensor's hourly temperatures behave.
@@ -386,10 +388,21 @@ func guessPicks(candidates []pickCandidate, station map[int64]float64, now int64
 	return picks
 }
 
-// refreshPicks updates the saved automatic picks and reports whether any changed.
+// Only the scan schedule is cached. Picks themselves live in SQLite.
+type pickCheck struct {
+	at      int64
+	station sql.NullInt64
+	sensors [][3]string
+}
+
+const pickCheckInterval = 6 * 3600
+
+// refreshPicks updates the saved automatic picks per gateway and reports whether any changed.
 func (a *app) refreshPicks(ctx context.Context) (bool, error) {
+	a.pickMu.Lock()
+	defer a.pickMu.Unlock()
 	now := a.now().Unix()
-	cfg, err := a.EnergyConfig(ctx)
+	gateways, err := a.Gateways(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -397,49 +410,96 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var candidates []pickCandidate
-	settled, spare := true, false
+	ids := make(map[string]int64, len(gateways))
+	for _, g := range gateways {
+		ids[g.Mac] = g.ID
+	}
+	checks := make(map[int64]pickCheck, len(gateways))
+	byGateway := map[string][]pickCandidate{}
+	var gwOrder []string
 	for _, sn := range sensors {
-		if !sn.Hidden {
-			candidates = append(candidates, pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick})
-			settled = settled && sn.Pick != pickUndecided
-			kind := nameKind(sn.Name)
-			spare = spare || sn.Pick == pickOther && kind != pickOther && kind != pickIndoor
+		if sn.Hidden {
+			continue
 		}
+		if ids[sn.Gateway] == 0 {
+			continue
+		}
+		if _, ok := byGateway[sn.Gateway]; !ok {
+			gwOrder = append(gwOrder, sn.Gateway)
+		}
+		byGateway[sn.Gateway] = append(byGateway[sn.Gateway], pickCandidate{mac: sn.Mac, name: sn.Name, pick: sn.Pick, ownership: sn.Ownership})
 	}
-	load := func(window int64) (map[int64]float64, error) {
-		for i := range candidates {
-			hours, err := a.roleTempBuckets(ctx, []string{candidates[i].mac}, now-window, now+1, 3600)
-			if err != nil {
-				return nil, err
-			}
-			candidates[i].hours = hours
-		}
-		observed, err := a.stationTemperatures(ctx, cfg, now-window, now+1)
-		if err != nil {
-			return nil, err
-		}
-		station := make(map[int64]float64, len(observed))
-		for h, v := range observed {
-			station[h] = *v
-		}
-		return station, nil
+	type pickUpdate struct {
+		mac, name, pick, ownership string
 	}
-	if settled {
-		station, err := load(pickRecent)
+	var updates []pickUpdate
+	for _, gw := range gwOrder {
+		candidates := byGateway[gw]
+		cfg, err := loadEnergyConfig(ctx, a.Queries, gw)
 		if err != nil {
 			return false, err
 		}
-		outdoor := slices.ContainsFunc(candidates, func(c pickCandidate) bool { return c.pick == pickOutdoor && !c.silent(now) })
-		if (outdoor || !spare) && !slices.ContainsFunc(candidates, func(c pickCandidate) bool { return !stillFits(c, station, now) }) {
-			return false, nil
+		id := ids[gw]
+		next := pickCheck{at: now, station: cfg.ResolvedStation}
+		for _, c := range candidates {
+			next.sensors = append(next.sensors, [3]string{c.mac, c.name, c.ownership})
+		}
+		prev, ok := a.pickChecks[id]
+		if ok && now >= prev.at && now-prev.at < pickCheckInterval &&
+			prev.station == next.station && slices.Equal(prev.sensors, next.sensors) {
+			checks[id] = prev
+			continue
+		}
+		checks[id] = next
+		settled, spare := true, false
+		for _, c := range candidates {
+			settled = settled && c.pick != pickUndecided
+			kind := nameKind(c.name)
+			spare = spare || c.pick == pickOther && kind != pickOther && kind != pickIndoor
+		}
+		load := func(window int64) (map[int64]float64, error) {
+			for i := range candidates {
+				hours, err := a.roleTempBuckets(ctx, []string{candidates[i].mac}, now-window, now+1, 3600)
+				if err != nil {
+					return nil, err
+				}
+				candidates[i].hours = hours
+			}
+			observed, err := a.stationTemperatures(ctx, cfg, now-window, now+1)
+			if err != nil {
+				return nil, err
+			}
+			station := make(map[int64]float64, len(observed))
+			for h, v := range observed {
+				station[h] = *v
+			}
+			return station, nil
+		}
+		if settled {
+			station, err := load(pickRecent)
+			if err != nil {
+				return false, err
+			}
+			outdoor := slices.ContainsFunc(candidates, func(c pickCandidate) bool { return c.pick == pickOutdoor && !c.silent(now) })
+			if (outdoor || !spare) && !slices.ContainsFunc(candidates, func(c pickCandidate) bool { return !stillFits(c, station, now) }) {
+				continue
+			}
+		}
+		station, err := load(pickWindow)
+		if err != nil {
+			return false, err
+		}
+		picks := guessPicks(candidates, station, now)
+		for _, c := range candidates {
+			if picks[c.mac] != c.pick {
+				updates = append(updates, pickUpdate{ownership: c.ownership, mac: c.mac, name: c.name, pick: picks[c.mac]})
+			}
 		}
 	}
-	station, err := load(pickWindow)
-	if err != nil {
-		return false, err
+	if len(updates) == 0 {
+		a.pickChecks = checks
+		return false, nil
 	}
-	picks := guessPicks(candidates, station, now)
 	tx, err := a.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -447,18 +507,19 @@ func (a *app) refreshPicks(ctx context.Context) (bool, error) {
 	defer tx.Rollback()
 	q := a.WithTx(tx)
 	changed := false
-	for _, c := range candidates {
-		if picks[c.mac] == c.pick {
-			continue
-		}
-		// Skip a sensor that was renamed or hidden meanwhile.
-		n, err := q.SetPick(ctx, db.SetPickParams{Pick: picks[c.mac], Mac: c.mac, Name: c.name})
+	for _, u := range updates {
+		// Skip a sensor that was renamed, moved, replaced or hidden meanwhile.
+		n, err := q.SetPick(ctx, db.SetPickParams{Ownership: u.ownership, Pick: u.pick, Mac: u.mac, Name: u.name})
 		if err != nil {
 			return false, err
 		}
 		changed = changed || n > 0
 	}
-	return changed, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	a.pickChecks = checks
+	return changed, nil
 }
 
 // updatePicks refreshes the picks where a failure must not fail the caller.
@@ -471,8 +532,16 @@ func (a *app) updatePicks(ctx context.Context) bool {
 	return changed
 }
 
-// manualSensors validates the choices in an energy settings request.
-func manualSensors(ctx context.Context, q *db.Queries, body energyConfigJSON, old db.EnergyConfig) (outdoor, indoor sql.NullString, err error) {
+func (a *app) invalidatePickChecksForStation(stationID int64) {
+	a.pickMu.Lock()
+	defer a.pickMu.Unlock()
+	maps.DeleteFunc(a.pickChecks, func(_ int64, c pickCheck) bool {
+		return c.station.Valid && c.station.Int64 == stationID
+	})
+}
+
+// manualSensors validates the choices in an energy settings request for one gateway.
+func manualSensors(ctx context.Context, q *db.Queries, gateway string, body energyConfigJSON, old db.EnergyConfig) (outdoor, indoor sql.NullString, err error) {
 	outdoor, indoor = old.OutdoorSensor, old.IndoorSensors
 	if !body.OutdoorSensor.Set && !body.IndoorSensors.Set {
 		return outdoor, indoor, nil
@@ -481,13 +550,26 @@ func manualSensors(ctx context.Context, q *db.Queries, body energyConfigJSON, ol
 	if err != nil {
 		return outdoor, indoor, err
 	}
-	known := func(mac string) bool {
-		return slices.ContainsFunc(sensors, func(s db.Sensor) bool { return s.Mac == mac })
+	byMac := make(map[string]db.Sensor, len(sensors))
+	for _, s := range sensors {
+		byMac[s.Mac] = s
+	}
+	checkOwner := func(mac, kind string) error {
+		sn, ok := byMac[mac]
+		if !ok {
+			return problem{400, "Unknown " + kind + " sensor"}
+		}
+		if sn.Gateway != gateway {
+			return problem{400, "Sensor belongs to another gateway"}
+		}
+		return nil
 	}
 	if body.OutdoorSensor.Set {
 		mac := body.OutdoorSensor.Value
-		if mac != "" && !known(mac) {
-			return outdoor, indoor, problem{400, "Unknown outdoor sensor"}
+		if mac != "" {
+			if err := checkOwner(mac, "outdoor"); err != nil {
+				return outdoor, indoor, err
+			}
 		}
 		outdoor = sql.NullString{String: mac, Valid: body.OutdoorSensor.Valid}
 	}
@@ -495,8 +577,10 @@ func manualSensors(ctx context.Context, q *db.Queries, body energyConfigJSON, ol
 		indoor = sql.NullString{}
 		if body.IndoorSensors.Valid {
 			macs := slices.Compact(slices.Sorted(slices.Values(body.IndoorSensors.Value)))
-			if slices.ContainsFunc(macs, func(mac string) bool { return !known(mac) }) {
-				return outdoor, indoor, problem{400, "Unknown indoor sensor"}
+			for _, mac := range macs {
+				if err := checkOwner(mac, "indoor"); err != nil {
+					return outdoor, indoor, err
+				}
 			}
 			raw, _ := json.Marshal(macs)
 			if len(macs) == 0 {
@@ -511,19 +595,50 @@ func manualSensors(ctx context.Context, q *db.Queries, body energyConfigJSON, ol
 	return outdoor, indoor, nil
 }
 
-// forgetChosenSensor returns a choice to automatic when its last sensor is forgotten.
-func forgetChosenSensor(ctx context.Context, q *db.Queries, mac string) error {
-	cfg, err := q.EnergyConfig(ctx)
-	if err != nil {
-		return err
-	}
-	if cfg.OutdoorSensor.String == mac {
+func removeChosenSensorFromConfig(ctx context.Context, q *db.Queries, cfg db.EnergyConfig, mac string) error {
+	changed := false
+	if cfg.OutdoorSensor.Valid && cfg.OutdoorSensor.String == mac {
 		cfg.OutdoorSensor = sql.NullString{}
+		changed = true
 	}
 	if macs := manualIndoor(cfg); slices.Contains(macs, mac) {
 		macs = slices.DeleteFunc(macs, func(m string) bool { return m == mac })
 		raw, _ := json.Marshal(macs)
 		cfg.IndoorSensors = sql.NullString{String: string(raw), Valid: len(macs) > 0}
+		changed = true
 	}
-	return q.SetChosenSensors(ctx, db.SetChosenSensorsParams{OutdoorSensor: cfg.OutdoorSensor, IndoorSensors: cfg.IndoorSensors})
+	if !changed {
+		return nil
+	}
+	return q.SetChosenSensors(ctx, db.SetChosenSensorsParams{
+		OutdoorSensor: cfg.OutdoorSensor,
+		IndoorSensors: cfg.IndoorSensors,
+		Gateway:       cfg.Gateway,
+	})
+}
+
+// forgetChosenSensorInGateway drops a sensor from a specific gateway's manual choices.
+func forgetChosenSensorInGateway(ctx context.Context, q *db.Queries, gateway, mac string) error {
+	cfg, err := q.EnergyConfig(ctx, gateway)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return removeChosenSensorFromConfig(ctx, q, cfg, mac)
+}
+
+// forgetChosenSensor returns a choice to automatic when its last sensor is forgotten.
+func forgetChosenSensor(ctx context.Context, q *db.Queries, mac string) error {
+	configs, err := q.AllEnergyConfigs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		if err := removeChosenSensorFromConfig(ctx, q, cfg, mac); err != nil {
+			return err
+		}
+	}
+	return nil
 }

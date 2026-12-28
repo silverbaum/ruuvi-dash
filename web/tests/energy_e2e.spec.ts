@@ -328,7 +328,7 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     // Clear stored prices? Instead trigger error via a separate fresh range or simulate poll error:
     // Actually our poller checks coversHorizon; let's verify feed-down UI via mocked error response on Overview too.
     await page.getByRole('link', { name: 'Overview' }).click()
-    await page.route('**/api/energy', async (route) => {
+    await page.route('**/api/energy*', async (route) => {
       const resp = await route.fetch()
       const json = await resp.json()
       json.priceFeedError = 'Spot price feed (elering) unavailable: upstream returned HTTP 503'
@@ -336,7 +336,31 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     })
     await page.reload()
     await expect(burn.locator('.feed-alert')).toContainText('Spot price feed')
+
+    // 9. A failed refresh keeps the last figures instead of removing the panel.
+    await page.unroute('**/api/energy*')
+    await page.route('**/api/energy*', (route) =>
+      route.fulfill({ status: 503, json: { message: 'down' } }),
+    )
+    const failed = page.waitForResponse((r) => r.url().includes('/api/energy') && r.status() === 503)
+    const reading = await fetch(appURL + '/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: {
+          gw_mac: 'GW-ENERGY',
+          tags: {
+            NEW: { id: 'NEW', temperature: 5, humidity: 50, pressure: 101300, timestamp: nowSec },
+          },
+        },
+      }),
+    })
+    expect(reading.status).toBe(200)
+    await failed
+    await page.waitForTimeout(300)
+    await expect(burn).toBeVisible()
   } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     proc.kill('SIGTERM')
     await new Promise<void>((r) => {
       proc.once('exit', () => r())

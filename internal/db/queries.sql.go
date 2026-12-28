@@ -35,11 +35,16 @@ func (q *Queries) AcceptGateway(ctx context.Context, arg AcceptGatewayParams) (i
 }
 
 const activateEnergyModel = `-- name: ActivateEnergyModel :execrows
-UPDATE energy_models SET active = TRUE WHERE id = ?
+UPDATE energy_models SET active = TRUE WHERE gateway = ? AND id = ?
 `
 
-func (q *Queries) ActivateEnergyModel(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, activateEnergyModel, id)
+type ActivateEnergyModelParams struct {
+	Gateway string `json:"gateway"`
+	ID      int64  `json:"id"`
+}
+
+func (q *Queries) ActivateEnergyModel(ctx context.Context, arg ActivateEnergyModelParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, activateEnergyModel, arg.Gateway, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -47,14 +52,15 @@ func (q *Queries) ActivateEnergyModel(ctx context.Context, id int64) (int64, err
 }
 
 const activeEnergyModel = `-- name: ActiveEnergyModel :one
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE active = TRUE
+SELECT id, gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE gateway = ? AND active = TRUE
 `
 
-func (q *Queries) ActiveEnergyModel(ctx context.Context) (EnergyModel, error) {
-	row := q.db.QueryRowContext(ctx, activeEnergyModel)
+func (q *Queries) ActiveEnergyModel(ctx context.Context, gateway string) (EnergyModel, error) {
+	row := q.db.QueryRowContext(ctx, activeEnergyModel, gateway)
 	var i EnergyModel
 	err := row.Scan(
 		&i.ID,
+		&i.Gateway,
 		&i.Created,
 		&i.Kind,
 		&i.FittedFrom,
@@ -137,14 +143,118 @@ func (q *Queries) AddGateway(ctx context.Context, mac string) error {
 	return err
 }
 
+const adoptEnergyConfig = `-- name: AdoptEnergyConfig :exec
+UPDATE energy_config SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM energy_config WHERE gateway=?1)
+`
+
+func (q *Queries) AdoptEnergyConfig(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, adoptEnergyConfig, gateway)
+	return err
+}
+
+const adoptEnergyModels = `-- name: AdoptEnergyModels :exec
+UPDATE energy_models SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM energy_models WHERE gateway=?1)
+`
+
+func (q *Queries) AdoptEnergyModels(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, adoptEnergyModels, gateway)
+	return err
+}
+
+const adoptMeterImports = `-- name: AdoptMeterImports :exec
+UPDATE meter_imports SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM meter_imports WHERE gateway=?1)
+`
+
+func (q *Queries) AdoptMeterImports(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, adoptMeterImports, gateway)
+	return err
+}
+
+const adoptMeterReadings = `-- name: AdoptMeterReadings :exec
+UPDATE meter_readings SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM meter_readings WHERE gateway=?1)
+`
+
+func (q *Queries) AdoptMeterReadings(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, adoptMeterReadings, gateway)
+	return err
+}
+
+const adoptWeatherForecast = `-- name: AdoptWeatherForecast :exec
+UPDATE weather_forecast SET gateway=?1
+WHERE gateway='' AND NOT EXISTS (SELECT 1 FROM weather_forecast WHERE gateway=?1)
+`
+
+func (q *Queries) AdoptWeatherForecast(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, adoptWeatherForecast, gateway)
+	return err
+}
+
+const allEnergyConfigs = `-- name: AllEnergyConfigs :many
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors, fixed_price_c FROM energy_config ORDER BY gateway
+`
+
+func (q *Queries) AllEnergyConfigs(ctx context.Context) ([]EnergyConfig, error) {
+	rows, err := q.db.QueryContext(ctx, allEnergyConfigs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EnergyConfig{}
+	for rows.Next() {
+		var i EnergyConfig
+		if err := rows.Scan(
+			&i.Gateway,
+			&i.Enabled,
+			&i.PublicVisible,
+			&i.Area,
+			&i.ForecastSource,
+			&i.Latitude,
+			&i.Longitude,
+			&i.VatPercent,
+			&i.MarginC,
+			&i.TransferDayC,
+			&i.TransferNightC,
+			&i.TaxC,
+			&i.ComfortFloor,
+			&i.FrostFloor,
+			&i.MaxHeatKw,
+			&i.OccupiedTempC,
+			&i.UnoccupiedTempC,
+			&i.ManualTargets,
+			&i.PlannedStays,
+			&i.StationID,
+			&i.ResolvedStation,
+			&i.ForecastOccupancy,
+			&i.OutdoorSensor,
+			&i.IndoorSensors,
+			&i.FixedPriceC,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const allMeterReadings = `-- name: AllMeterReadings :many
-SELECT start, "end", kwh, spot_c, import_id
+SELECT gateway, start, "end", kwh, spot_c, import_id
 FROM meter_readings
+WHERE gateway = ?
 ORDER BY start
 `
 
-func (q *Queries) AllMeterReadings(ctx context.Context) ([]MeterReading, error) {
-	rows, err := q.db.QueryContext(ctx, allMeterReadings)
+func (q *Queries) AllMeterReadings(ctx context.Context, gateway string) ([]MeterReading, error) {
+	rows, err := q.db.QueryContext(ctx, allMeterReadings, gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +263,7 @@ func (q *Queries) AllMeterReadings(ctx context.Context) ([]MeterReading, error) 
 	for rows.Next() {
 		var i MeterReading
 		if err := rows.Scan(
+			&i.Gateway,
 			&i.Start,
 			&i.End,
 			&i.Kwh,
@@ -172,8 +283,26 @@ func (q *Queries) AllMeterReadings(ctx context.Context) ([]MeterReading, error) 
 	return items, nil
 }
 
+const areaPriceSource = `-- name: AreaPriceSource :one
+SELECT price_source FROM price_feeds WHERE area=?
+`
+
+func (q *Queries) AreaPriceSource(ctx context.Context, area string) (string, error) {
+	row := q.db.QueryRowContext(ctx, areaPriceSource, area)
+	var price_source string
+	err := row.Scan(&price_source)
+	return price_source, err
+}
+
 const assignGateway = `-- name: AssignGateway :exec
-UPDATE sensors SET gateway=?1, gateway_seen=?2
+UPDATE sensors
+SET pick=CASE WHEN sensors.gateway!='' AND sensors.gateway!=?1 THEN '' ELSE sensors.pick END,
+    ownership=CASE WHEN sensors.gateway!=?1 THEN hex(randomblob(16)) ELSE sensors.ownership END,
+    hidden=CASE WHEN sensors.gateway=''
+        THEN COALESCE((SELECT hidden_before FROM quarantined_sensors q WHERE q.mac=sensors.mac), sensors.hidden)
+        ELSE sensors.hidden END,
+    gateway=?1,
+    gateway_seen=?2
 WHERE sensors.mac=?3 AND (
     sensors.gateway=?1
     OR sensors.gateway_seen < ?2 - (SELECT max(stale, 600) FROM config)
@@ -188,17 +317,36 @@ type AssignGatewayParams struct {
 }
 
 // A sensor heard by several gateways stays with one until that one goes quiet.
+// Moving from one gateway to another clears any saved automatic pick.
 func (q *Queries) AssignGateway(ctx context.Context, arg AssignGatewayParams) error {
 	_, err := q.db.ExecContext(ctx, assignGateway, arg.Gateway, arg.Now, arg.Mac)
 	return err
 }
 
-const clearForecast = `-- name: ClearForecast :exec
-DELETE FROM weather_forecast
+const clearConfigSite = `-- name: ClearConfigSite :exec
+UPDATE config SET site='' WHERE id=1
 `
 
-func (q *Queries) ClearForecast(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, clearForecast)
+func (q *Queries) ClearConfigSite(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearConfigSite)
+	return err
+}
+
+const clearForecast = `-- name: ClearForecast :exec
+DELETE FROM weather_forecast WHERE gateway = ?
+`
+
+func (q *Queries) ClearForecast(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, clearForecast, gateway)
+	return err
+}
+
+const clearQuarantinedSensor = `-- name: ClearQuarantinedSensor :exec
+DELETE FROM quarantined_sensors WHERE mac=?
+`
+
+func (q *Queries) ClearQuarantinedSensor(ctx context.Context, mac string) error {
+	_, err := q.db.ExecContext(ctx, clearQuarantinedSensor, mac)
 	return err
 }
 
@@ -251,11 +399,11 @@ func (q *Queries) Configure(ctx context.Context, arg ConfigureParams) error {
 }
 
 const countEnergyModels = `-- name: CountEnergyModels :one
-SELECT CAST(count(*) AS INTEGER) FROM energy_models
+SELECT CAST(count(*) AS INTEGER) FROM energy_models WHERE gateway = ?
 `
 
-func (q *Queries) CountEnergyModels(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countEnergyModels)
+func (q *Queries) CountEnergyModels(ctx context.Context, gateway string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEnergyModels, gateway)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -276,11 +424,11 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const deactivateEnergyModels = `-- name: DeactivateEnergyModels :exec
-UPDATE energy_models SET active = FALSE WHERE active = TRUE
+UPDATE energy_models SET active = FALSE WHERE gateway = ? AND active = TRUE
 `
 
-func (q *Queries) DeactivateEnergyModels(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deactivateEnergyModels)
+func (q *Queries) DeactivateEnergyModels(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deactivateEnergyModels, gateway)
 	return err
 }
 
@@ -311,6 +459,81 @@ DELETE FROM gateways WHERE mac=?
 
 func (q *Queries) DeleteGateway(ctx context.Context, mac string) error {
 	_, err := q.db.ExecContext(ctx, deleteGateway, mac)
+	return err
+}
+
+const deleteGatewayEnergyConfig = `-- name: DeleteGatewayEnergyConfig :exec
+DELETE FROM energy_config WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewayEnergyConfig(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayEnergyConfig, gateway)
+	return err
+}
+
+const deleteGatewayEnergyModels = `-- name: DeleteGatewayEnergyModels :exec
+DELETE FROM energy_models WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewayEnergyModels(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayEnergyModels, gateway)
+	return err
+}
+
+const deleteGatewayForecast = `-- name: DeleteGatewayForecast :exec
+DELETE FROM weather_forecast WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewayForecast(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayForecast, gateway)
+	return err
+}
+
+const deleteGatewayMeterImports = `-- name: DeleteGatewayMeterImports :exec
+DELETE FROM meter_imports WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewayMeterImports(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayMeterImports, gateway)
+	return err
+}
+
+const deleteGatewayMeterReadings = `-- name: DeleteGatewayMeterReadings :exec
+DELETE FROM meter_readings WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewayMeterReadings(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayMeterReadings, gateway)
+	return err
+}
+
+const deleteGatewayReadings = `-- name: DeleteGatewayReadings :exec
+DELETE FROM readings WHERE mac IN (SELECT mac FROM sensors WHERE gateway=?)
+`
+
+func (q *Queries) DeleteGatewayReadings(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayReadings, gateway)
+	return err
+}
+
+const deleteGatewayReports = `-- name: DeleteGatewayReports :exec
+DELETE FROM analysis_reports WHERE analysis_reports.gateway=?1 OR analysis_reports.id IN (
+    SELECT ars.report_id FROM analysis_report_sensors ars
+    JOIN sensors s ON s.mac=ars.mac WHERE s.gateway=?1
+)
+`
+
+func (q *Queries) DeleteGatewayReports(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewayReports, gateway)
+	return err
+}
+
+const deleteGatewaySensors = `-- name: DeleteGatewaySensors :exec
+DELETE FROM sensors WHERE gateway=?
+`
+
+func (q *Queries) DeleteGatewaySensors(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, deleteGatewaySensors, gateway)
 	return err
 }
 
@@ -374,19 +597,45 @@ func (q *Queries) EditSensor(ctx context.Context, arg EditSensorParams) (int64, 
 	return result.RowsAffected()
 }
 
-const energyConfig = `-- name: EnergyConfig :one
-SELECT id, enabled, public_visible, area, price_source, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors FROM energy_config WHERE id = 1
+const enabledPriceFeeds = `-- name: EnabledPriceFeeds :many
+SELECT area, price_source FROM price_feeds WHERE area IN (SELECT area FROM energy_config WHERE enabled AND fixed_price_c IS NULL)
 `
 
-func (q *Queries) EnergyConfig(ctx context.Context) (EnergyConfig, error) {
-	row := q.db.QueryRowContext(ctx, energyConfig)
+func (q *Queries) EnabledPriceFeeds(ctx context.Context) ([]PriceFeed, error) {
+	rows, err := q.db.QueryContext(ctx, enabledPriceFeeds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PriceFeed{}
+	for rows.Next() {
+		var i PriceFeed
+		if err := rows.Scan(&i.Area, &i.PriceSource); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const energyConfig = `-- name: EnergyConfig :one
+SELECT gateway, enabled, public_visible, area, forecast_source, latitude, longitude, vat_percent, margin_c, transfer_day_c, transfer_night_c, tax_c, comfort_floor, frost_floor, max_heat_kw, occupied_temp_c, unoccupied_temp_c, manual_targets, planned_stays, station_id, resolved_station, forecast_occupancy, outdoor_sensor, indoor_sensors, fixed_price_c FROM energy_config WHERE gateway = ?
+`
+
+func (q *Queries) EnergyConfig(ctx context.Context, gateway string) (EnergyConfig, error) {
+	row := q.db.QueryRowContext(ctx, energyConfig, gateway)
 	var i EnergyConfig
 	err := row.Scan(
-		&i.ID,
+		&i.Gateway,
 		&i.Enabled,
 		&i.PublicVisible,
 		&i.Area,
-		&i.PriceSource,
 		&i.ForecastSource,
 		&i.Latitude,
 		&i.Longitude,
@@ -407,16 +656,17 @@ func (q *Queries) EnergyConfig(ctx context.Context) (EnergyConfig, error) {
 		&i.ForecastOccupancy,
 		&i.OutdoorSensor,
 		&i.IndoorSensors,
+		&i.FixedPriceC,
 	)
 	return i, err
 }
 
 const energyModels = `-- name: EnergyModels :many
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models ORDER BY active DESC, created DESC, id DESC
+SELECT id, gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE gateway = ? ORDER BY active DESC, created DESC, id DESC
 `
 
-func (q *Queries) EnergyModels(ctx context.Context) ([]EnergyModel, error) {
-	rows, err := q.db.QueryContext(ctx, energyModels)
+func (q *Queries) EnergyModels(ctx context.Context, gateway string) ([]EnergyModel, error) {
+	rows, err := q.db.QueryContext(ctx, energyModels, gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -426,6 +676,7 @@ func (q *Queries) EnergyModels(ctx context.Context) ([]EnergyModel, error) {
 		var i EnergyModel
 		if err := rows.Scan(
 			&i.ID,
+			&i.Gateway,
 			&i.Created,
 			&i.Kind,
 			&i.FittedFrom,
@@ -467,31 +718,41 @@ func (q *Queries) EnergyModels(ctx context.Context) ([]EnergyModel, error) {
 	return items, nil
 }
 
-const forecastIssued = `-- name: ForecastIssued :one
-SELECT CAST(COALESCE(MAX(issued), 0) AS INTEGER) FROM weather_forecast
+const ensureGatewayEnergyConfig = `-- name: EnsureGatewayEnergyConfig :exec
+INSERT OR IGNORE INTO energy_config(gateway) VALUES(?)
 `
 
-func (q *Queries) ForecastIssued(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, forecastIssued)
+func (q *Queries) EnsureGatewayEnergyConfig(ctx context.Context, gateway string) error {
+	_, err := q.db.ExecContext(ctx, ensureGatewayEnergyConfig, gateway)
+	return err
+}
+
+const forecastIssued = `-- name: ForecastIssued :one
+SELECT CAST(COALESCE(MAX(issued), 0) AS INTEGER) FROM weather_forecast WHERE gateway = ?
+`
+
+func (q *Queries) ForecastIssued(ctx context.Context, gateway string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, forecastIssued, gateway)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
 const forecastRange = `-- name: ForecastRange :many
-SELECT start, temperature, wind, issued, source
+SELECT gateway, start, temperature, wind, issued, source
 FROM weather_forecast
-WHERE start >= ? AND start <= ?
+WHERE gateway = ? AND start >= ? AND start <= ?
 ORDER BY start
 `
 
 type ForecastRangeParams struct {
-	Start   int64 `json:"start"`
-	Start_2 int64 `json:"start_2"`
+	Gateway string `json:"gateway"`
+	Start   int64  `json:"start"`
+	Start_2 int64  `json:"start_2"`
 }
 
 func (q *Queries) ForecastRange(ctx context.Context, arg ForecastRangeParams) ([]WeatherForecast, error) {
-	rows, err := q.db.QueryContext(ctx, forecastRange, arg.Start, arg.Start_2)
+	rows, err := q.db.QueryContext(ctx, forecastRange, arg.Gateway, arg.Start, arg.Start_2)
 	if err != nil {
 		return nil, err
 	}
@@ -500,6 +761,7 @@ func (q *Queries) ForecastRange(ctx context.Context, arg ForecastRangeParams) ([
 	for rows.Next() {
 		var i WeatherForecast
 		if err := rows.Scan(
+			&i.Gateway,
 			&i.Start,
 			&i.Temperature,
 			&i.Wind,
@@ -531,13 +793,49 @@ func (q *Queries) ForgetSensor(ctx context.Context, mac string) (int64, error) {
 	return result.RowsAffected()
 }
 
+const gatewayByID = `-- name: GatewayByID :one
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways WHERE id=?
+`
+
+func (q *Queries) GatewayByID(ctx context.Context, id int64) (Gateway, error) {
+	row := q.db.QueryRowContext(ctx, gatewayByID, id)
+	var i Gateway
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Name,
+		&i.Site,
+		&i.LastPost,
+		&i.LastAuthorization,
+	)
+	return i, err
+}
+
+const gatewayByMac = `-- name: GatewayByMac :one
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways WHERE mac=?
+`
+
+func (q *Queries) GatewayByMac(ctx context.Context, mac string) (Gateway, error) {
+	row := q.db.QueryRowContext(ctx, gatewayByMac, mac)
+	var i Gateway
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Name,
+		&i.Site,
+		&i.LastPost,
+		&i.LastAuthorization,
+	)
+	return i, err
+}
+
 const gatewaySnapshot = `-- name: GatewaySnapshot :many
 SELECT s.mac, CAST(COALESCE(r.tag_id,s.mac) AS TEXT) AS tag_id,
        r.temperature, r.humidity, r.pressure
 FROM sensors s JOIN readings r ON r.id=(
     SELECT id FROM readings WHERE mac=s.mac ORDER BY measured DESC,id DESC LIMIT 1
 )
-WHERE NOT s.hidden
+WHERE NOT s.hidden AND s.gateway IN (SELECT mac FROM gateways)
 `
 
 type GatewaySnapshotRow struct {
@@ -578,7 +876,7 @@ func (q *Queries) GatewaySnapshot(ctx context.Context) ([]GatewaySnapshotRow, er
 }
 
 const gateways = `-- name: Gateways :many
-SELECT mac, last_post, last_authorization, name FROM gateways ORDER BY mac
+SELECT id, mac, name, site, last_post, last_authorization FROM gateways ORDER BY id
 `
 
 func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
@@ -591,10 +889,12 @@ func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
 	for rows.Next() {
 		var i Gateway
 		if err := rows.Scan(
+			&i.ID,
 			&i.Mac,
+			&i.Name,
+			&i.Site,
 			&i.LastPost,
 			&i.LastAuthorization,
-			&i.Name,
 		); err != nil {
 			return nil, err
 		}
@@ -609,51 +909,52 @@ func (q *Queries) Gateways(ctx context.Context) ([]Gateway, error) {
 	return items, nil
 }
 
-const getAnalysisReportByRequestID = `-- name: GetAnalysisReportByRequestID :one
-SELECT id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key, model, reasoning_effort, prompt_version, schema_version, stats_version, report_json, coverage_json, visualizations_json, evidence_json, request_id, noteworthy_count, unusual_count, positive_count, sensor_count, invalidated FROM analysis_reports WHERE request_id = ?
+const gatewaysWithEnergyData = `-- name: GatewaysWithEnergyData :many
+SELECT gateway FROM meter_imports
+UNION
+SELECT gateway FROM energy_models WHERE kind='fit'
+UNION
+SELECT gateway FROM energy_config WHERE enabled
 `
 
-func (q *Queries) GetAnalysisReportByRequestID(ctx context.Context, requestID string) (AnalysisReport, error) {
-	row := q.db.QueryRowContext(ctx, getAnalysisReportByRequestID, requestID)
-	var i AnalysisReport
-	err := row.Scan(
-		&i.ID,
-		&i.CreatedAt,
-		&i.FocusStart,
-		&i.FocusEnd,
-		&i.BaselineJson,
-		&i.Timezone,
-		&i.Objective,
-		&i.Question,
-		&i.WindowKey,
-		&i.Model,
-		&i.ReasoningEffort,
-		&i.PromptVersion,
-		&i.SchemaVersion,
-		&i.StatsVersion,
-		&i.ReportJson,
-		&i.CoverageJson,
-		&i.VisualizationsJson,
-		&i.EvidenceJson,
-		&i.RequestID,
-		&i.NoteworthyCount,
-		&i.UnusualCount,
-		&i.PositiveCount,
-		&i.SensorCount,
-		&i.Invalidated,
-	)
-	return i, err
+func (q *Queries) GatewaysWithEnergyData(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, gatewaysWithEnergyData)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var gateway string
+		if err := rows.Scan(&gateway); err != nil {
+			return nil, err
+		}
+		items = append(items, gateway)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getEnergyModel = `-- name: GetEnergyModel :one
-SELECT id, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE id = ?
+SELECT id, gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k, knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours, residual_sd_kwh_day, r2, cv_rmse, days, active, solar_gain_kw_per_kwm2, occ_kw, weekly_cv_rmse, forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors FROM energy_models WHERE gateway = ? AND id = ?
 `
 
-func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, error) {
-	row := q.db.QueryRowContext(ctx, getEnergyModel, id)
+type GetEnergyModelParams struct {
+	Gateway string `json:"gateway"`
+	ID      int64  `json:"id"`
+}
+
+func (q *Queries) GetEnergyModel(ctx context.Context, arg GetEnergyModelParams) (EnergyModel, error) {
+	row := q.db.QueryRowContext(ctx, getEnergyModel, arg.Gateway, arg.ID)
 	var i EnergyModel
 	err := row.Scan(
 		&i.ID,
+		&i.Gateway,
 		&i.Created,
 		&i.Kind,
 		&i.FittedFrom,
@@ -686,7 +987,7 @@ func (q *Queries) GetEnergyModel(ctx context.Context, id int64) (EnergyModel, er
 }
 
 const getSensor = `-- name: GetSensor :one
-SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors WHERE mac=?
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors WHERE mac=?
 `
 
 func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
@@ -707,21 +1008,23 @@ func (q *Queries) GetSensor(ctx context.Context, mac string) (Sensor, error) {
 		&i.GatewaySeen,
 		&i.Pick,
 		&i.Description,
+		&i.Ownership,
 	)
 	return i, err
 }
 
 const insertAnalysisReport = `-- name: InsertAnalysisReport :exec
 INSERT INTO analysis_reports(
-    id, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key,
+    id, gateway, created_at, focus_start, focus_end, baseline_json, timezone, objective, question, window_key,
     model, reasoning_effort, prompt_version, schema_version, stats_version,
     report_json, coverage_json, visualizations_json, evidence_json, request_id,
     noteworthy_count, unusual_count, positive_count, sensor_count
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `
 
 type InsertAnalysisReportParams struct {
 	ID                 string `json:"id"`
+	Gateway            string `json:"gateway"`
 	CreatedAt          int64  `json:"created_at"`
 	FocusStart         int64  `json:"focus_start"`
 	FocusEnd           int64  `json:"focus_end"`
@@ -749,6 +1052,7 @@ type InsertAnalysisReportParams struct {
 func (q *Queries) InsertAnalysisReport(ctx context.Context, arg InsertAnalysisReportParams) error {
 	_, err := q.db.ExecContext(ctx, insertAnalysisReport,
 		arg.ID,
+		arg.Gateway,
 		arg.CreatedAt,
 		arg.FocusStart,
 		arg.FocusEnd,
@@ -792,16 +1096,17 @@ func (q *Queries) InsertAnalysisReportSensor(ctx context.Context, arg InsertAnal
 
 const insertEnergyModel = `-- name: InsertEnergyModel :one
 INSERT INTO energy_models(
-    created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
+    gateway, created, kind, fitted_from, fitted_to, base_kw, ua_kw_per_k,
     knee_c, ua_cold_kw_per_k, capacity_kwh_per_k, lag_hours,
     solar_gain_kw_per_kwm2, occ_kw,
     residual_sd_kwh_day, r2, cv_rmse, weekly_cv_rmse, days, active,
     forecast_daily, forecast_weekly, daily_band_pct, weekly_band_pct, learned_low, learned_high, station_offsets, cooldown, sensors
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertEnergyModelParams struct {
+	Gateway            string          `json:"gateway"`
 	Created            int64           `json:"created"`
 	Kind               string          `json:"kind"`
 	FittedFrom         sql.NullInt64   `json:"fitted_from"`
@@ -833,6 +1138,7 @@ type InsertEnergyModelParams struct {
 
 func (q *Queries) InsertEnergyModel(ctx context.Context, arg InsertEnergyModelParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, insertEnergyModel,
+		arg.Gateway,
 		arg.Created,
 		arg.Kind,
 		arg.FittedFrom,
@@ -867,9 +1173,9 @@ func (q *Queries) InsertEnergyModel(ctx context.Context, arg InsertEnergyModelPa
 }
 
 const insertForecast = `-- name: InsertForecast :exec
-INSERT INTO weather_forecast(start, temperature, wind, issued, source)
-VALUES(?, ?, ?, ?, ?)
-ON CONFLICT(start) DO UPDATE SET
+INSERT INTO weather_forecast(gateway, start, temperature, wind, issued, source)
+VALUES(?, ?, ?, ?, ?, ?)
+ON CONFLICT(gateway, start) DO UPDATE SET
     temperature = excluded.temperature,
     wind = excluded.wind,
     issued = excluded.issued,
@@ -877,6 +1183,7 @@ ON CONFLICT(start) DO UPDATE SET
 `
 
 type InsertForecastParams struct {
+	Gateway     string          `json:"gateway"`
 	Start       int64           `json:"start"`
 	Temperature float64         `json:"temperature"`
 	Wind        sql.NullFloat64 `json:"wind"`
@@ -886,6 +1193,7 @@ type InsertForecastParams struct {
 
 func (q *Queries) InsertForecast(ctx context.Context, arg InsertForecastParams) error {
 	_, err := q.db.ExecContext(ctx, insertForecast,
+		arg.Gateway,
 		arg.Start,
 		arg.Temperature,
 		arg.Wind,
@@ -896,12 +1204,13 @@ func (q *Queries) InsertForecast(ctx context.Context, arg InsertForecastParams) 
 }
 
 const insertMeterImport = `-- name: InsertMeterImport :one
-INSERT INTO meter_imports(sha256, filename, imported, rows, first, last)
-VALUES(?, ?, ?, ?, ?, ?)
+INSERT INTO meter_imports(gateway, sha256, filename, imported, rows, first, last)
+VALUES(?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertMeterImportParams struct {
+	Gateway  string `json:"gateway"`
 	Sha256   []byte `json:"sha256"`
 	Filename string `json:"filename"`
 	Imported int64  `json:"imported"`
@@ -912,6 +1221,7 @@ type InsertMeterImportParams struct {
 
 func (q *Queries) InsertMeterImport(ctx context.Context, arg InsertMeterImportParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, insertMeterImport,
+		arg.Gateway,
 		arg.Sha256,
 		arg.Filename,
 		arg.Imported,
@@ -972,14 +1282,20 @@ func (q *Queries) LatestSpotPriceEnd(ctx context.Context, area string) (int64, e
 }
 
 const meterImportByHash = `-- name: MeterImportByHash :one
-SELECT id, sha256, filename, imported, "rows", "first", "last" FROM meter_imports WHERE sha256 = ?
+SELECT id, gateway, sha256, filename, imported, "rows", "first", "last" FROM meter_imports WHERE gateway = ? AND sha256 = ?
 `
 
-func (q *Queries) MeterImportByHash(ctx context.Context, sha256 []byte) (MeterImport, error) {
-	row := q.db.QueryRowContext(ctx, meterImportByHash, sha256)
+type MeterImportByHashParams struct {
+	Gateway string `json:"gateway"`
+	Sha256  []byte `json:"sha256"`
+}
+
+func (q *Queries) MeterImportByHash(ctx context.Context, arg MeterImportByHashParams) (MeterImport, error) {
+	row := q.db.QueryRowContext(ctx, meterImportByHash, arg.Gateway, arg.Sha256)
 	var i MeterImport
 	err := row.Scan(
 		&i.ID,
+		&i.Gateway,
 		&i.Sha256,
 		&i.Filename,
 		&i.Imported,
@@ -993,6 +1309,7 @@ func (q *Queries) MeterImportByHash(ctx context.Context, sha256 []byte) (MeterIm
 const meterImports = `-- name: MeterImports :many
 SELECT id, filename, imported, rows, first AS first_ts, last AS last_ts
 FROM meter_imports
+WHERE gateway = ?
 ORDER BY imported DESC, id DESC
 `
 
@@ -1005,8 +1322,8 @@ type MeterImportsRow struct {
 	LastTs   int64  `json:"last_ts"`
 }
 
-func (q *Queries) MeterImports(ctx context.Context) ([]MeterImportsRow, error) {
-	rows, err := q.db.QueryContext(ctx, meterImports)
+func (q *Queries) MeterImports(ctx context.Context, gateway string) ([]MeterImportsRow, error) {
+	rows, err := q.db.QueryContext(ctx, meterImports, gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -1036,19 +1353,20 @@ func (q *Queries) MeterImports(ctx context.Context) ([]MeterImportsRow, error) {
 }
 
 const meterReadingsRange = `-- name: MeterReadingsRange :many
-SELECT start, "end", kwh, spot_c, import_id
+SELECT gateway, start, "end", kwh, spot_c, import_id
 FROM meter_readings
-WHERE start >= ? AND start < ?
+WHERE gateway = ? AND start >= ? AND start < ?
 ORDER BY start
 `
 
 type MeterReadingsRangeParams struct {
-	Start   int64 `json:"start"`
-	Start_2 int64 `json:"start_2"`
+	Gateway string `json:"gateway"`
+	Start   int64  `json:"start"`
+	Start_2 int64  `json:"start_2"`
 }
 
 func (q *Queries) MeterReadingsRange(ctx context.Context, arg MeterReadingsRangeParams) ([]MeterReading, error) {
-	rows, err := q.db.QueryContext(ctx, meterReadingsRange, arg.Start, arg.Start_2)
+	rows, err := q.db.QueryContext(ctx, meterReadingsRange, arg.Gateway, arg.Start, arg.Start_2)
 	if err != nil {
 		return nil, err
 	}
@@ -1057,6 +1375,7 @@ func (q *Queries) MeterReadingsRange(ctx context.Context, arg MeterReadingsRange
 	for rows.Next() {
 		var i MeterReading
 		if err := rows.Scan(
+			&i.Gateway,
 			&i.Start,
 			&i.End,
 			&i.Kwh,
@@ -1083,6 +1402,7 @@ SELECT CAST(count(*) AS INTEGER) AS count,
        CAST(COALESCE(SUM(kwh), 0.0) AS REAL) AS total_kwh,
        CAST(COALESCE(SUM("end" - start), 0) / 3600.0 AS REAL) AS hours
 FROM meter_readings
+WHERE gateway = ?
 `
 
 type MeterReadingsStatsRow struct {
@@ -1093,8 +1413,8 @@ type MeterReadingsStatsRow struct {
 	Hours    float64 `json:"hours"`
 }
 
-func (q *Queries) MeterReadingsStats(ctx context.Context) (MeterReadingsStatsRow, error) {
-	row := q.db.QueryRowContext(ctx, meterReadingsStats)
+func (q *Queries) MeterReadingsStats(ctx context.Context, gateway string) (MeterReadingsStatsRow, error) {
+	row := q.db.QueryRowContext(ctx, meterReadingsStats, gateway)
 	var i MeterReadingsStatsRow
 	err := row.Scan(
 		&i.Count,
@@ -1251,6 +1571,27 @@ func (q *Queries) PruneAnalysisReports(ctx context.Context, createdAt int64) (in
 	return result.RowsAffected()
 }
 
+const publicGateway = `-- name: PublicGateway :one
+SELECT g.id, g.mac, g.name, g.site, g.last_post, g.last_authorization FROM gateways g
+WHERE (g.id=?1 OR ?1=0)
+  AND EXISTS (SELECT 1 FROM sensors s WHERE s.gateway=g.mac AND NOT s.hidden)
+ORDER BY g.id LIMIT 1
+`
+
+func (q *Queries) PublicGateway(ctx context.Context, gatewayID int64) (Gateway, error) {
+	row := q.db.QueryRowContext(ctx, publicGateway, gatewayID)
+	var i Gateway
+	err := row.Scan(
+		&i.ID,
+		&i.Mac,
+		&i.Name,
+		&i.Site,
+		&i.LastPost,
+		&i.LastAuthorization,
+	)
+	return i, err
+}
+
 const record = `-- name: Record :execrows
 INSERT INTO readings(mac, stamp, measured, received, temperature, humidity, pressure, accel_x, accel_y, accel_z, tag_id, provisional)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(mac,stamp) DO NOTHING
@@ -1333,6 +1674,24 @@ func (q *Queries) Register(ctx context.Context, mac string) error {
 	return err
 }
 
+const releaseQuarantinedSensor = `-- name: ReleaseQuarantinedSensor :execrows
+DELETE FROM quarantined_sensors WHERE quarantined_sensors.mac=?1
+AND EXISTS (SELECT 1 FROM sensors WHERE sensors.mac=?1 AND sensors.gateway=?2)
+`
+
+type ReleaseQuarantinedSensorParams struct {
+	Mac     string `json:"mac"`
+	Gateway string `json:"gateway"`
+}
+
+func (q *Queries) ReleaseQuarantinedSensor(ctx context.Context, arg ReleaseQuarantinedSensorParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseQuarantinedSensor, arg.Mac, arg.Gateway)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const removeProvisional = `-- name: RemoveProvisional :exec
 DELETE FROM readings WHERE id=? AND provisional
 `
@@ -1371,19 +1730,19 @@ func (q *Queries) RevokeSession(ctx context.Context, tokenHash string) error {
 }
 
 const saveEnergyConfig = `-- name: SaveEnergyConfig :exec
-UPDATE energy_config SET enabled=?, public_visible=?, area=?, price_source=?, forecast_source=?,
+UPDATE energy_config SET enabled=?, public_visible=?, area=?, fixed_price_c=?, forecast_source=?,
     latitude=?, longitude=?, vat_percent=?, margin_c=?, transfer_day_c=?, transfer_night_c=?,
     tax_c=?, comfort_floor=?, frost_floor=?, max_heat_kw=?,
     occupied_temp_c=?, unoccupied_temp_c=?, forecast_occupancy=?,
     manual_targets=?, planned_stays=?, station_id=?, resolved_station=?,
-    outdoor_sensor=?, indoor_sensors=? WHERE id = 1
+    outdoor_sensor=?, indoor_sensors=? WHERE gateway = ?
 `
 
 type SaveEnergyConfigParams struct {
 	Enabled           bool            `json:"enabled"`
 	PublicVisible     bool            `json:"public_visible"`
 	Area              string          `json:"area"`
-	PriceSource       string          `json:"price_source"`
+	FixedPriceC       sql.NullFloat64 `json:"fixed_price_c"`
 	ForecastSource    string          `json:"forecast_source"`
 	Latitude          sql.NullFloat64 `json:"latitude"`
 	Longitude         sql.NullFloat64 `json:"longitude"`
@@ -1404,6 +1763,7 @@ type SaveEnergyConfigParams struct {
 	ResolvedStation   sql.NullInt64   `json:"resolved_station"`
 	OutdoorSensor     sql.NullString  `json:"outdoor_sensor"`
 	IndoorSensors     sql.NullString  `json:"indoor_sensors"`
+	Gateway           string          `json:"gateway"`
 }
 
 func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigParams) error {
@@ -1411,7 +1771,7 @@ func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigPara
 		arg.Enabled,
 		arg.PublicVisible,
 		arg.Area,
-		arg.PriceSource,
+		arg.FixedPriceC,
 		arg.ForecastSource,
 		arg.Latitude,
 		arg.Longitude,
@@ -1432,6 +1792,7 @@ func (q *Queries) SaveEnergyConfig(ctx context.Context, arg SaveEnergyConfigPara
 		arg.ResolvedStation,
 		arg.OutdoorSensor,
 		arg.IndoorSensors,
+		arg.Gateway,
 	)
 	return err
 }
@@ -1457,7 +1818,7 @@ func (q *Queries) SaveObservation(ctx context.Context, arg SaveObservationParams
 }
 
 const sensors = `-- name: Sensors :many
-SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description FROM sensors ORDER BY position,mac
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors ORDER BY position,mac
 `
 
 func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
@@ -1484,6 +1845,50 @@ func (q *Queries) Sensors(ctx context.Context) ([]Sensor, error) {
 			&i.GatewaySeen,
 			&i.Pick,
 			&i.Description,
+			&i.Ownership,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sensorsByGateway = `-- name: SensorsByGateway :many
+SELECT mac, name, position, hidden, pinned, temp_min, temp_max, humidity_min, humidity_max, movement_expected, gateway, gateway_seen, pick, description, ownership FROM sensors WHERE gateway=? ORDER BY position,mac
+`
+
+func (q *Queries) SensorsByGateway(ctx context.Context, gateway string) ([]Sensor, error) {
+	rows, err := q.db.QueryContext(ctx, sensorsByGateway, gateway)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Sensor{}
+	for rows.Next() {
+		var i Sensor
+		if err := rows.Scan(
+			&i.Mac,
+			&i.Name,
+			&i.Position,
+			&i.Hidden,
+			&i.Pinned,
+			&i.TempMin,
+			&i.TempMax,
+			&i.HumidityMin,
+			&i.HumidityMax,
+			&i.MovementExpected,
+			&i.Gateway,
+			&i.GatewaySeen,
+			&i.Pick,
+			&i.Description,
+			&i.Ownership,
 		); err != nil {
 			return nil, err
 		}
@@ -1509,32 +1914,71 @@ func (q *Queries) SessionExpiry(ctx context.Context, tokenHash string) (int64, e
 	return expires, err
 }
 
+const setAreaPriceSource = `-- name: SetAreaPriceSource :execrows
+UPDATE price_feeds SET price_source=?1
+WHERE area=?2 AND price_source!=?1
+`
+
+type SetAreaPriceSourceParams struct {
+	PriceSource string `json:"price_source"`
+	Area        string `json:"area"`
+}
+
+func (q *Queries) SetAreaPriceSource(ctx context.Context, arg SetAreaPriceSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setAreaPriceSource, arg.PriceSource, arg.Area)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setChosenSensors = `-- name: SetChosenSensors :exec
-UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE id = 1
+UPDATE energy_config SET outdoor_sensor=?, indoor_sensors=? WHERE gateway = ?
 `
 
 type SetChosenSensorsParams struct {
 	OutdoorSensor sql.NullString `json:"outdoor_sensor"`
 	IndoorSensors sql.NullString `json:"indoor_sensors"`
+	Gateway       string         `json:"gateway"`
 }
 
 func (q *Queries) SetChosenSensors(ctx context.Context, arg SetChosenSensorsParams) error {
-	_, err := q.db.ExecContext(ctx, setChosenSensors, arg.OutdoorSensor, arg.IndoorSensors)
+	_, err := q.db.ExecContext(ctx, setChosenSensors, arg.OutdoorSensor, arg.IndoorSensors, arg.Gateway)
+	return err
+}
+
+const setGatewaySite = `-- name: SetGatewaySite :exec
+UPDATE gateways SET site=? WHERE mac=?
+`
+
+type SetGatewaySiteParams struct {
+	Site string `json:"site"`
+	Mac  string `json:"mac"`
+}
+
+func (q *Queries) SetGatewaySite(ctx context.Context, arg SetGatewaySiteParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewaySite, arg.Site, arg.Mac)
 	return err
 }
 
 const setPick = `-- name: SetPick :execrows
-UPDATE sensors SET pick=? WHERE mac=? AND name=? AND NOT hidden
+UPDATE sensors SET pick=? WHERE mac=? AND name=? AND ownership=? AND NOT hidden
 `
 
 type SetPickParams struct {
-	Pick string `json:"pick"`
-	Mac  string `json:"mac"`
-	Name string `json:"name"`
+	Pick      string `json:"pick"`
+	Mac       string `json:"mac"`
+	Name      string `json:"name"`
+	Ownership string `json:"ownership"`
 }
 
 func (q *Queries) SetPick(ctx context.Context, arg SetPickParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setPick, arg.Pick, arg.Mac, arg.Name)
+	result, err := q.db.ExecContext(ctx, setPick,
+		arg.Pick,
+		arg.Mac,
+		arg.Name,
+		arg.Ownership,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1543,17 +1987,23 @@ func (q *Queries) SetPick(ctx context.Context, arg SetPickParams) (int64, error)
 
 const setResolvedStation = `-- name: SetResolvedStation :execrows
 UPDATE energy_config SET resolved_station=?
-WHERE id=1 AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL
+WHERE gateway=? AND enabled AND forecast_source='fmi' AND latitude=? AND longitude=? AND station_id IS NULL
 `
 
 type SetResolvedStationParams struct {
 	ResolvedStation sql.NullInt64   `json:"resolved_station"`
+	Gateway         string          `json:"gateway"`
 	Latitude        sql.NullFloat64 `json:"latitude"`
 	Longitude       sql.NullFloat64 `json:"longitude"`
 }
 
 func (q *Queries) SetResolvedStation(ctx context.Context, arg SetResolvedStationParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setResolvedStation, arg.ResolvedStation, arg.Latitude, arg.Longitude)
+	result, err := q.db.ExecContext(ctx, setResolvedStation,
+		arg.ResolvedStation,
+		arg.Gateway,
+		arg.Latitude,
+		arg.Longitude,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1697,9 +2147,9 @@ func (q *Queries) StationHours(ctx context.Context, arg StationHoursParams) ([]W
 }
 
 const upsertMeterReading = `-- name: UpsertMeterReading :exec
-INSERT INTO meter_readings(start, "end", kwh, spot_c, import_id)
-VALUES(?, ?, ?, ?, ?)
-ON CONFLICT(start) DO UPDATE SET
+INSERT INTO meter_readings(gateway, start, "end", kwh, spot_c, import_id)
+VALUES(?, ?, ?, ?, ?, ?)
+ON CONFLICT(gateway, start) DO UPDATE SET
     "end" = excluded."end",
     kwh = excluded.kwh,
     spot_c = excluded.spot_c,
@@ -1707,6 +2157,7 @@ ON CONFLICT(start) DO UPDATE SET
 `
 
 type UpsertMeterReadingParams struct {
+	Gateway  string          `json:"gateway"`
 	Start    int64           `json:"start"`
 	End      int64           `json:"end"`
 	Kwh      float64         `json:"kwh"`
@@ -1716,6 +2167,7 @@ type UpsertMeterReadingParams struct {
 
 func (q *Queries) UpsertMeterReading(ctx context.Context, arg UpsertMeterReadingParams) error {
 	_, err := q.db.ExecContext(ctx, upsertMeterReading,
+		arg.Gateway,
 		arg.Start,
 		arg.End,
 		arg.Kwh,

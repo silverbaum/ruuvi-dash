@@ -99,7 +99,8 @@ func (a *app) fetchStationChunk(ctx context.Context, id, lo, hi int64) (int, int
 		return 0, 0, err
 	}
 	var fc struct {
-		Rows []struct {
+		XMLName xml.Name
+		Rows    []struct {
 			Time  string `xml:"Time"`
 			Name  string `xml:"ParameterName"`
 			Value string `xml:"ParameterValue"`
@@ -122,6 +123,9 @@ func (a *app) fetchStationChunk(ctx context.Context, id, lo, hi int64) (int, int
 		rows[start] = temp
 	}
 	if len(rows) == 0 {
+		if fc.XMLName.Local == "FeatureCollection" || fc.XMLName.Local == "collection" {
+			return 0, 0, nil
+		}
 		return 0, 0, errors.New("no valid hourly observations from FMI")
 	}
 	tx, err := a.BeginTx(ctx, nil)
@@ -141,23 +145,29 @@ func (a *app) fetchStationChunk(ctx context.Context, id, lo, hi int64) (int, int
 	return len(rows), changed, tx.Commit()
 }
 
-func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) error {
+// refreshObservations reports whether any new observations were stored, even when a later fetch fails.
+func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) (bool, error) {
 	end := a.now().UTC().Truncate(time.Hour).Unix()
 	id := cfg.ResolvedStation.Int64
 	if id == 0 {
 		found, err := a.nearestStation(ctx, cfg.Latitude.Float64, cfg.Longitude.Float64, end-3600)
 		if err != nil {
-			return err
+			return false, err
 		}
-		n, err := a.SetResolvedStation(ctx, db.SetResolvedStationParams{ResolvedStation: ptrNullInt(&found), Latitude: cfg.Latitude, Longitude: cfg.Longitude})
+		n, err := a.SetResolvedStation(ctx, db.SetResolvedStationParams{
+			ResolvedStation: ptrNullInt(&found),
+			Gateway:         cfg.Gateway,
+			Latitude:        cfg.Latitude,
+			Longitude:       cfg.Longitude,
+		})
 		if err != nil || n == 0 {
-			return err
+			return false, err
 		}
 		id = found
 	}
-	meters, err := a.MeterImports(ctx)
+	meters, err := a.MeterImports(ctx, cfg.Gateway)
 	if err != nil {
-		return err
+		return false, err
 	}
 	changed := false
 	defer func() {
@@ -179,7 +189,7 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 		if int64(len(existing)) >= expected || settled && int64(len(existing))*100 >= expected*97 {
 			return
 		}
-		chunk := [2]int64{id, lo}
+		chunk := [3]int64{id, lo, hi}
 		a.energyMu.Lock()
 		patchy := settled && a.energy.patchyChunks[chunk]
 		a.energyMu.Unlock()
@@ -192,13 +202,16 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 			failure = err
 			return
 		}
-		changed = changed || stored > 0
+		if stored > 0 {
+			changed = true
+			a.invalidatePickChecksForStation(id)
+		}
 		if int64(n)*100 < expected*97 {
 			failure = errStationGaps
 			if settled {
 				a.energyMu.Lock()
 				if a.energy.patchyChunks == nil {
-					a.energy.patchyChunks = map[[2]int64]bool{}
+					a.energy.patchyChunks = map[[3]int64]bool{}
 				}
 				a.energy.patchyChunks[chunk] = true
 				a.energyMu.Unlock()
@@ -210,10 +223,10 @@ func (a *app) refreshObservations(ctx context.Context, cfg db.EnergyConfig) erro
 		last := min(end, (imp.LastTs+3599)/3600*3600)
 		for lo := imp.FirstTs / 3600 * 3600; lo < last; lo += 30 * 86400 {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return changed, ctx.Err()
 			}
 			fetch(lo, min(lo+30*86400, last))
 		}
 	}
-	return failure
+	return changed, failure
 }

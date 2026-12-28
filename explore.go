@@ -159,7 +159,7 @@ func (s *store) explore(ctx context.Context, start, end, now int64) (map[string]
 		gap = 600
 	}
 	rows, err := s.QueryContext(ctx, `SELECT mac, measured,temperature,humidity,pressure,accel_x,accel_y,accel_z
- FROM sensors CROSS JOIN readings USING(mac) WHERE NOT hidden AND measured BETWEEN
+ FROM sensors CROSS JOIN readings USING(mac) WHERE NOT hidden AND sensors.gateway IN (SELECT mac FROM gateways) AND measured BETWEEN
  COALESCE((SELECT MAX(r.measured) FROM readings r WHERE r.mac=sensors.mac AND r.measured<?), ?) AND ?
  ORDER BY sensors.mac,readings.measured,readings.id`, start, start, end)
 	if err != nil {

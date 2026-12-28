@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,6 +98,8 @@ type app struct {
 	fmiURL               string
 	nowFn                func() time.Time
 	energyWake           chan struct{}
+	pickMu               sync.Mutex
+	pickChecks           map[int64]pickCheck
 	energyMu             sync.Mutex
 	energy               energyRuntime
 	allowBackfill        bool
@@ -226,6 +229,9 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if result.adoptedGateway != "" {
+		a.adoptGatewayEnergyState(result.adoptedGateway)
+	}
 	if result.inserted > 0 {
 		a.notify()
 	}
@@ -233,7 +239,7 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) error {
 }
 
 type overviewGateway struct {
-	ID   int    `json:"id"`
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
@@ -251,24 +257,34 @@ func (a *app) overview(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// List only gateways with visible sensors, so hidden ones leave no trace.
+	used := make(map[int64]bool)
+	for _, s := range sensors {
+		used[s.Gateway] = true
+	}
 	gateways := []overviewGateway{}
-	for i, g := range known {
-		used := false
-		for j := range sensors {
-			if sensors[j].gatewayMac == g.Mac {
-				sensors[j].Gateway = i + 1
-				used = true
-			}
-		}
-		if used {
-			gateways = append(gateways, overviewGateway{ID: i + 1, Name: g.Name})
+	for _, g := range known {
+		if used[g.ID] {
+			gateways = append(gateways, overviewGateway{ID: g.ID, Name: g.Name})
+			delete(used, g.ID)
 		}
 	}
-	return respond(w, map[string]any{
+	// A site removed between the two reads can no longer be selected.
+	sensors = slices.DeleteFunc(sensors, func(s sensor) bool { return used[s.Gateway] })
+	csrf := a.session(r)
+	result := map[string]any{
 		"inactive_days": c.InactiveDays, "hide_inactive": c.HideInactive, "gateways": gateways,
 		"sensors": sensors, "stale": c.Stale, "now": time.Now().Unix(),
-		"enabled": a.password != "", "csrf": a.session(r), "ai": a.apiKey != "" && a.password != "",
-	})
+		"enabled": a.password != "", "csrf": csrf, "ai": a.apiKey != "" && a.password != "",
+	}
+	// A site can still have saved reports after its last sensor moves.
+	if csrf != "" && len(known) != len(gateways) {
+		all := make([]overviewGateway, len(known))
+		for i, g := range known {
+			all[i] = overviewGateway{ID: g.ID, Name: g.Name}
+		}
+		result["configuredGateways"] = all
+	}
+	return respond(w, result)
 }
 
 func (a *app) graph(w http.ResponseWriter, r *http.Request) error {

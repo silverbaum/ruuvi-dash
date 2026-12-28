@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"math"
@@ -400,6 +401,7 @@ type analyzeRequestParams struct {
 	CompareEnd   *int64   `json:"compareEnd"`
 	Save         *bool    `json:"save"`
 	RequestID    string   `json:"requestId"`
+	Gateway      *int64   `json:"gateway"`
 }
 
 func splitCSVParam(values []string) []string {
@@ -422,6 +424,18 @@ func parseOptionalInt64(raw string) (*int64, error) {
 	v, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return nil, problem{400, "Invalid timestamp"}
+	}
+	return &v, nil
+}
+
+func parseOptionalGatewayID(raw string) (*int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return nil, problem{400, "Unknown gateway"}
 	}
 	return &v, nil
 }
@@ -487,6 +501,9 @@ func parseAnalyzeRequest(w http.ResponseWriter, r *http.Request) (analyzeRequest
 		if p.CompareEnd, err = parseOptionalInt64(get("compare_end", "compareEnd")); err != nil {
 			return p, err
 		}
+		if p.Gateway, err = parseOptionalGatewayID(get("gateway")); err != nil {
+			return p, err
+		}
 		if sv := get("save"); sv != "" {
 			b, err := strconv.ParseBool(sv)
 			if err != nil {
@@ -504,6 +521,12 @@ func parseAnalyzeRequest(w http.ResponseWriter, r *http.Request) (analyzeRequest
 	}
 	if p.Objective == "" {
 		p.Objective = q.Get("objective")
+	}
+	if p.Gateway == nil && q.Get("gateway") != "" {
+		var err error
+		if p.Gateway, err = parseOptionalGatewayID(q.Get("gateway")); err != nil {
+			return p, err
+		}
 	}
 	return p, nil
 }
@@ -531,6 +554,26 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
+func cleanRequestID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if len(id) > 64 {
+		return "", problem{400, "Invalid request identifier"}
+	}
+	return id, nil
+}
+
+func (a *app) scopeToGateway(ctx context.Context, scope *analysisScope, id *int64, isAdmin bool) error {
+	resolved, err := a.resolveGatewayID(ctx, id, isAdmin)
+	if err != nil {
+		return err
+	}
+	if !resolved.ok || resolved.id == 0 {
+		return problem{400, "No visible sensors available for analysis"}
+	}
+	scope.Gateway, scope.GatewayID, scope.Site = resolved.mac, resolved.id, resolved.site
+	return nil
+}
+
 func (a *app) authenticateAnalyze(w http.ResponseWriter, r *http.Request) (analyzeRequestParams, bool, error) {
 	isAdmin := a.validCSRF(r)
 	params, err := parseAnalyzeRequest(w, r)
@@ -554,6 +597,9 @@ func (a *app) analyzePreview(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now().Unix()
 	scope, err := resolveAnalyzeScope(params, now)
 	if err != nil {
+		return err
+	}
+	if err := a.scopeToGateway(r.Context(), &scope, params.Gateway, isAdmin); err != nil {
 		return err
 	}
 	cfg, err := a.Settings(r.Context())
@@ -604,13 +650,20 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reqID := strings.TrimSpace(params.RequestID)
-	if len(reqID) > 64 {
-		return problem{400, "Invalid request identifier"}
+	if err := a.scopeToGateway(r.Context(), &scope, params.Gateway, isAdmin); err != nil {
+		return err
+	}
+	reqID, err := cleanRequestID(params.RequestID)
+	if err != nil {
+		return err
 	}
 	// Recover completed report if the client retries the same request_id.
 	if reqID != "" && isAdmin {
-		if existing, ok, err := a.findVisibleReportByRequestID(r.Context(), reqID); err == nil && ok {
+		existing, ok, err := findReportByRequestID(r.Context(), a.DB, reqID, scope)
+		if err != nil {
+			return err
+		}
+		if ok {
 			return respond(w, existing)
 		}
 	}
@@ -627,7 +680,11 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 
 	// Re-check request_id after acquiring the lock in case a concurrent duplicate just finished.
 	if isAdmin {
-		if existing, ok, err := a.findVisibleReportByRequestID(r.Context(), reqID); err == nil && ok {
+		existing, ok, err := findReportByRequestID(r.Context(), a.DB, reqID, scope)
+		if err != nil {
+			return err
+		}
+		if ok {
 			return respond(w, existing)
 		}
 	}
@@ -647,16 +704,14 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// Recheck visibility immediately before returning or saving so a sensor hidden
-	// or forgotten while OpenAI was running can never leak.
+	// Recheck the source immediately before returning or saving so a sensor hidden,
+	// moved or forgotten while OpenAI was running can never leak.
+	if err := a.checkReportSource(r.Context(), rep); err != nil {
+		return err
+	}
 	visibleNow, err := a.visibleSensorMACs(r.Context())
 	if err != nil {
 		return err
-	}
-	for _, sr := range rep.sensors {
-		if !visibleNow[sr.Mac] {
-			return problem{409, "A sensor in this analysis was hidden or removed during generation"}
-		}
 	}
 
 	resolved := resolveFindings(raw, rep, visibleNow)
@@ -694,6 +749,9 @@ func (a *app) analyze(w http.ResponseWriter, r *http.Request) error {
 	if shouldSave {
 		rep.snapshot.Evidence = response.Evidence
 		id, saveErr := a.saveAnalysisReport(r.Context(), response, rep.snapshot)
+		if conflict := (problem{}); errors.As(saveErr, &conflict) {
+			return conflict
+		}
 		if saveErr != nil {
 			log.Printf("save analysis report failed: %v", saveErr)
 			response.Saved = false

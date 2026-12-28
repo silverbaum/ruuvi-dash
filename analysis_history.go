@@ -45,8 +45,136 @@ type savedReportDetail struct {
 	Snapshot    reportSnapshot `json:"snapshot"`
 }
 
+var (
+	reportSourceChanged = problem{409, "A sensor or gateway in this analysis was hidden, moved or removed. Run the analysis again."}
+	requestIDReused     = problem{409, "This request identifier was already used for another analysis"}
+)
+
+// reportGateway returns the address behind a scope's gateway ID. A gateway that was removed
+// and added again has a new ID, so reports built before the removal no longer match.
+func reportGateway(ctx context.Context, q *db.Queries, scope analysisScope) (string, error) {
+	if scope.GatewayID <= 0 {
+		return "", reportSourceChanged
+	}
+	gw, err := q.GatewayByID(ctx, scope.GatewayID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", reportSourceChanged
+	}
+	return gw.Mac, err
+}
+
+func checkReportSensors(ctx context.Context, q *db.Queries, gateway string, refs []sensorRef) error {
+	sensors, err := q.SensorsByGateway(ctx, gateway)
+	if err != nil {
+		return err
+	}
+	eligible := make(map[string]string, len(sensors))
+	for _, sn := range sensors {
+		if !sn.Hidden {
+			eligible[sn.Mac] = sn.Ownership
+		}
+	}
+	for _, ref := range refs {
+		if ownership, ok := eligible[ref.Mac]; !ok || ownership != ref.Ownership {
+			return reportSourceChanged
+		}
+	}
+	return nil
+}
+
+// inferLegacyReportScope assigns a report generated before gateway IDs and sensor
+// ownership were recorded. Every referenced sensor must still be visible and on
+// the same configured gateway.
+func inferLegacyReportScope(ctx context.Context, q *db.Queries, rep *insight) error {
+	if len(rep.Sensors) == 0 {
+		return reportSourceChanged
+	}
+	sensors, err := q.Sensors(ctx)
+	if err != nil {
+		return err
+	}
+	byMac := make(map[string]db.Sensor, len(sensors))
+	for _, sn := range sensors {
+		byMac[sn.Mac] = sn
+	}
+	gateway := ""
+	for i := range rep.Sensors {
+		ref := &rep.Sensors[i]
+		sn, ok := byMac[ref.Mac]
+		if !ok || sn.Hidden || sn.Gateway == "" {
+			return reportSourceChanged
+		}
+		if gateway == "" {
+			gateway = sn.Gateway
+		} else if gateway != sn.Gateway {
+			return reportSourceChanged
+		}
+		if ref.Ownership == "" {
+			ref.Ownership = sn.Ownership
+		} else if ref.Ownership != sn.Ownership {
+			return reportSourceChanged
+		}
+	}
+	gw, err := q.GatewayByMac(ctx, gateway)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reportSourceChanged
+	}
+	if err != nil {
+		return err
+	}
+	rep.Scope.Gateway = gw.Mac
+	rep.Scope.GatewayID = gw.ID
+	return nil
+}
+
+func (s *store) checkReportSource(ctx context.Context, rep analysisReport) error {
+	tx, err := s.beginReadSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := s.WithTx(tx)
+	gateway, err := reportGateway(ctx, q, rep.scope)
+	if err != nil {
+		return err
+	}
+	return checkReportSensors(ctx, q, gateway, rep.sensors)
+}
+
 // saveAnalysisReport persists a validated report and all contributing sensors atomically.
+// Saving the same report again returns the stored ID.
 func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap reportSnapshot) (string, error) {
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	q := s.WithTx(tx)
+
+	if rep.Scope.GatewayID > 0 {
+		if rep.Scope.Gateway, err = reportGateway(ctx, q, rep.Scope); err != nil {
+			return "", err
+		}
+	} else if err := inferLegacyReportScope(ctx, q, &rep); err != nil {
+		return "", err
+	}
+	if rep.RequestID == "" {
+		rep.RequestID = newID()
+	}
+	existing, ok, err := findReportByRequestID(ctx, tx, rep.RequestID, rep.Scope)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		if existing.AsOf != rep.AsOf {
+			return "", requestIDReused
+		}
+		return existing.ID, nil
+	}
+	if err := checkReportSensors(ctx, q, rep.Scope.Gateway, rep.Sensors); err != nil {
+		return "", err
+	}
+
 	id := newID()
 	rep.ID = id
 	rep.Saved = true
@@ -91,18 +219,6 @@ func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap report
 		return "", err
 	}
 
-	reqID := rep.RequestID
-	if reqID == "" {
-		reqID = newID()
-	}
-
-	tx, err := s.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	q := s.WithTx(tx)
-
 	err = q.InsertAnalysisReport(ctx, db.InsertAnalysisReportParams{
 		ID:                 id,
 		CreatedAt:          rep.AsOf,
@@ -122,11 +238,12 @@ func (s *store) saveAnalysisReport(ctx context.Context, rep insight, snap report
 		CoverageJson:       string(covJSON),
 		VisualizationsJson: string(vizJSON),
 		EvidenceJson:       string(evJSON),
-		RequestID:          reqID,
+		RequestID:          rep.RequestID,
 		NoteworthyCount:    noteworthy,
 		UnusualCount:       unusual,
 		PositiveCount:      positive,
 		SensorCount:        int64(len(rep.Sensors)),
+		Gateway:            rep.Scope.Gateway,
 	})
 	if err != nil {
 		return "", err
@@ -153,44 +270,43 @@ const visibleReportFilterSQL = `NOT r.invalidated
       WHERE ars.report_id = r.id AND (s.mac IS NULL OR s.hidden)
   )`
 
-func (s *store) findVisibleReportByRequestID(ctx context.Context, reqID string) (insight, bool, error) {
-	var row db.AnalysisReport
-	err := s.QueryRowContext(ctx, `SELECT r.id, r.created_at, r.focus_start, r.focus_end, r.baseline_json, r.timezone, r.objective,
- r.question, r.window_key, r.model, r.reasoning_effort, r.prompt_version, r.schema_version, r.stats_version,
- r.report_json, r.coverage_json, r.visualizations_json, r.evidence_json, r.request_id,
- r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated
- FROM analysis_reports r WHERE r.request_id = ? AND `+visibleReportFilterSQL, reqID).Scan(
-		&row.ID, &row.CreatedAt, &row.FocusStart, &row.FocusEnd, &row.BaselineJson, &row.Timezone, &row.Objective,
-		&row.Question, &row.WindowKey, &row.Model, &row.ReasoningEffort, &row.PromptVersion, &row.SchemaVersion, &row.StatsVersion,
-		&row.ReportJson, &row.CoverageJson, &row.VisualizationsJson, &row.EvidenceJson, &row.RequestID,
-		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated,
-	)
+// findReportByRequestID returns the stored report when a request is repeated. An identifier that
+// belongs to another gateway, another request or a report that is no longer visible is refused.
+func findReportByRequestID(ctx context.Context, conn db.DBTX, reqID string, scope analysisScope) (insight, bool, error) {
+	var id string
+	var payload sql.NullString
+	err := conn.QueryRowContext(ctx, `SELECT r.id,
+ CASE WHEN r.gateway = ? AND `+visibleReportFilterSQL+` THEN r.report_json END
+ FROM analysis_reports r WHERE r.request_id = ?`, scope.Gateway, reqID).Scan(&id, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return insight{}, false, nil
 	}
 	if err != nil {
 		return insight{}, false, err
 	}
+	if !payload.Valid {
+		return insight{}, false, requestIDReused
+	}
 	var rep insight
-	if err := json.Unmarshal([]byte(row.ReportJson), &rep); err != nil {
+	if err := json.Unmarshal([]byte(payload.String), &rep); err != nil {
 		return insight{}, false, err
 	}
-	rep.ID = row.ID
+	// Older reports only recorded the address, already checked above.
+	if (rep.Scope.GatewayID != 0 && rep.Scope.GatewayID != scope.GatewayID) || !rep.Scope.sameRequest(scope) {
+		return insight{}, false, requestIDReused
+	}
+	rep.ID = id
 	rep.Saved = true
+	rep.Scope.Gateway = scope.Gateway
 	return rep, true, nil
 }
 
 func (s *store) getVisibleReport(ctx context.Context, id string) (savedReportDetail, error) {
 	var row db.AnalysisReport
-	err := s.QueryRowContext(ctx, `SELECT r.id, r.created_at, r.focus_start, r.focus_end, r.baseline_json, r.timezone, r.objective,
- r.question, r.window_key, r.model, r.reasoning_effort, r.prompt_version, r.schema_version, r.stats_version,
- r.report_json, r.coverage_json, r.visualizations_json, r.evidence_json, r.request_id,
- r.noteworthy_count, r.unusual_count, r.positive_count, r.sensor_count, r.invalidated
+	err := s.QueryRowContext(ctx, `SELECT r.id, r.created_at, r.focus_start, r.focus_end,
+ r.report_json, r.evidence_json, r.gateway
  FROM analysis_reports r WHERE r.id = ? AND `+visibleReportFilterSQL, id).Scan(
-		&row.ID, &row.CreatedAt, &row.FocusStart, &row.FocusEnd, &row.BaselineJson, &row.Timezone, &row.Objective,
-		&row.Question, &row.WindowKey, &row.Model, &row.ReasoningEffort, &row.PromptVersion, &row.SchemaVersion, &row.StatsVersion,
-		&row.ReportJson, &row.CoverageJson, &row.VisualizationsJson, &row.EvidenceJson, &row.RequestID,
-		&row.NoteworthyCount, &row.UnusualCount, &row.PositiveCount, &row.SensorCount, &row.Invalidated,
+		&row.ID, &row.CreatedAt, &row.FocusStart, &row.FocusEnd, &row.ReportJson, &row.EvidenceJson, &row.Gateway,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return savedReportDetail{}, problem{404, "Analysis report not found"}
@@ -204,19 +320,22 @@ func (s *store) getVisibleReport(ctx context.Context, id string) (savedReportDet
 	}
 	rep.ID = row.ID
 	rep.Saved = true
+	rep.Scope.Gateway = row.Gateway
 	var snap reportSnapshot
 	_ = json.Unmarshal([]byte(row.EvidenceJson), &snap)
 
 	// Check whether underlying raw readings for the analyzed period are still retained.
-	var retained int64
-	_ = s.QueryRowContext(ctx, `SELECT count(*) FROM readings WHERE mac IN (
+	var retained bool
+	if err := s.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE mac IN (
   SELECT mac FROM analysis_report_sensors WHERE report_id = ?
- ) AND measured BETWEEN ? AND ? LIMIT 1`, row.ID, row.FocusStart, row.FocusEnd).Scan(&retained)
+ ) AND measured BETWEEN ? AND ?)`, row.ID, row.FocusStart, row.FocusEnd).Scan(&retained); err != nil {
+		return savedReportDetail{}, err
+	}
 
 	return savedReportDetail{
 		insight:     rep,
 		CreatedAt:   row.CreatedAt,
-		DataExpired: retained == 0,
+		DataExpired: !retained,
 		Snapshot:    snap,
 	}, nil
 }
@@ -235,6 +354,20 @@ func (a *app) listReportsHandler(w http.ResponseWriter, r *http.Request) error {
 
 	where := []string{visibleReportFilterSQL}
 	var args []any
+
+	if q.Get("legacy") == "true" {
+		if q.Has("gateway") {
+			return problem{400, "Legacy reports have no gateway"}
+		}
+		where = append(where, "r.gateway = ''")
+	} else {
+		gw, err := a.resolveGateway(r.Context(), r, true)
+		if err != nil {
+			return err
+		}
+		where = append(where, "r.gateway != '' AND r.gateway = ?")
+		args = append(args, gw.mac)
+	}
 
 	if obj := strings.TrimSpace(q.Get("objective")); obj != "" {
 		if !allowedObjectives[obj] {
@@ -347,23 +480,12 @@ func (a *app) saveReportHandler(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	if !body.Report.valid() {
+	if !body.Report.valid() || len(body.Report.Sensors) == 0 {
 		return problem{400, "Invalid analysis report"}
 	}
-	// Verify all referenced sensors still exist and are visible.
-	visible, err := a.visibleSensorMACs(r.Context())
-	if err != nil {
+	var err error
+	if body.Report.RequestID, err = cleanRequestID(body.Report.RequestID); err != nil {
 		return err
-	}
-	for _, sr := range body.Report.Sensors {
-		if !visible[sr.Mac] {
-			return problem{409, "Cannot save report referencing a hidden or deleted sensor"}
-		}
-	}
-	if body.Report.RequestID != "" {
-		if existing, ok, err := a.findVisibleReportByRequestID(r.Context(), body.Report.RequestID); err == nil && ok {
-			return respond(w, map[string]any{"id": existing.ID, "saved": true})
-		}
 	}
 	id, err := a.saveAnalysisReport(r.Context(), body.Report, body.Snapshot)
 	if err != nil {
@@ -616,17 +738,27 @@ func buildReportComparison(a, b savedReportDetail) reportComparisonResult {
 	return res
 }
 
-func (a *app) compareReportsHandler(w http.ResponseWriter, r *http.Request) error {
-	idA := r.URL.Query().Get("a")
-	idB := r.URL.Query().Get("b")
+func (s *store) reportsToCompare(ctx context.Context, idA, idB string) (savedReportDetail, savedReportDetail, error) {
 	if idA == "" || idB == "" || idA == idB {
-		return problem{400, "Choose two distinct saved reports to compare"}
+		return savedReportDetail{}, savedReportDetail{}, problem{400, "Choose two distinct saved reports to compare"}
 	}
-	repA, err := a.getVisibleReport(r.Context(), idA)
+	repA, err := s.getVisibleReport(ctx, idA)
 	if err != nil {
-		return err
+		return savedReportDetail{}, savedReportDetail{}, err
 	}
-	repB, err := a.getVisibleReport(r.Context(), idB)
+	repB, err := s.getVisibleReport(ctx, idB)
+	if err != nil {
+		return savedReportDetail{}, savedReportDetail{}, err
+	}
+	if repA.Scope.Gateway == "" || repA.Scope.Gateway != repB.Scope.Gateway {
+		return savedReportDetail{}, savedReportDetail{}, problem{400, "Choose reports from the same site"}
+	}
+	return repA, repB, nil
+}
+
+func (a *app) compareReportsHandler(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	repA, repB, err := a.reportsToCompare(r.Context(), q.Get("a"), q.Get("b"))
 	if err != nil {
 		return err
 	}
@@ -645,14 +777,7 @@ func (a *app) compareAnalyzeHandler(w http.ResponseWriter, r *http.Request) erro
 	if err := decode(r, &body); err != nil {
 		return err
 	}
-	if body.A == "" || body.B == "" || body.A == body.B {
-		return problem{400, "Choose two distinct saved reports to compare"}
-	}
-	repA, err := a.getVisibleReport(r.Context(), body.A)
-	if err != nil {
-		return err
-	}
-	repB, err := a.getVisibleReport(r.Context(), body.B)
+	repA, repB, err := a.reportsToCompare(r.Context(), body.A, body.B)
 	if err != nil {
 		return err
 	}
@@ -689,6 +814,15 @@ func (a *app) compareAnalyzeHandler(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	// Either report can be removed or hidden during the external request.
+	var visible int
+	if err := a.QueryRowContext(r.Context(), `SELECT count(*) FROM analysis_reports r
+ WHERE r.id IN (?, ?) AND r.gateway = ? AND `+visibleReportFilterSQL, body.A, body.B, repA.Scope.Gateway).Scan(&visible); err != nil {
+		return err
+	}
+	if visible != 2 {
+		return problem{409, "A report in this comparison is no longer available"}
+	}
 	// Resolve findings without allowing fabricated evidence_ids.
 	out := interpretation{Analysis: raw.Analysis, Quality: raw.Quality, Findings: make([]finding, 0, len(raw.Findings))}
 	for _, rf := range raw.Findings {
@@ -706,8 +840,15 @@ func (a *app) compareAnalyzeHandler(w http.ResponseWriter, r *http.Request) erro
 // annotateRecurrence matches each finding in the new report against recent visible saved reports
 // using calculated evidence and stable (category, sensor, metric) classifications — never prose similarity.
 func (s *store) annotateRecurrence(ctx context.Context, current *insight, curSnap reportSnapshot) {
-	rows, err := s.QueryContext(ctx, `SELECT r.id, r.created_at, r.report_json, r.evidence_json
- FROM analysis_reports r WHERE `+visibleReportFilterSQL+` ORDER BY r.created_at DESC LIMIT 8`)
+	query := `SELECT r.id, r.created_at, r.report_json, r.evidence_json
+ FROM analysis_reports r WHERE ` + visibleReportFilterSQL
+	var args []any
+	if current.Scope.Gateway != "" {
+		query += ` AND r.gateway = ?`
+		args = append(args, current.Scope.Gateway)
+	}
+	query += ` ORDER BY r.created_at DESC LIMIT 8`
+	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return
 	}

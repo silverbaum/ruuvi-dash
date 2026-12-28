@@ -12,33 +12,44 @@
     type Schema,
   } from './data'
   import EnergySettings from './EnergySettings.svelte'
+  import LegacyReports from './LegacyReports.svelte'
   let {
     overview,
     refresh,
     now,
     openHistory,
     onLogout,
+    gatewayId = null,
+    tab = $bindable<Tab>(location.hash === '#tariff' ? 'energy' : 'sensors'),
+    dirty = $bindable(false),
+    onGateways,
   }: {
     onLogout: () => void
     openHistory: (mac: string) => void
     now: number
     overview: Schema['Overview']
     refresh: () => Promise<void>
+    gatewayId?: number | null
+    tab?: Tab
+    dirty?: boolean
+    onGateways?: (gateways: Schema['GatewayStatus'][]) => void
   } = $props()
   let admin = $state<Schema['Admin']>()
   let password = $state(''),
     error = $state(''),
     notice = $state(''),
     busy = $state(false)
-  const tabs = [
+  const siteTabs = [
     ['sensors', 'Sensors'],
+    ['energy', 'Energy'],
+  ] as const
+  const globalTabs = [
     ['gateways', 'Gateways'],
     ['ai', 'AI'],
-    ['energy', 'Energy'],
     ['data', 'Data'],
   ] as const
+  const tabs = [...siteTabs, ...globalTabs] as const
   type Tab = (typeof tabs)[number][0]
-  let tab = $state<Tab>(location.hash === '#tariff' ? 'energy' : 'sensors')
   function switchTab(event: KeyboardEvent) {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
     if (!step) return
@@ -64,6 +75,19 @@
   const filters = ['All', 'Online', 'Offline', 'Inactive', 'Hidden']
   let activity = $derived(new Map(admin?.activity.map((row) => [row.mac, row])))
   let gatewayMap = $derived(new Map(admin?.gateways.map((row) => [row.mac, row])))
+  // Follows saved gateways, so a pending removal can't point the form at another site.
+  let activeGateway = $derived(
+    admin?.gateways.find((g) => g.id === gatewayId) ?? admin?.gateways[0] ?? null,
+  )
+  let activeMac = $derived(activeGateway?.mac ?? '')
+  // The first gateway adopts the existing energy settings, so pairing keeps the form and its edits.
+  let energyMountKey = $state(Symbol())
+  let energySite: number | null = null
+  $effect.pre(() => {
+    const site = activeGateway?.id ?? null
+    if (energySite != null && site !== energySite) energyMountKey = Symbol()
+    energySite = site
+  })
   let rows = $derived(
     admin?.settings.sensors.map((sensor, index) => {
       const record = activity.get(sensor.mac)
@@ -78,30 +102,37 @@
   function matches(row: (typeof rows)[number], group: string) {
     return group === 'All' || (group === 'Hidden' ? row.sensor.hidden : row.status === group)
   }
-  // Drop-downs only help when at least two gateways have sensors.
-  let sections = $derived.by(() => {
-    const shown = rows.filter((row) => matches(row, filter))
-    const known = admin?.settings.gateways ?? []
-    const owner = (row: (typeof rows)[number]) =>
-      known.includes(row.record?.gateway ?? '') ? row.record!.gateway : ''
-    if (new Set(rows.map(owner).filter(Boolean)).size < 2) return [{ mac: '', name: '', rows: shown }]
-    return [...known, '']
-      .map((mac) => ({
-        mac,
-        name: mac ? admin!.settings.gateway_names[mac] || gatewayLabel(mac) : 'No gateway yet',
-        rows: shown.filter((row) => owner(row) === mac),
-      }))
-      .filter((section) => section.rows.length)
-  })
-  // Overview numbers unnamed gateways the same way.
+  let siteRows = $derived(
+    activeMac ? rows.filter((row) => (row.record?.gateway ?? '') === activeMac) : rows,
+  )
+  let waitingRows = $derived(
+    activeMac
+      ? rows.filter((row) => {
+          const gw = row.record?.gateway ?? ''
+          return !gw || !gatewayMap.has(gw)
+        })
+      : [],
+  )
+  let filterPool = $derived([...siteRows, ...waitingRows])
+  let visibleSiteRows = $derived(siteRows.filter((row) => matches(row, filter)))
+  let visibleWaitingRows = $derived(waitingRows.filter((row) => matches(row, filter)))
   function gatewayLabel(mac: string) {
-    const at = admin!.gateways.findIndex((g) => g.mac === mac)
-    return at < 0 ? 'Name' : gatewayName('', at + 1)
+    const status = gatewayMap.get(mac)
+    return status ? gatewayName('', status.id) : 'Name'
   }
   let days = $state(90)
   let target = $state<'readings' | 'reports'>('readings')
   let planned = $state<{ count: number; before: number }>()
   let editingMac = $state<string | null>(null)
+  let lastActiveMac = ''
+  $effect(() => {
+    const mac = activeMac
+    if (lastActiveMac && mac !== lastActiveMac) {
+      editingMac = null
+      filter = 'All'
+    }
+    lastActiveMac = mac
+  })
   function parseOptionalBound(v: unknown): number | null {
     if (v === '' || v === null || v === undefined) return null
     const n = Number(v)
@@ -122,29 +153,47 @@
   let savedGateways: string[] = []
   let energy = $state<ReturnType<typeof EnergySettings>>()
   let energyDirty = $state(false)
+  let scrollToTariff = $state(location.hash === '#tariff')
   let newGateway = $state('')
   let changed = $derived(
     !!admin && (!!newGateway.trim() || JSON.stringify(admin.settings) !== JSON.stringify(savedSettings)),
   )
-  function sameList(a: string[], b: string[]) {
-    return a.length === b.length && a.every((value, index) => value === b[index])
+  $effect(() => {
+    dirty = changed || energyDirty
+  })
+  export function isBusy() {
+    return busy
   }
-  function namesFor(gateways: string[], ...sources: Record<string, string>[]) {
+  export function discard() {
+    if (admin && savedSettings) {
+      admin.settings = structuredClone($state.snapshot(savedSettings))
+      newGateway = ''
+    }
+    energy?.discard()
+  }
+  function valuesFor(gateways: string[], ...sources: Record<string, string>[]) {
     return Object.fromEntries(
-      gateways.map((mac) => [mac, sources.map((names) => names[mac]).find((n) => n != null) ?? '']),
+      gateways.flatMap((mac) => {
+        const value = sources.map((vals) => vals?.[mac]).find((v) => v != null)
+        return value == null ? [] : [[mac, value]]
+      }),
     )
   }
-  function setGateways(gateways: string[]) {
-    const { settings } = admin!
-    settings.gateway_names = namesFor(gateways, settings.gateway_names)
-    settings.gateways = gateways
+  // A blank site for the first gateway would erase the description it adopts on the server.
+  function valuesToSave(values: Record<string, string>) {
+    return Object.fromEntries(
+      Object.entries(values).filter(
+        ([mac, value]) =>
+          admin!.settings.gateways.includes(mac) && (value.trim() || savedGateways.includes(mac)),
+      ),
+    )
   }
   function commitNewGateway() {
     const mac = newGateway.trim().toUpperCase()
     if (!mac) return
     if (mac.length > 128) throw new Error('Invalid gateway MAC')
     if (admin!.settings.gateways.includes(mac)) throw new Error('Gateway already listed')
-    setGateways([...admin!.settings.gateways, mac].sort())
+    admin!.settings.gateways.push(mac)
     newGateway = ''
   }
   function addGateway() {
@@ -156,7 +205,20 @@
     }
   }
   function removeGateway(mac: string) {
-    setGateways(admin!.settings.gateways.filter((item) => item !== mac))
+    const { settings } = admin!
+    if (savedGateways.includes(mac)) {
+      const name = settings.gateway_names[mac] || gatewayLabel(mac)
+      if (
+        !window.confirm(
+          `Remove ${name}? Saving permanently deletes its sensors and their readings, all analysis reports for this site or those sensors, meter readings, energy settings, meter imports, and models. This can’t be undone.`,
+        )
+      )
+        return
+    } else {
+      delete settings.gateway_names[mac]
+      delete settings.gateway_sites[mac]
+    }
+    settings.gateways = settings.gateways.filter((item) => item !== mac)
   }
   async function action(work: () => Promise<void>) {
     error = ''
@@ -171,10 +233,16 @@
     }
   }
   async function load() {
-    admin = await api<Schema['Admin']>('/api/admin')
+    replaceAdmin(await api<Schema['Admin']>('/api/admin'))
+  }
+  function replaceAdmin(res: Schema['Admin']) {
+    res.settings.gateway_names = valuesFor(res.settings.gateways, res.settings.gateway_names)
+    res.settings.gateway_sites = valuesFor(res.settings.gateways, res.settings.gateway_sites)
+    admin = res
     savedSettings = structuredClone($state.snapshot(admin.settings))
     savedGateways = [...admin.settings.gateways]
     newGateway = ''
+    onGateways?.(admin.gateways)
   }
   onMount(() => {
     if (overview.csrf) action(load)
@@ -182,12 +250,34 @@
   async function refreshDiagnostics(signal?: AbortSignal) {
     const result = await api<Schema['Admin']>('/api/admin', undefined, '', signal)
     if (!admin || signal?.aborted) return
-    // Keep unsaved names, order and visibility while the gateway adds tags.
+    // Keep unsaved names, site notes, order and visibility while gateways add tags.
     const settings = admin.settings
-    if (sameList(settings.gateways, savedGateways)) settings.gateways = [...result.settings.gateways]
+    if (admin.gateways.some((g) => !result.gateways.some((current) => current.id === g.id))) {
+      if (changed || energyDirty) {
+        error = 'Gateways changed. Reload settings before saving.'
+        return
+      }
+      // Refetching here would overwrite edits made in the meantime.
+      replaceAdmin(result)
+      return
+    }
+    const paired = !savedGateways.length && result.gateways.length > 0
+    if (paired) {
+      if (settings.site !== savedSettings!.site)
+        settings.gateway_sites[result.gateways[0].mac] = settings.site
+      settings.site = result.settings.site
+    }
+    const added = settings.gateways.filter((mac) => !savedGateways.includes(mac))
+    const removed = savedGateways.filter((mac) => !settings.gateways.includes(mac))
     savedGateways = [...result.settings.gateways]
-    const current = result.settings.gateway_names
-    settings.gateway_names = namesFor(settings.gateways, settings.gateway_names, current)
+    settings.gateways = [
+      ...new Set([...savedGateways.filter((mac) => !removed.includes(mac)), ...added]),
+    ]
+    const currentNames = result.settings.gateway_names
+    const currentSites = result.settings.gateway_sites
+    const kept = [...new Set([...savedGateways, ...added])]
+    settings.gateway_names = valuesFor(kept, settings.gateway_names, currentNames)
+    settings.gateway_sites = valuesFor(kept, settings.gateway_sites, currentSites)
     const merge = (list: Schema['SensorConfig'][]) => {
       const known = new Set(list.map((s) => s.mac))
       const incoming = new Set(result.settings.sensors.map((s) => s.mac))
@@ -198,13 +288,17 @@
     }
     savedSettings = {
       ...savedSettings!,
+      site: result.settings.site,
       gateways: savedGateways,
-      gateway_names: namesFor(savedGateways, savedSettings!.gateway_names, current),
+      gateway_names: valuesFor(savedGateways, savedSettings!.gateway_names, currentNames),
+      gateway_sites: valuesFor(savedGateways, savedSettings!.gateway_sites, currentSites),
       sensors: structuredClone(merge(savedSettings!.sensors)),
     }
     settings.sensors = merge(settings.sensors)
     if (!settings.sensors.length) filter = 'All'
     admin = { ...result, settings }
+    onGateways?.(result.gateways)
+    if (paired) await energy?.refreshSensors()
   }
   $effect(() => {
     if (!overview.csrf || busy) return
@@ -242,33 +336,38 @@
     await api('/api/logout', {}, overview.csrf)
     onLogout()
   }
-  async function saveSettings() {
-    commitNewGateway()
-    const old = savedSettings!
+  function confirmSettings() {
+    const { gateways, retention } = admin!.settings
     if (
       savedGateways.length > 0 &&
-      admin!.settings.gateways.length === 0 &&
+      gateways.length === 0 &&
       !window.confirm('Remove all gateways? The next one to send data will pair automatically.')
     )
       return false
-    if (
-      admin!.settings.retention < old.retention &&
-      !window.confirm(
-        'Delete readings older than ' + admin!.settings.retention + ' days? This can’t be undone.',
-      )
+    return (
+      retention >= savedSettings!.retention ||
+      window.confirm('Delete readings older than ' + retention + ' days? This can’t be undone.')
     )
-      return false
+  }
+  async function saveSettings() {
+    const old = savedSettings!
+    const removed = savedGateways.filter((mac) => !admin!.settings.gateways.includes(mac))
     const settings = {
       ...admin!.settings,
-      sensors: admin!.settings.sensors.map((s) => ({
-        ...s,
-        description: s.description ?? '',
-        temp_min: parseOptionalBound(s.temp_min),
-        temp_max: parseOptionalBound(s.temp_max),
-        humidity_min: parseOptionalBound(s.humidity_min),
-        humidity_max: parseOptionalBound(s.humidity_max),
-        movement_expected: s.movement_expected ?? null,
-      })),
+      expected_gateway_ids: admin!.gateways.map((g) => g.id),
+      gateway_names: valuesToSave(admin!.settings.gateway_names),
+      gateway_sites: valuesToSave(admin!.settings.gateway_sites),
+      sensors: admin!.settings.sensors
+        .filter((s) => !removed.includes(activity.get(s.mac)?.gateway ?? ''))
+        .map((s) => ({
+          ...s,
+          description: s.description ?? '',
+          temp_min: parseOptionalBound(s.temp_min),
+          temp_max: parseOptionalBound(s.temp_max),
+          humidity_min: parseOptionalBound(s.humidity_min),
+          humidity_max: parseOptionalBound(s.humidity_max),
+          movement_expected: s.movement_expected ?? null,
+        })),
     }
     if (settings.record_on_change) {
       settings.record_interval_seconds = old.record_interval_seconds
@@ -278,12 +377,15 @@
     }
     await api('/api/admin/settings', settings, overview.csrf)
     await load()
-    return true
   }
   async function save() {
-    if (changed && !(await saveSettings())) return
-    if (energyDirty) await energy!.saveConfig()
-    else await energy?.refreshSensors()
+    commitNewGateway()
+    if (!confirmSettings()) return
+    const removingActive = !!activeMac && !admin!.settings.gateways.includes(activeMac)
+    // Saving settings can change the active site, so its energy edits go first.
+    if (energyDirty && !removingActive) await energy!.saveConfig()
+    if (changed) await saveSettings()
+    await energy?.refreshSensors()
     await refresh()
     notice = 'Saved'
   }
@@ -426,7 +528,20 @@
   {#if overview.csrf}
     <h1 class="sr-only">Settings</h1>
     <div class="tabs" role="tablist" tabindex="-1" aria-label="Settings" onkeydown={switchTab}>
-      {#each tabs as [id, name]}
+      {#each siteTabs as [id, name]}
+        <button
+          type="button"
+          role="tab"
+          tabindex={tab === id ? 0 : -1}
+          aria-selected={tab === id}
+          aria-controls={'settings-' + id}
+          onclick={() => (tab = id)}
+        >
+          {name}
+        </button>
+      {/each}
+      <span class="tab-sep" aria-hidden="true"></span>
+      {#each globalTabs as [id, name]}
         <button
           type="button"
           role="tab"
@@ -475,239 +590,261 @@
       action(save)
     }}
   >
-    <div
-      id="settings-sensors"
-      data-tab="sensors"
-      role="tabpanel"
-      aria-label="Sensors"
-      hidden={tab !== 'sensors'}
-    >
-      <section class="panel sensors">
-        {#if rows.length}
-          <select class="filter" aria-label="Filter sensors" bind:value={filter}>
-            {#each filters as group}
-              {@const count = rows.filter((row) => matches(row, group)).length}
-              {#if count || group === filter}
-                <option value={group}>{group === 'All' ? 'All sensors' : group} ({count})</option>
-              {/if}
-            {/each}
-          </select>
-        {/if}
-        {#each sections as section (section.mac)}
-          {#if section.name}
+    <fieldset class="settings-fieldset" disabled={busy}>
+      <div
+        id="settings-sensors"
+        data-tab="sensors"
+        role="tabpanel"
+        aria-label="Sensors"
+        hidden={tab !== 'sensors'}
+      >
+        <section class="panel sensors">
+          {#if filterPool.length}
+            <select class="filter" aria-label="Filter sensors" bind:value={filter}>
+              {#each filters as group}
+                {@const count = filterPool.filter((row) => matches(row, group)).length}
+                {#if count || group === filter}
+                  <option value={group}>{group === 'All' ? 'All sensors' : group} ({count})</option>
+                {/if}
+              {/each}
+            </select>
+          {/if}
+          {@render sensorList(visibleSiteRows)}
+          {#if visibleWaitingRows.length}
             <details class="gateway" open>
               <summary>
-                <ChevronDown size={18} /><strong>{section.name}</strong>
-                <span>{section.rows.length}</span>
+                <ChevronDown size={18} /><strong>Waiting for next reading</strong>
+                <span>{visibleWaitingRows.length}</span>
               </summary>
-              {@render sensorList(section.rows)}
+              {@render sensorList(visibleWaitingRows)}
             </details>
-          {:else}
-            {@render sensorList(section.rows)}
           {/if}
-        {/each}
-        {#if !rows.length}<p>No sensors yet</p>{/if}
-      </section>
-      <section class="panel settings">
-        <div class="fields">
-          <label>
-            Offline after (seconds)
-            <input type="number" min="0" max="31536000" required bind:value={admin.settings.stale} />
-          </label>
-          <label>
-            Inactive after (days)
+          {#if !visibleSiteRows.length && !visibleWaitingRows.length}
+            <p>{rows.length ? 'No sensors on this gateway yet' : 'No sensors yet'}</p>
+          {/if}
+        </section>
+        <section class="panel settings">
+          <div class="fields">
+            <label class="wide">
+              About this place
+              {#if activeMac}
+                <textarea rows="3" maxlength="2000" bind:value={admin.settings.gateway_sites[activeMac]}
+                ></textarea>
+              {:else}
+                <textarea rows="3" maxlength="2000" bind:value={admin.settings.site}></textarea>
+              {/if}
+            </label>
+          </div>
+        </section>
+      </div>
+
+      <div
+        id="settings-energy"
+        data-tab="energy"
+        role="tabpanel"
+        aria-label="Energy"
+        hidden={tab !== 'energy'}
+      >
+        {#key energyMountKey}
+          <EnergySettings
+            bind:this={energy}
+            bind:dirty={energyDirty}
+            bind:scrollToTariff
+            {overview}
+            {refresh}
+            gatewayId={activeGateway?.id ?? null}
+            onNotice={(msg) => (notice = msg)}
+            onError={(msg) => (error = msg)}
+          />
+        {/key}
+      </div>
+
+      <div
+        id="settings-gateways"
+        data-tab="gateways"
+        role="tabpanel"
+        aria-label="Gateways"
+        hidden={tab !== 'gateways'}
+      >
+        <section class="panel settings stack">
+          {#if admin.settings.gateways.length}
+            <ul class="gateways">
+              {#each admin.settings.gateways as mac (mac)}
+                {@const status = gatewayMap.get(mac)}
+                <li>
+                  <input
+                    class="name"
+                    type="text"
+                    aria-label={'Name gateway ' + mac}
+                    placeholder={gatewayLabel(mac)}
+                    maxlength="80"
+                    bind:value={admin.settings.gateway_names[mac]}
+                  />
+                  <span class="mac">
+                    {mac}
+                    {#if admin.gateways.length > 1 && status?.id === activeGateway?.id}
+                      <span class="site-badge">Active</span>
+                    {/if}
+                  </span>
+                  <span class="seen">
+                    {status?.lastPost ? age(status.lastPost, now) : status ? 'No data' : 'Not saved'}
+                    {#if status?.lastAuthorization}· sends authorization{/if}
+                  </span>
+                  <button
+                    type="button"
+                    class="icon"
+                    aria-label={'Remove gateway ' + mac}
+                    onclick={() => removeGateway(mac)}
+                  >
+                    <Trash2 size={17} />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p>The next gateway to send data pairs automatically.</p>
+          {/if}
+          <div class="gateway-add">
             <input
-              type="number"
-              min={Math.floor(admin.settings.stale / 86400) + 1}
-              max="3650"
-              required
-              bind:value={admin.settings.inactive_days}
+              aria-label="Gateway MAC"
+              bind:value={newGateway}
+              maxlength="128"
+              placeholder="AA:BB:CC:DD:EE:FF"
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addGateway()
+                }
+              }}
             />
-          </label>
-          <label>
-            Hide inactive sensors on Overview
-            <input type="checkbox" bind:checked={admin.settings.hide_inactive} />
-          </label>
-        </div>
-      </section>
-      <section class="panel settings recording" aria-label="Recording">
-        <h2>Recording</h2>
-        <div class="fields">
-          <label>
-            Save a reading
-            <select bind:value={admin.settings.record_on_change}>
-              <option value={false}>Fixed interval</option>
-              <option value={true}>On change</option>
-            </select>
-          </label>
-          {#if admin.settings.record_on_change}
-            {#each changeFields as [field, name]}
-              <label>
-                {name}
-                <input
-                  type="number"
-                  min="0.000001"
-                  step="any"
-                  required
-                  bind:value={admin.settings[field]}
-                />
-              </label>
-            {/each}
+            <button type="button" class="secondary" disabled={!newGateway.trim()} onclick={addGateway}>
+              <Plus size={16} />Add
+            </button>
+          </div>
+          {#if admin.gatewayAuthRequired}<p>
+              Gateways must send the authorization set on the server.
+            </p>{/if}
+        </section>
+      </div>
+
+      <div id="settings-ai" data-tab="ai" role="tabpanel" aria-label="AI" hidden={tab !== 'ai'}>
+        <section class="panel settings stack">
+          {#if !overview.ai}<p>Set <code>OPENAI_API_KEY</code> on the server to use AI analysis.</p>{/if}
+          <div class="fields">
             <label>
-              At least every (seconds)
+              OpenAI model<input required maxlength="128" bind:value={admin.settings.model} />
+            </label>
+            <label>
+              Reasoning effort
+              <select bind:value={admin.settings.effort}>
+                {#each ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as effort}
+                  <option>{effort}</option>
+                {/each}
+              </select>
+            </label>
+            <label>
+              Save reports automatically
+              <input type="checkbox" bind:checked={admin.settings.auto_save_analyses} />
+            </label>
+            <label>
+              Keep reports for (days)
               <input
                 type="number"
                 min="1"
-                max="4294967295"
+                max="3650"
                 required
-                bind:value={admin.settings.max_interval_seconds}
+                bind:value={admin.settings.analysis_retention}
               />
             </label>
-          {:else}
+          </div>
+        </section>
+      </div>
+
+      <div id="settings-data" data-tab="data" role="tabpanel" aria-label="Data" hidden={tab !== 'data'}>
+        <section class="panel settings recording" aria-label="Recording">
+          <h2>Recording</h2>
+          <div class="fields">
             <label>
-              <span>Every (seconds)<small>0 saves every reading</small></span>
+              Save a reading
+              <select bind:value={admin.settings.record_on_change}>
+                <option value={false}>Fixed interval</option>
+                <option value={true}>On change</option>
+              </select>
+            </label>
+            {#if admin.settings.record_on_change}
+              {#each changeFields as [field, name]}
+                <label>
+                  {name}
+                  <input
+                    type="number"
+                    min="0.000001"
+                    step="any"
+                    required
+                    bind:value={admin.settings[field]}
+                  />
+                </label>
+              {/each}
+              <label>
+                At least every (seconds)
+                <input
+                  type="number"
+                  min="1"
+                  max="4294967295"
+                  required
+                  bind:value={admin.settings.max_interval_seconds}
+                />
+              </label>
+            {:else}
+              <label>
+                <span>Every (seconds)<small>0 saves every reading</small></span>
+                <input
+                  type="number"
+                  min="0"
+                  max="4294967295"
+                  required
+                  bind:value={admin.settings.record_interval_seconds}
+                />
+              </label>
+            {/if}
+            <label>
+              <span>Keep readings for (days)<small>Older readings are deleted</small></span>
+              <input type="number" min="1" max="3650" required bind:value={admin.settings.retention} />
+            </label>
+          </div>
+        </section>
+        <section class="panel settings">
+          <div class="fields">
+            <label>
+              Offline after (seconds)
+              <input type="number" min="0" max="31536000" required bind:value={admin.settings.stale} />
+            </label>
+            <label>
+              Inactive after (days)
               <input
                 type="number"
-                min="0"
-                max="4294967295"
+                min={Math.floor(admin.settings.stale / 86400) + 1}
+                max="3650"
                 required
-                bind:value={admin.settings.record_interval_seconds}
+                bind:value={admin.settings.inactive_days}
               />
             </label>
-          {/if}
-          <label>
-            <span>Keep readings for (days)<small>Older readings are deleted</small></span>
-            <input type="number" min="1" max="3650" required bind:value={admin.settings.retention} />
-          </label>
-        </div>
-      </section>
-    </div>
-
-    <div
-      id="settings-gateways"
-      data-tab="gateways"
-      role="tabpanel"
-      aria-label="Gateways"
-      hidden={tab !== 'gateways'}
-    >
-      <section class="panel settings stack">
-        {#if admin.settings.gateways.length}
-          <ul class="gateways">
-            {#each admin.settings.gateways as mac (mac)}
-              {@const status = gatewayMap.get(mac)}
-              <li>
-                <input
-                  class="name"
-                  type="text"
-                  aria-label={'Name gateway ' + mac}
-                  placeholder={gatewayLabel(mac)}
-                  maxlength="80"
-                  bind:value={admin.settings.gateway_names[mac]}
-                />
-                <span class="mac">{mac}</span>
-                <span class="seen">
-                  {status?.lastPost ? age(status.lastPost, now) : status ? 'No data' : 'Not saved'}
-                  {#if status?.lastAuthorization}· sends authorization{/if}
-                </span>
-                <button
-                  type="button"
-                  class="icon"
-                  aria-label={'Remove gateway ' + mac}
-                  onclick={() => removeGateway(mac)}
-                >
-                  <Trash2 size={17} />
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p>The next gateway to send data pairs automatically.</p>
-        {/if}
-        <div class="gateway-add">
-          <input
-            aria-label="Gateway MAC"
-            bind:value={newGateway}
-            maxlength="128"
-            placeholder="AA:BB:CC:DD:EE:FF"
-            onkeydown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                addGateway()
-              }
-            }}
-          />
-          <button type="button" class="secondary" disabled={!newGateway.trim()} onclick={addGateway}>
-            <Plus size={16} />Add
-          </button>
-        </div>
-        {#if admin.gatewayAuthRequired}<p>
-            Gateways must send the authorization set on the server.
-          </p>{/if}
-      </section>
-    </div>
-
-    <div id="settings-ai" data-tab="ai" role="tabpanel" aria-label="AI" hidden={tab !== 'ai'}>
-      <section class="panel settings stack">
-        {#if !overview.ai}<p>Set <code>OPENAI_API_KEY</code> on the server to use AI analysis.</p>{/if}
-        <div class="fields">
-          <label>
-            OpenAI model<input required maxlength="128" bind:value={admin.settings.model} />
-          </label>
-          <label>
-            Reasoning effort
-            <select bind:value={admin.settings.effort}>
-              {#each ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as effort}
-                <option>{effort}</option>
-              {/each}
-            </select>
-          </label>
-          <label>
-            Save reports automatically
-            <input type="checkbox" bind:checked={admin.settings.auto_save_analyses} />
-          </label>
-          <label>
-            Keep reports for (days)
-            <input
-              type="number"
-              min="1"
-              max="3650"
-              required
-              bind:value={admin.settings.analysis_retention}
-            />
-          </label>
-          <label class="wide">
-            About your home
-            <textarea rows="3" maxlength="2000" bind:value={admin.settings.site}></textarea>
-          </label>
-        </div>
-      </section>
-    </div>
-
-    <div
-      id="settings-energy"
-      data-tab="energy"
-      role="tabpanel"
-      aria-label="Energy"
-      hidden={tab !== 'energy'}
-    >
-      <EnergySettings
-        bind:this={energy}
-        bind:dirty={energyDirty}
-        {overview}
-        {refresh}
-        onNotice={(msg) => (notice = msg)}
-        onError={(msg) => (error = msg)}
-      />
-    </div>
-
-    {#if changed || energyDirty}
-      <div class="save">
-        <button disabled={busy} class="primary"><Save size={16} />Save changes</button>
+            <label>
+              Hide inactive sensors on Overview
+              <input type="checkbox" bind:checked={admin.settings.hide_inactive} />
+            </label>
+          </div>
+        </section>
       </div>
-    {/if}
+
+      {#if changed || energyDirty}
+        <div class="save">
+          <button class="primary"><Save size={16} />Save changes</button>
+        </div>
+      {/if}
+    </fieldset>
   </form>
 
-  <div id="settings-data" role="tabpanel" aria-label="Data" hidden={tab !== 'data'}>
+  <div class="data-tools" hidden={tab !== 'data'}>
     <section class="panel settings stack">
       <div class="facts">
         <span>Readings<b>{admin.samples.toLocaleString()}</b></span>
@@ -718,6 +855,9 @@
         <span>Size<b>{(admin.bytes / 1048576).toFixed(1)} MB</b></span>
       </div>
       <a href="/api/admin/backup" class="secondary" download><Download size={16} />Download backup</a>
+      {#if tab === 'data' && admin.reportCount}
+        {#key admin.reportCount}<LegacyReports />{/key}
+      {/if}
       <form
         class="prune"
         onsubmit={(e) => {
@@ -802,6 +942,12 @@
 {/snippet}
 
 <style>
+  .settings-fieldset {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
   [role='tabpanel'] {
     display: grid;
     gap: 14px;
@@ -819,6 +965,30 @@
   .tabs {
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .tab-sep {
+    flex-shrink: 0;
+    align-self: center;
+    width: 1px;
+    height: 16px;
+    background: var(--grid);
+  }
+  .site-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 560;
+    vertical-align: middle;
+  }
+  .data-tools {
+    margin-top: 14px;
+  }
+  .data-tools[hidden] {
+    display: none;
   }
   .save {
     margin-top: 14px;

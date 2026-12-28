@@ -83,6 +83,9 @@ csrf=$(curl -fsS -H "Cookie: $cookie" "$eurl/api/overview" | sed -n 's/.*"csrf":
 curl -fsS -H "Cookie: $cookie" -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" \
   --data-binary '{"enabled":true,"public_visible":true,"area":"FI","price_source":"elering","forecast_source":"","vat_percent":25.5,"margin_c":0.5,"transfer_day_c":4.0,"tax_c":2.8,"comfort_floor":10,"frost_floor":5}' \
   "$eurl/api/admin/energy" | grep -q '"ok":true'
+# The public snapshot needs a visible sensor, even with public energy enabled.
+curl -fsS "$eurl/api/energy" | grep -Fq '"enabled":false'
+curl -fsS -H 'Content-Type: application/json' --data-binary @testdata/gateway.json "$eurl/request" | grep -q '"status":"success"'
 # Wait for poller to store stub prices.
 ok_prices=0
 for _ in 1 2 3 4 5 6 7 8 9 10; do

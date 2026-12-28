@@ -79,6 +79,13 @@ type meterQuarter struct {
 func meterQuarters(r db.MeterReading, prices []db.SpotPrice, cfg db.EnergyConfig) []meterQuarter {
 	n := (r.End - r.Start) / 900
 	out := make([]meterQuarter, 0, n)
+	if cfg.FixedPriceC.Valid {
+		for q := r.Start; q < r.End; q += 900 {
+			fixed := cfg.FixedPriceC.Float64
+			out = append(out, meterQuarter{start: q, kwh: r.Kwh / float64(n), spotC: fixed, allC: fixed, priced: true})
+		}
+		return out
+	}
 	for q := r.Start; q < r.End; q += 900 {
 		mq := meterQuarter{start: q, kwh: r.Kwh / float64(n)}
 		if p, ok := lookupSpotPrice(prices, q); ok {
@@ -96,6 +103,12 @@ func meterQuarters(r db.MeterReading, prices []db.SpotPrice, cfg db.EnergyConfig
 
 // intervalAllInC averages the all-in price over the quarters of [start, end).
 func intervalAllInC(prices []db.SpotPrice, start, end int64, cfg db.EnergyConfig) (float64, bool) {
+	if cfg.FixedPriceC.Valid {
+		if end <= start {
+			return 0, false
+		}
+		return cfg.FixedPriceC.Float64, true
+	}
 	var sum float64
 	var n int
 	for q := start; q < end; q += 900 {
@@ -201,7 +214,7 @@ func timingHistory(cfg db.EnergyConfig, meters []db.MeterReading, prices []db.Sp
 func (a *app) energyHistory(ctx context.Context, cfg db.EnergyConfig, m thermalModel, prices []db.SpotPrice, today time.Time, outdoor, indoor []string, station map[int64]*float64) (energyTips, *float64, error) {
 	from := today.AddDate(-1, 0, 0).Unix()
 	to := today.Unix()
-	meters, err := a.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{Start: from, Start_2: to})
+	meters, err := a.MeterReadingsRange(ctx, db.MeterReadingsRangeParams{Gateway: cfg.Gateway, Start: from, Start_2: to})
 	if err != nil {
 		return energyTips{}, nil, err
 	}
@@ -259,6 +272,9 @@ func (a *app) energyHistory(ctx context.Context, cfg db.EnergyConfig, m thermalM
 }
 
 func expectedPrice(cfg db.EnergyConfig, burn *burnRate, prices []db.SpotPrice, recent *float64, today time.Time) (*float64, string) {
+	if cfg.FixedPriceC.Valid {
+		return floatPtr(cfg.FixedPriceC.Float64), "fixed price"
+	}
 	if recent != nil {
 		return recent, "30-day meter average"
 	}
@@ -359,8 +375,8 @@ func buildOutlook(cfg db.EnergyConfig, m thermalModel, burn *burnRate, prices []
 					if k > 0 || !known {
 						continue
 					}
-					if p, ok := lookupSpotPrice(prices, q); ok {
-						cost += kw * computePriceBreakdown(q, p.EurMwh, cfg).AllInC / 400
+					if bd, _, ok := priceAt(cfg, prices, q); ok {
+						cost += kw * bd.AllInC / 400
 					} else if expected != nil {
 						day.Estimated = true
 						cost += kw * (*expected) / 400

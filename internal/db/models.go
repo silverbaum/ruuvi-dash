@@ -38,6 +38,7 @@ type AnalysisReport struct {
 	PositiveCount      int64  `json:"positive_count"`
 	SensorCount        int64  `json:"sensor_count"`
 	Invalidated        bool   `json:"invalidated"`
+	Gateway            string `json:"gateway"`
 }
 
 type AnalysisReportSensor struct {
@@ -71,11 +72,10 @@ type Config struct {
 }
 
 type EnergyConfig struct {
-	ID                int64           `json:"id"`
+	Gateway           string          `json:"gateway"`
 	Enabled           bool            `json:"enabled"`
 	PublicVisible     bool            `json:"public_visible"`
 	Area              string          `json:"area"`
-	PriceSource       string          `json:"price_source"`
 	ForecastSource    string          `json:"forecast_source"`
 	Latitude          sql.NullFloat64 `json:"latitude"`
 	Longitude         sql.NullFloat64 `json:"longitude"`
@@ -96,10 +96,12 @@ type EnergyConfig struct {
 	ForecastOccupancy string          `json:"forecast_occupancy"`
 	OutdoorSensor     sql.NullString  `json:"outdoor_sensor"`
 	IndoorSensors     sql.NullString  `json:"indoor_sensors"`
+	FixedPriceC       sql.NullFloat64 `json:"fixed_price_c"`
 }
 
 type EnergyModel struct {
 	ID                 int64           `json:"id"`
+	Gateway            string          `json:"gateway"`
 	Created            int64           `json:"created"`
 	Kind               string          `json:"kind"`
 	FittedFrom         sql.NullInt64   `json:"fitted_from"`
@@ -130,14 +132,17 @@ type EnergyModel struct {
 }
 
 type Gateway struct {
+	ID                int64        `json:"id"`
 	Mac               string       `json:"mac"`
+	Name              string       `json:"name"`
+	Site              string       `json:"site"`
 	LastPost          int64        `json:"last_post"`
 	LastAuthorization sql.NullBool `json:"last_authorization"`
-	Name              string       `json:"name"`
 }
 
 type MeterImport struct {
 	ID       int64  `json:"id"`
+	Gateway  string `json:"gateway"`
 	Sha256   []byte `json:"sha256"`
 	Filename string `json:"filename"`
 	Imported int64  `json:"imported"`
@@ -147,11 +152,22 @@ type MeterImport struct {
 }
 
 type MeterReading struct {
+	Gateway  string          `json:"gateway"`
 	Start    int64           `json:"start"`
 	End      int64           `json:"end"`
 	Kwh      float64         `json:"kwh"`
 	SpotC    sql.NullFloat64 `json:"spot_c"`
 	ImportID int64           `json:"import_id"`
+}
+
+type PriceFeed struct {
+	Area        string `json:"area"`
+	PriceSource string `json:"price_source"`
+}
+
+type QuarantinedSensor struct {
+	Mac          string `json:"mac"`
+	HiddenBefore bool   `json:"hidden_before"`
 }
 
 type Reading struct {
@@ -186,6 +202,7 @@ type Sensor struct {
 	GatewaySeen      int64           `json:"gateway_seen"`
 	Pick             string          `json:"pick"`
 	Description      string          `json:"description"`
+	Ownership        string          `json:"ownership"`
 }
 
 type SensorActivity struct {
@@ -205,6 +222,7 @@ type SpotPrice struct {
 }
 
 type WeatherForecast struct {
+	Gateway     string          `json:"gateway"`
 	Start       int64           `json:"start"`
 	Temperature float64         `json:"temperature"`
 	Wind        sql.NullFloat64 `json:"wind"`

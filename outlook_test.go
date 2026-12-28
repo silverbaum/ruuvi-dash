@@ -24,9 +24,9 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	c, csrf := signIn(t, a)
 	now := time.Now().UTC().Truncate(time.Hour)
 	a.nowFn = func() time.Time { return now }
-	cfg, err := a.EnergyConfig(ctx)
+	cfg, err := a.EnergyConfig(ctx, "")
 	check(t, err)
-	body := toEnergyConfigJSON(cfg)
+	body := toEnergyConfigJSON(cfg, "elering")
 	body.Enabled = true
 	body.ForecastSource = "fmi"
 	body.Latitude, body.Longitude = floatPtr(0), floatPtr(0)
@@ -39,7 +39,7 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	save(400)
 	body.PlannedStays = nil
 	save(200)
-	cfg, err = a.EnergyConfig(ctx)
+	cfg, err = a.EnergyConfig(ctx, "")
 	check(t, err)
 	first := now.Unix() - 65*86400
 	_, err = a.InsertMeterImport(ctx, db.InsertMeterImportParams{Sha256: []byte{1}, First: first, Last: first + 31*86400})
@@ -80,10 +80,15 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 		b.WriteString("</collection>")
 		return makeHTTPResponse(200, b.String()), nil
 	})}
-	check(t, a.refreshObservations(ctx, cfg))
-	cfg, err = a.EnergyConfig(ctx)
-	check(t, err)
-	check(t, a.refreshObservations(ctx, cfg))
+	for _, want := range []bool{true, false} {
+		stored, err := a.refreshObservations(ctx, cfg)
+		check(t, err)
+		if stored != want {
+			t.Fatalf("stored new observations: %t, want %t", stored, want)
+		}
+		cfg, err = a.EnergyConfig(ctx, "")
+		check(t, err)
+	}
 	obs, err := a.stationTemperatures(ctx, cfg, first, now.Unix())
 	check(t, err)
 	if queries != 4 || obs[first] == nil || obs[gap] != nil || len(obs) != 31*24+47 || obs[now.Unix()-3600] == nil {
@@ -96,12 +101,26 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	check(t, err)
 	before := queries
 	for range 2 {
-		if err := a.refreshObservations(ctx, cfg); !errors.Is(err, errStationGaps) {
+		if _, err := a.refreshObservations(ctx, cfg); !errors.Is(err, errStationGaps) {
 			t.Fatalf("a station outage must be reported: %v", err)
 		}
 	}
 	if queries != before+1 {
 		t.Fatalf("a settled month with an outage must be fetched once, got %d fetches", queries-before)
+	}
+	// A second, fully empty settled month should also be attempted just once.
+	empty := older - 30*86400
+	outageFrom, outageTo = empty, older
+	_, err = a.InsertMeterImport(ctx, db.InsertMeterImportParams{Sha256: []byte{3}, First: empty, Last: older})
+	check(t, err)
+	before = queries
+	for range 2 {
+		if _, err := a.refreshObservations(ctx, cfg); !errors.Is(err, errStationGaps) {
+			t.Fatalf("missing observations must still warn: %v", err)
+		}
+	}
+	if queries != before+1 {
+		t.Fatalf("empty month fetched %d times", queries-before)
 	}
 	for _, role := range []string{"indoor", "outdoor"} {
 		check(t, a.Register(ctx, role))
@@ -117,13 +136,63 @@ func TestStationDiscoveryBackfillAndFallback(t *testing.T) {
 	}
 	body.StationID = int64Ptr(9)
 	save(200)
-	cfg, err = a.EnergyConfig(ctx)
+	cfg, err = a.EnergyConfig(ctx, "")
 	check(t, err)
 	obs, err = a.stationTemperatures(ctx, cfg, first, now.Unix())
 	check(t, err)
 	if len(obs) != 0 || cfg.ResolvedStation.Int64 != 9 {
 		t.Fatal("station override reused unrelated history")
 	}
+}
+
+func TestNewStationObservationsResolvePicksInSamePoll(t *testing.T) {
+	a := isolated(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Hour)
+	a.nowFn = func() time.Time { return now }
+	post(t, a, sample(now.Unix()-60, -4), 200)
+	for h := int64(1); h <= 9*24; h++ {
+		at := now.Unix() - h*3600
+		_, err := a.Exec("INSERT INTO readings(mac,measured,received,temperature,humidity,pressure) VALUES('AA',?,?,-4,80,101)", at, at)
+		check(t, err)
+	}
+	expect := func(want string) {
+		t.Helper()
+		sn, err := a.GetSensor(ctx, "AA")
+		check(t, err)
+		if sn.Pick != want {
+			t.Fatalf("got pick %q, want %q", sn.Pick, want)
+		}
+	}
+
+	c, csrf := signIn(t, a)
+	call(t, a, "POST", "/api/admin/energy", `{"enabled":true,"area":"FI","forecast_source":"fmi","latitude":60,"longitude":25,"station_id":100,"comfort_floor":10,"frost_floor":5}`, 200, c, csrf)
+	gw, err := a.GatewayByMac(ctx, "GW")
+	check(t, err)
+	if cached := a.pickChecks[gw.ID]; cached.at != now.Unix() || cached.station.Int64 != 100 {
+		t.Fatalf("saving did not cache a check for the station: %+v", cached)
+	}
+	expect(pickUndecided)
+
+	a.energyClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		if q.Get("fmisid") != "100" {
+			return makeHTTPResponse(503, ""), nil
+		}
+		from, err := time.Parse(time.RFC3339, q.Get("starttime"))
+		check(t, err)
+		to, err := time.Parse(time.RFC3339, q.Get("endtime"))
+		check(t, err)
+		var b strings.Builder
+		b.WriteString("<collection>")
+		for ts := from; !ts.After(to); ts = ts.Add(time.Hour) {
+			fmt.Fprintf(&b, "<member><BsWfsElement><Time>%s</Time><ParameterName>TA_PT1H_AVG</ParameterName><ParameterValue>-4</ParameterValue></BsWfsElement></member>", ts.Format(time.RFC3339))
+		}
+		b.WriteString("</collection>")
+		return makeHTTPResponse(200, b.String()), nil
+	})}
+	a.pollEnergyOnce(ctx)
+	expect(pickOutdoor)
 }
 
 func TestForecastMergeAndFailure(t *testing.T) {

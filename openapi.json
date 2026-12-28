@@ -525,6 +525,14 @@
             }
           },
           {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "required": false,
@@ -537,6 +545,16 @@
     },
     "/api/analyze/preview": {
       "post": {
+        "parameters": [
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Local scope preview without contacting OpenAI",
@@ -619,6 +637,24 @@
     },
     "/api/analysis/reports": {
       "get": {
+        "parameters": [
+          {
+            "name": "legacy",
+            "in": "query",
+            "description": "Only unassigned reports from before site scoping. Omit gateway.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Paginated saved reports",
@@ -978,6 +1014,16 @@
     "/api/energy": {
       "get": {
         "description": "Current spot prices, virtual burn rate estimate, timing advice, and active thermal model summary.",
+        "parameters": [
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -1005,6 +1051,16 @@
     "/api/admin/energy": {
       "get": {
         "description": "Admin energy configuration, models, imports, diagnostics, and active model report.",
+        "parameters": [
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -1035,7 +1091,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EnergyConfig"
+                "$ref": "#/components/schemas/EnergyConfigInput"
               }
             }
           }
@@ -1064,6 +1120,14 @@
         },
         "parameters": [
           {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "required": true,
@@ -1078,6 +1142,14 @@
       "post": {
         "description": "Preview (?dry_run=1) or commit an imported electricity meter CSV or XLSX file.",
         "parameters": [
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
           {
             "name": "dry_run",
             "in": "query",
@@ -1169,6 +1241,14 @@
         },
         "parameters": [
           {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "required": true,
@@ -1223,6 +1303,14 @@
           }
         },
         "parameters": [
+          {
+            "name": "gateway",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
           {
             "name": "X-CSRF-Token",
             "in": "header",
@@ -1513,7 +1601,23 @@
           },
           "gateway": {
             "type": "integer",
-            "description": "ID of the gateway in the overview, or 0 when unknown."
+            "minimum": 1,
+            "description": "ID of a visible gateway listed in the overview."
+          }
+        }
+      },
+      "OverviewGateway": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -1564,19 +1668,14 @@
             "type": "array",
             "description": "Gateways with visible sensors. Addresses are left out.",
             "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "name"
-              ],
-              "properties": {
-                "id": {
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/OverviewGateway"
+            }
+          },
+          "configuredGateways": {
+            "type": "array",
+            "description": "All sites for signed-in History access. Omitted when identical to gateways or signed out.",
+            "items": {
+              "$ref": "#/components/schemas/OverviewGateway"
             }
           }
         }
@@ -1584,12 +1683,25 @@
       "GatewayStatus": {
         "type": "object",
         "required": [
+          "id",
           "mac",
+          "name",
+          "site",
           "lastPost",
-          "lastAuthorization"
+          "lastAuthorization",
+          "hasEnergyData"
         ],
         "properties": {
+          "id": {
+            "type": "integer"
+          },
           "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "site": {
             "type": "string"
           },
           "lastPost": {
@@ -1598,6 +1710,9 @@
           "lastAuthorization": {
             "type": "boolean",
             "nullable": true
+          },
+          "hasEnergyData": {
+            "type": "boolean"
           }
         }
       },
@@ -1606,6 +1721,7 @@
         "required": [
           "gateways",
           "gateway_names",
+          "gateway_sites",
           "retention",
           "record_interval_seconds",
           "record_on_change",
@@ -1625,8 +1741,17 @@
         "properties": {
           "gateways": {
             "type": "array",
+            "description": "Every gateway address to keep. When saving, a missing or null list is rejected with 400. An empty list removes every gateway.",
             "items": {
               "type": "string"
+            }
+          },
+          "expected_gateway_ids": {
+            "type": "array",
+            "writeOnly": true,
+            "description": "Gateway IDs from the last GET /api/admin in ascending order. Required when the update removes a gateway. A removal without it, or a list that no longer matches, is rejected with 409 and changes nothing.",
+            "items": {
+              "type": "integer"
             }
           },
           "gateway_names": {
@@ -1635,6 +1760,14 @@
             "additionalProperties": {
               "type": "string",
               "maxLength": 80
+            }
+          },
+          "gateway_sites": {
+            "type": "object",
+            "description": "Site descriptions by gateway address. When saving, missing addresses keep their description.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 2000
             }
           },
           "retention": {
@@ -2006,6 +2139,9 @@
           "asOf"
         ],
         "properties": {
+          "gatewayId": {
+            "type": "integer"
+          },
           "start": {
             "type": "integer"
           },
@@ -2060,6 +2196,10 @@
           "position"
         ],
         "properties": {
+          "ownership": {
+            "description": "Opaque sensor assignment identifier for saving an analysis.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -2467,6 +2607,10 @@
           },
           "reportId": {
             "type": "string"
+          },
+          "gateway": {
+            "type": "integer",
+            "nullable": true
           }
         }
       },
@@ -3129,6 +3273,7 @@
           "public_visible",
           "area",
           "price_source",
+          "fixed_price_c",
           "forecast_source",
           "vat_percent",
           "margin_c",
@@ -3158,11 +3303,148 @@
             ]
           },
           "price_source": {
+            "description": "Price source for this site: elering or porssisahko for the shared area spot feed, or fixed for this site’s contract price.",
             "type": "string",
             "enum": [
               "elering",
-              "porssisahko"
+              "porssisahko",
+              "fixed"
             ]
+          },
+          "fixed_price_c": {
+            "description": "All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price.",
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "forecast_source": {
+            "type": "string",
+            "enum": [
+              "",
+              "fmi"
+            ]
+          },
+          "latitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "vat_percent": {
+            "type": "number"
+          },
+          "margin_c": {
+            "type": "number"
+          },
+          "transfer_day_c": {
+            "type": "number"
+          },
+          "transfer_night_c": {
+            "type": "number",
+            "nullable": true
+          },
+          "tax_c": {
+            "type": "number"
+          },
+          "comfort_floor": {
+            "type": "number"
+          },
+          "frost_floor": {
+            "type": "number"
+          },
+          "max_heat_kw": {
+            "type": "number",
+            "nullable": true
+          },
+          "occupied_temp_c": {
+            "type": "number"
+          },
+          "unoccupied_temp_c": {
+            "type": "number"
+          },
+          "forecast_occupancy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "occupied",
+              "unoccupied"
+            ]
+          },
+          "station_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "manual_targets": {
+            "type": "boolean"
+          },
+          "planned_stays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedStay"
+            }
+          },
+          "outdoor_sensor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice."
+          },
+          "indoor_sensors": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Null picks sensors automatically. Omitting the field in a request keeps the saved choice."
+          }
+        }
+      },
+      "EnergyConfigInput": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "public_visible",
+          "area",
+          "forecast_source",
+          "comfort_floor",
+          "frost_floor",
+          "occupied_temp_c",
+          "unoccupied_temp_c",
+          "forecast_occupancy",
+          "manual_targets",
+          "planned_stays"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "public_visible": {
+            "type": "boolean"
+          },
+          "area": {
+            "type": "string",
+            "enum": [
+              "FI"
+            ]
+          },
+          "price_source": {
+            "description": "Optional. Omit or use an empty string to keep the saved choice. Spot feeds are shared by area; fixed applies to this site.",
+            "type": "string",
+            "enum": [
+              "",
+              "elering",
+              "porssisahko",
+              "fixed"
+            ]
+          },
+          "fixed_price_c": {
+            "description": "All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price.",
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000
           },
           "forecast_source": {
             "type": "string",
@@ -3250,6 +3532,7 @@
       "EnergyPriceSlot": {
         "type": "object",
         "required": [
+          "source",
           "start",
           "end",
           "spotInclC",
@@ -3261,6 +3544,9 @@
           "tempSource"
         ],
         "properties": {
+          "source": {
+            "type": "string"
+          },
           "start": {
             "type": "integer"
           },
@@ -3814,6 +4100,7 @@
             "type": "string"
           },
           "priceSource": {
+            "description": "Preferred feed shared by sites in this area. Each price slot records its actual source.",
             "type": "string"
           },
           "forecastSource": {

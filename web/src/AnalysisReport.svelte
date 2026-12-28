@@ -11,6 +11,7 @@
     insight,
     periodLabel = '',
     csrf = '',
+    gatewayId = null,
     dataExpired = false,
     returnTo = 'analysis',
     onViewExplore,
@@ -20,6 +21,7 @@
     insight: Schema['Insight']
     periodLabel?: string
     csrf?: string
+    gatewayId?: number | null
     dataExpired?: boolean
     returnTo?: 'overview' | 'analysis'
     onViewExplore?: (target: ExploreDeepLink) => void
@@ -59,6 +61,7 @@
 
   async function saveLocally() {
     if (!csrf || saving) return
+    const report = insight
     saving = true
     saveMsg = ''
     try {
@@ -67,13 +70,14 @@
         { report: insight, snapshot: {} },
         csrf,
       )
+      if (insight !== report) return
       insight.id = res.id
       insight.saved = true
       insight.saveError = undefined
       saveMsg = ''
       onSaved?.(res.id)
     } catch (e) {
-      saveMsg = (e as Error).message
+      if (insight === report) saveMsg = (e as Error).message
     } finally {
       saving = false
     }
@@ -218,6 +222,7 @@
                 highlightStart={hl.start}
                 highlightEnd={hl.end}
                 reportId={insight.id ?? ''}
+                gatewayId={insight.id ? null : gatewayId}
                 onOpenExplore={onViewExplore
                   ? (opts) =>
                       onViewExplore({

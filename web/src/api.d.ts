@@ -536,6 +536,7 @@ export interface paths {
                     /** @description Browser IANA time zone for local report times. Defaults to UTC. */
                     timezone?: string;
                     objective?: string;
+                    gateway?: number;
                 };
                 header?: {
                     "X-CSRF-Token"?: string;
@@ -604,7 +605,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -712,7 +715,11 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Only unassigned reports from before site scoping. Omit gateway. */
+                    legacy?: boolean;
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1108,7 +1115,9 @@ export interface paths {
         /** @description Current spot prices, virtual burn rate estimate, timing advice, and active thermal model summary. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1153,7 +1162,9 @@ export interface paths {
         /** @description Admin energy configuration, models, imports, diagnostics, and active model report. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1184,7 +1195,9 @@ export interface paths {
         /** @description Save energy tariff, data sources, coordinates, and coasting floors. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1193,7 +1206,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["EnergyConfig"];
+                    "application/json": components["schemas"]["EnergyConfigInput"];
                 };
             };
             responses: {
@@ -1236,6 +1249,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
+                    gateway?: number;
                     dry_run?: "0" | "1";
                 };
                 header: {
@@ -1291,7 +1305,9 @@ export interface paths {
         /** @description Fit a candidate thermal building model from imported meter data and the outdoor and indoor sensors without activating it. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1338,7 +1354,9 @@ export interface paths {
         /** @description Activate the seed model or a fitted candidate model. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    gateway?: number;
+                };
                 header: {
                     "X-CSRF-Token": string;
                 };
@@ -1458,8 +1476,12 @@ export interface components {
             hidden: boolean;
             latest: components["schemas"]["Point"] | null;
             pinned: boolean;
-            /** @description ID of the gateway in the overview, or 0 when unknown. */
+            /** @description ID of a visible gateway listed in the overview. */
             gateway: number;
+        };
+        OverviewGateway: {
+            id: number;
+            name: string;
         };
         Overview: {
             sensors: components["schemas"]["Sensor"][];
@@ -1473,20 +1495,30 @@ export interface components {
             /** @description Leave inactive sensors out of Overview unless they are pinned. */
             hide_inactive: boolean;
             /** @description Gateways with visible sensors. Addresses are left out. */
-            gateways: {
-                id: number;
-                name: string;
-            }[];
+            gateways: components["schemas"]["OverviewGateway"][];
+            /** @description All sites for signed-in History access. Omitted when identical to gateways or signed out. */
+            configuredGateways?: components["schemas"]["OverviewGateway"][];
         };
         GatewayStatus: {
+            id: number;
             mac: string;
+            name: string;
+            site: string;
             lastPost: number;
             lastAuthorization: boolean | null;
+            hasEnergyData: boolean;
         };
         Settings: {
+            /** @description Every gateway address to keep. When saving, a missing or null list is rejected with 400. An empty list removes every gateway. */
             gateways: string[];
+            /** @description Gateway IDs from the last GET /api/admin in ascending order. Required when the update removes a gateway. A removal without it, or a list that no longer matches, is rejected with 409 and changes nothing. */
+            expected_gateway_ids?: number[];
             /** @description Names by gateway address. When saving, missing addresses keep their name. */
             gateway_names: {
+                [key: string]: string;
+            };
+            /** @description Site descriptions by gateway address. When saving, missing addresses keep their description. */
+            gateway_sites: {
                 [key: string]: string;
             };
             retention: number;
@@ -1581,6 +1613,7 @@ export interface components {
             period: number;
         };
         AnalysisScope: {
+            gatewayId?: number;
             start: number;
             end: number;
             windowKey: string;
@@ -1594,6 +1627,8 @@ export interface components {
             asOf: number;
         };
         SensorRef: {
+            /** @description Opaque sensor assignment identifier for saving an analysis. */
+            ownership?: string;
             id: string;
             mac: string;
             name: string;
@@ -1692,6 +1727,7 @@ export interface components {
             highlightStart?: number | null;
             highlightEnd?: number | null;
             reportId?: string;
+            gateway?: number | null;
         };
         VisualizationResponse: {
             type: string;
@@ -1865,8 +1901,13 @@ export interface components {
             public_visible: boolean;
             /** @enum {string} */
             area: "FI";
-            /** @enum {string} */
-            price_source: "elering" | "porssisahko";
+            /**
+             * @description Price source for this site: elering or porssisahko for the shared area spot feed, or fixed for this site’s contract price.
+             * @enum {string}
+             */
+            price_source: "elering" | "porssisahko" | "fixed";
+            /** @description All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price. */
+            fixed_price_c: number | null;
             /** @enum {string} */
             forecast_source: "" | "fmi";
             latitude?: number | null;
@@ -1891,7 +1932,44 @@ export interface components {
             /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
             indoor_sensors: string[] | null;
         };
+        EnergyConfigInput: {
+            enabled: boolean;
+            public_visible: boolean;
+            /** @enum {string} */
+            area: "FI";
+            /**
+             * @description Optional. Omit or use an empty string to keep the saved choice. Spot feeds are shared by area; fixed applies to this site.
+             * @enum {string}
+             */
+            price_source?: "" | "elering" | "porssisahko" | "fixed";
+            /** @description All-in fixed price in c/kWh including VAT when price_source is fixed. Required when switching a spot site to fixed; omit to keep an existing fixed price. */
+            fixed_price_c?: number | null;
+            /** @enum {string} */
+            forecast_source: "" | "fmi";
+            latitude?: number | null;
+            longitude?: number | null;
+            vat_percent?: number;
+            margin_c?: number;
+            transfer_day_c?: number;
+            transfer_night_c?: number | null;
+            tax_c?: number;
+            comfort_floor: number;
+            frost_floor: number;
+            max_heat_kw?: number | null;
+            occupied_temp_c: number;
+            unoccupied_temp_c: number;
+            /** @enum {string} */
+            forecast_occupancy: "auto" | "occupied" | "unoccupied";
+            station_id?: number | null;
+            manual_targets: boolean;
+            planned_stays: components["schemas"]["PlannedStay"][];
+            /** @description Null picks a sensor automatically. Blank uses no sensor. Omitting the field in a request keeps the saved choice. */
+            outdoor_sensor?: string | null;
+            /** @description Null picks sensors automatically. Omitting the field in a request keeps the saved choice. */
+            indoor_sensors?: string[] | null;
+        };
         EnergyPriceSlot: {
+            source: string;
             start: number;
             end: number;
             spotInclC: number;
@@ -2026,6 +2104,7 @@ export interface components {
             now: number;
             timezone: string;
             area: string;
+            /** @description Preferred feed shared by sites in this area. Each price slot records its actual source. */
             priceSource: string;
             forecastSource: string;
             priceFeedError: string;

@@ -8,13 +8,13 @@ test('analysis disclosure submits once, keeps the password out of headers and re
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   const data: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: true,
     enabled: true,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: '',
     now,
   }
@@ -99,13 +99,13 @@ test('chart and cards handle missing samples, stale sensors and long labels', as
   sample.sensors[0].latest.time = now - 7200
   Object.assign(sample.sensors[0].latest, { accelX: 0, accelY: null, accelZ: -1.25, acceleration: null })
   const data: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: false,
     enabled: false,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: '',
     now,
   }
@@ -151,13 +151,13 @@ test('3D view loads on demand and supports orbit, reset, sensor changes and live
   Object.assign(sample.sensors[0].latest, { accelX: 0, accelY: 0, accelZ: 1, acceleration: 1 })
   Object.assign(sample.sensors[1].latest, { accelX: 0, accelY: null, accelZ: 1, acceleration: null })
   const data: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: false,
     enabled: false,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: '',
     now,
   }
@@ -226,13 +226,13 @@ test('clearing a timeline marker preserves acceleration playback', async ({ page
   const now = nowSeconds()
   const sample = preview(now - 86400, now, 'temperature')
   const data: Schema['Overview'] = {
-    sensors: sample.sensors,
+    sensors: sample.sensors.map((s) => ({ ...s, gateway: 1 })),
     ai: false,
     enabled: false,
     stale: 600,
     inactive_days: 7,
     hide_inactive: true,
-    gateways: [],
+    gateways: [{ id: 1, name: 'Home' }],
     csrf: '',
     now,
   }

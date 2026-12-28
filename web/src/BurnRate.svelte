@@ -80,7 +80,8 @@
     {/if}
     {#if burn?.priceNowC != null}
       <span>
-        {energy.spotOnly ? 'Spot price' : 'Price'} <b>{formatCents(burn.priceNowC)}</b>
+        {energy.priceSource === 'fixed' ? 'Fixed price' : energy.spotOnly ? 'Spot price' : 'Price'}
+        <b>{formatCents(burn.priceNowC)}</b>
       </span>
     {/if}
     {#if occupancy}<span>{occupancy}</span>{/if}

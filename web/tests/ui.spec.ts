@@ -170,6 +170,7 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   const interval = page.getByLabel(/^Every \(seconds\)/)
   await expect(page.getByText('Save changes')).toHaveCount(0)
   await page.getByLabel('Name AA').fill('Office')
+  await tab('Data')
   await expect(interval).toHaveValue('0')
   await interval.fill('60')
   await tab('Gateways')
@@ -202,15 +203,17 @@ test('dashboard lifecycle against embedded server', async ({ page, request, cont
   await page.screenshot({ path: info.outputPath('admin.png'), fullPage: true })
   await page.reload()
   await expect(page.getByLabel('Name AA')).toHaveValue('Office')
-  for (const name of ['Gateways', 'AI', 'Energy', 'Data', 'Sensors']) {
+  for (const name of ['Energy', 'Gateways', 'AI', 'Data', 'Sensors']) {
     await tab(name)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   }
+  await tab('Data')
   await expect(interval).toHaveValue('60')
   await interval.fill('0')
   await tab('Gateways')
   await expect(gateways).toHaveCount(2)
   await expect(page.getByLabel('Name gateway GW2')).toHaveValue('Cabin')
+  page.once('dialog', (dialog) => dialog.accept())
   await page.getByLabel('Remove gateway GW2').click()
   await page.getByText('Save changes').click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
@@ -373,6 +376,7 @@ test('change-based recording keeps the live value and saves threshold crossings'
   await page.getByLabel('Password').fill('test ä☀')
   await page.getByRole('button', { name: 'Sign in' }).click()
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click()
+  await tab('Data')
   const recording = page.getByRole('region', { name: 'Recording', exact: true })
   const mode = recording.getByLabel('Save a reading')
   await mode.selectOption({ label: 'On change' })
@@ -399,6 +403,7 @@ test('change-based recording keeps the live value and saves threshold crossings'
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 320, height: 844 })
   await page.reload()
+  await tab('Data')
   await expect(maximum).toHaveValue('120')
   for (const [label, , value] of thresholds) await expect(recording.getByLabel(label)).toHaveValue(value)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
@@ -424,8 +429,10 @@ test('change-based recording keeps the live value and saves threshold crossings'
     expect(result.status()).toBe(200)
     expect((await result.json()).data.ChangeTest.temperature).toBe(temperature)
   }
+  await tab('Sensors')
   await page.getByLabel('Edit ChangeTest').click()
   await expect(page.locator('.sensor-item[data-mac="ChangeTest"]')).toContainText('3 readings')
+  await tab('Data')
   await maximum.fill('')
   await mode.selectOption({ label: 'Fixed interval' })
   await expect(recording.getByLabel(/^Every/)).toHaveValue('0')
@@ -433,7 +440,10 @@ test('change-based recording keeps the live value and saves threshold crossings'
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 })
 
-test('gateways get tabs on Overview and drop-downs in Settings', async ({ page, request }, info) => {
+test('gateways get a strict single-site switcher across Overview and Settings', async ({
+  page,
+  request,
+}, info) => {
   const now = Math.floor(Date.now() / 1000)
   async function send(gw_mac: string, ages: Record<string, number>) {
     const tags = Object.fromEntries(
@@ -465,6 +475,8 @@ test('gateways get tabs on Overview and drop-downs in Settings', async ({ page, 
   await send('GW', { Hall: 10, Attic: 10, Old: 10 * 86400 })
   await page.goto('/')
   const cards = page.locator('.card')
+  const siteSwitcher = page.getByRole('tablist', { name: 'Gateways' })
+  const siteTab = (name: string | RegExp) => siteSwitcher.getByRole('tab', { name })
   const tab = (name: string) => page.getByRole('tab', { name, exact: true })
   const open = (name: string) => page.getByRole('link', { name }).click()
   const save = async () => {
@@ -472,12 +484,13 @@ test('gateways get tabs on Overview and drop-downs in Settings', async ({ page, 
     await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   }
   await expect(cards).toHaveCount(2)
-  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect(siteSwitcher).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
   await open('Settings')
   await expect(page.locator('.sensor-item')).toHaveCount(3)
   await expect(page.locator('details.gateway')).toHaveCount(0)
-  // The one toggle that shows or hides inactive sensors.
+  // The one toggle that shows or hides inactive sensors lives under global Data settings.
+  await tab('Data').click()
   await page.getByLabel('Hide inactive sensors').uncheck()
   await tab('Gateways').click()
   await page.getByLabel('Name gateway GW').fill('Home')
@@ -486,42 +499,51 @@ test('gateways get tabs on Overview and drop-downs in Settings', async ({ page, 
   await save()
   await open('Overview')
   await expect(cards).toHaveCount(3)
-  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect(siteSwitcher).toHaveCount(0)
 
-  // The second gateway appears with its first sensor.
+  // The second gateway appears with its first sensor; no mixed "All" tab exists.
   await send('zz', { Sauna: 5, Hall: 5 })
-  await expect(page.getByRole('tab')).toHaveText(['All', 'Home', 'Gateway 2'])
-  await expect(cards).toHaveCount(4)
-  await tab('Gateway 2').click()
+  await expect(siteSwitcher.getByRole('tab')).toHaveText(['Home', /^Gateway \d+$/])
+  await expect(cards).toHaveCount(3)
+  await siteTab(/^Gateway \d+$/).click()
   await expect(cards).toHaveCount(1)
   await expect(cards).toContainText('Sauna')
   await expect(page.locator('.legend')).toHaveText('Sauna')
   await page.keyboard.press('ArrowLeft')
-  await expect(tab('Home')).toBeFocused()
+  await expect(siteTab('Home')).toBeFocused()
   await expect(cards).toHaveCount(3)
   await page.setViewportSize({ width: 320, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await page.screenshot({ path: info.outputPath('gateways.png'), fullPage: true })
 
+  // Settings Sensors tab follows the top-level switcher with flat per-gateway sensor lists.
   await open('Settings')
-  const sections = page.locator('details.gateway')
-  await expect(sections.locator('summary')).toHaveText([/Home\s*3/, /Gateway 2\s*1/])
-  await sections.first().locator('summary').click()
-  await expect(page.getByLabel('Name Hall')).toBeHidden()
-  await expect(page.getByLabel('Name Sauna')).toBeVisible()
-  await sections.first().locator('summary').click()
-  // Sensors move within their own gateway.
-  await page.getByLabel('Edit Sauna').click()
-  await expect(page.getByLabel('Move Sauna up')).toHaveCount(0)
+  await expect(siteSwitcher).toBeVisible()
+  await expect(page.locator('details.gateway')).toHaveCount(0)
+  await expect(page.locator('.sensor-item')).toHaveCount(3)
+  await expect(page.getByLabel('Name Hall')).toBeVisible()
+  await expect(page.getByLabel('Name Sauna')).toHaveCount(0)
+  // Reorder within Home and save before switching sites.
   await page.getByLabel('Edit Attic').click()
   await page.getByLabel('Move Attic down').click()
-  await expect(sections.first().locator('.sensor-item').nth(1)).toHaveAttribute('data-mac', 'Attic')
+  await expect(page.locator('.sensor-item').nth(1)).toHaveAttribute('data-mac', 'Attic')
+  await save()
+  await siteTab(/^Gateway \d+$/).click()
+  await expect(page.locator('.sensor-item')).toHaveCount(1)
+  await expect(page.getByLabel('Name Sauna')).toBeVisible()
+  await page.getByLabel('Edit Sauna').click()
+  await expect(page.getByLabel('Move Sauna up')).toHaveCount(0)
+  // Top-level switcher hides on global Settings tabs (Gateways, AI, Data).
+  for (const globalTab of ['Gateways', 'AI', 'Data']) {
+    await tab(globalTab).click()
+    await expect(siteSwitcher).toHaveCount(0)
+  }
   await tab('Gateways').click()
-  await expect(page.getByLabel('Name gateway ZZ')).toHaveAttribute('placeholder', 'Gateway 2')
+  await expect(page.getByLabel('Name gateway ZZ')).toHaveAttribute('placeholder', /^Gateway \d+$/)
   await page.getByLabel('Name gateway ZZ').fill('Cabin ' + 'by the lake '.repeat(6).trim())
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await save()
   await open('Overview')
-  await expect(page.getByRole('tab')).toHaveText(['All', 'Home', /^Cabin by the lake/])
+  await expect(siteSwitcher.getByRole('tab')).toHaveText(['Home', /^Cabin by the lake/])
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })

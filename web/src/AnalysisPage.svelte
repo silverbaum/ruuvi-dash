@@ -1,6 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2025 Topias Silfverhuth
      SPDX-License-Identifier: MIT -->
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte'
   import { Sparkles, Trash2, Search, AlertTriangle } from '@lucide/svelte'
   import {
     api,
@@ -36,21 +37,54 @@
     sensors,
     now,
     demo,
+    siteKey,
+    gatewayId = null,
     draft = $bindable<AnalyzeDraft | null>(null),
     activeReport = $bindable<Schema['Insight'] | undefined>(undefined),
     activeReportExpired = $bindable(false),
+    reportVersion = $bindable(0),
+    running = $bindable(false),
+    runError = $bindable(''),
     onViewExplore,
   }: {
     overview: Schema['Overview']
     sensors: Sensor[]
     now: number
     demo: boolean
+    siteKey: symbol
+    gatewayId?: number | null
     draft?: AnalyzeDraft | null
     activeReport?: Schema['Insight']
     activeReportExpired?: boolean
+    reportVersion?: number
+    running?: boolean
+    runError?: string
     onViewExplore: (target: ExploreDeepLink) => void
     onGoSettings?: () => void
   } = $props()
+
+  const requests: Record<string, AbortController> = {}
+  let destroyed = false
+
+  function cancel(kind: string) {
+    requests[kind]?.abort()
+  }
+
+  function cancelAll() {
+    Object.keys(requests).forEach(cancel)
+  }
+
+  function track(kind: string) {
+    cancel(kind)
+    const request = (requests[kind] = new AbortController())
+    if (destroyed) request.abort()
+    return request.signal
+  }
+
+  onDestroy(() => {
+    destroyed = true
+    cancelAll()
+  })
 
   const timezone = browserTimezone()
   let tab = $state<'report' | 'charts' | 'history' | 'compare'>('report')
@@ -72,8 +106,6 @@
   let preview = $state<Schema['AnalysisPreview'] | null>(null)
   let previewLoading = $state(false)
   let previewError = $state('')
-  let running = $state(false)
-  let runError = $state('')
 
   // Local charts state
   let chartType = $state<VizType>('baseline_band')
@@ -125,6 +157,7 @@
       save: autoSave,
       requestId: currentRequestId,
     }
+    if (gatewayId != null) body.gateway = gatewayId
     if (selectedSensors.length > 0) body.sensors = selectedSensors
     if (windowKey === 'custom') {
       body.start = resolvedBounds.start
@@ -139,6 +172,14 @@
     return body
   }
 
+  function scopeEdited() {
+    cancel('preview')
+    previewLoading = false
+    preview = null
+    previewError = ''
+    currentRequestId = generateRequestId()
+  }
+
   function toggleSensor(mac: string) {
     if (selectedSensors.length === 0) {
       selectedSensors = sensors.map((s) => s.mac).filter((m) => m !== mac)
@@ -150,7 +191,7 @@
       selectedSensors = [...selectedSensors, mac]
       if (selectedSensors.length === sensors.length) selectedSensors = []
     }
-    preview = null
+    scopeEdited()
   }
 
   function toggleMetric(m: string) {
@@ -159,43 +200,55 @@
     } else {
       selectedMetrics = [...selectedMetrics, m]
     }
-    preview = null
+    scopeEdited()
   }
 
   async function loadPreview() {
     if (demo) return
+    const signal = track('preview')
     previewLoading = true
     previewError = ''
     try {
-      preview = await api<Schema['AnalysisPreview']>(
+      const result = await api<Schema['AnalysisPreview']>(
         '/api/analyze/preview',
         buildScopePayload(),
         overview.csrf,
+        signal,
       )
-      autoSave = preview.willSave
+      if (signal.aborted) return
+      preview = result
+      autoSave = result.willSave
     } catch (e) {
+      if (signal.aborted) return
       preview = null
       previewError = (e as Error).message
     } finally {
-      previewLoading = false
+      if (!signal.aborted) previewLoading = false
     }
   }
 
+  // The run outlives this page. Its state belongs to App, so returning shows it in progress.
   async function submitAnalysis(e: SubmitEvent) {
     e.preventDefault()
     if (running || demo) return
+    cancel('open')
+    const site = siteKey
+    const version = reportVersion
     running = true
     runError = ''
     try {
       const result = await api<Schema['Insight']>('/analyze', buildScopePayload(), overview.csrf)
-      activeReport = result
-      activeReportExpired = false
+      if (siteKey !== site) return
+      if (reportVersion === version) {
+        activeReport = result
+        activeReportExpired = false
+      }
       currentRequestId = generateRequestId()
-      if (result.saved) void loadHistory()
+      if (result.saved && !destroyed) void loadHistory()
     } catch (e) {
-      runError = (e as Error).message
+      if (siteKey === site) runError = (e as Error).message
     } finally {
-      running = false
+      if (siteKey === site) running = false
     }
   }
 
@@ -226,48 +279,66 @@
   const pageLimit = 12
 
   async function loadHistory() {
+    const signal = track('history')
     historyLoading = true
     historyError = ''
     try {
       const qs = new URLSearchParams({ limit: String(pageLimit), offset: String(pageOffset) })
+      if (gatewayId != null) qs.set('gateway', String(gatewayId))
       if (searchQ.trim()) qs.set('q', searchQ.trim())
       if (filterObjective) qs.set('objective', filterObjective)
       if (filterImportance) qs.set('importance', filterImportance)
       if (filterSensor) qs.set('sensor', filterSensor)
-      historyList = await api<Schema['SavedReportList']>('/api/analysis/reports?' + qs)
+      const list = await api<Schema['SavedReportList']>(
+        '/api/analysis/reports?' + qs,
+        undefined,
+        '',
+        signal,
+      )
+      if (!signal.aborted) historyList = list
     } catch (e) {
-      historyError = (e as Error).message
+      if (!signal.aborted) historyError = (e as Error).message
     } finally {
-      historyLoading = false
+      if (!signal.aborted) historyLoading = false
     }
   }
 
   async function openSavedReport(id: string) {
+    const signal = track('open')
     historyError = ''
     try {
-      const detail = await api<Schema['SavedReportDetail']>('/api/analysis/reports/' + id)
+      const detail = await api<Schema['SavedReportDetail']>(
+        '/api/analysis/reports/' + id,
+        undefined,
+        '',
+        signal,
+      )
+      if (signal.aborted) return
+      reportVersion++
       activeReport = detail
       activeReportExpired = detail.dataExpired
       tab = 'report'
     } catch (e) {
-      historyError = (e as Error).message
+      if (!signal.aborted) historyError = (e as Error).message
     }
   }
 
   async function deleteSavedReport(id: string) {
     if (!window.confirm('Delete this saved report permanently?')) return
+    const site = siteKey
     try {
       const res = await dashboardFetch('/api/analysis/reports/' + id, {
         method: 'DELETE',
         headers: { 'X-CSRF-Token': overview.csrf },
       })
+      if (siteKey !== site) return
       if (!res.ok) throw new Error('Unable to delete report')
       if (activeReport?.id === id) activeReport = undefined
       if (compareA === id) compareA = ''
       if (compareB === id) compareB = ''
       await loadHistory()
     } catch (e) {
-      historyError = (e as Error).message
+      if (siteKey === site) historyError = (e as Error).message
     }
   }
 
@@ -288,19 +359,29 @@
   )
 
   async function runLocalCompare() {
+    const signal = track('compare')
+    cancel('aiDiff')
+    comparison = null
+    compareLoading = false
+    compareError = ''
+    aiDiffLoading = false
+    aiDiffResult = null
     if (!compareA || !compareB || compareA === compareB) return
     compareLoading = true
-    compareError = ''
-    aiDiffResult = null
     try {
-      comparison = await api<Schema['ReportComparison']>(
+      const result = await api<Schema['ReportComparison']>(
         '/api/analysis/compare?' + new URLSearchParams({ a: compareA, b: compareB }),
+        undefined,
+        '',
+        signal,
       )
+      if (!signal.aborted) comparison = result
     } catch (e) {
+      if (signal.aborted) return
       comparison = null
       compareError = (e as Error).message
     } finally {
-      compareLoading = false
+      if (!signal.aborted) compareLoading = false
     }
   }
 
@@ -312,24 +393,58 @@
     if (!window.confirm('Send both reports to OpenAI? This is billable.')) {
       return
     }
+    // Billable once sent, so a stale result is ignored without aborting the request.
+    const signal = track('aiDiff')
     aiDiffLoading = true
     compareError = ''
     try {
-      aiDiffResult = await api(
+      const result = await api<NonNullable<typeof aiDiffResult>>(
         '/api/analysis/compare/analyze',
         { a: compareA, b: compareB },
         overview.csrf,
       )
+      if (!signal.aborted) aiDiffResult = result
     } catch (e) {
-      compareError = (e as Error).message
+      if (!signal.aborted) compareError = (e as Error).message
     } finally {
-      aiDiffLoading = false
+      if (!signal.aborted) aiDiffLoading = false
     }
   }
 
+  let lastScope: symbol | undefined
   $effect(() => {
-    if ((tab === 'history' || tab === 'compare') && !historyList) {
-      void loadHistory()
+    const scope = siteKey
+    if (lastScope !== undefined && scope !== lastScope) {
+      cancelAll()
+      previewLoading = false
+      historyLoading = false
+      compareLoading = false
+      aiDiffLoading = false
+      activeReport = undefined
+      activeReportExpired = false
+      selectedSensors = []
+      chartSensors = []
+      preview = null
+      previewError = ''
+      historyList = null
+      historyError = ''
+      question = ''
+      searchQ = ''
+      filterSensor = ''
+      pageOffset = 0
+      compareA = ''
+      compareB = ''
+      comparison = null
+      compareError = ''
+      aiDiffResult = null
+      currentRequestId = generateRequestId()
+    }
+    lastScope = scope
+  })
+
+  $effect(() => {
+    if ((tab === 'history' || tab === 'compare') && !historyList && !historyLoading && !historyError) {
+      void untrack(loadHistory)
     }
   })
 
@@ -363,7 +478,8 @@
       aria-selected={tab === 'history'}
       onclick={() => {
         tab = 'history'
-        void loadHistory()
+        historyList = null
+        historyError = ''
       }}
     >
       History
@@ -373,7 +489,7 @@
       aria-selected={tab === 'compare'}
       onclick={() => {
         tab = 'compare'
-        if (!historyList) void loadHistory()
+        historyError = ''
       }}
     >
       Compare
@@ -399,7 +515,7 @@
               onclick={() => {
                 windowKey = opt.key
                 compareMode = 'preset'
-                preview = null
+                scopeEdited()
               }}
             >
               {shortWindow[opt.key]}
@@ -412,7 +528,7 @@
             onclick={() => {
               windowKey = 'custom'
               if (compareMode === 'preset') compareMode = 'previous'
-              preview = null
+              scopeEdited()
             }}
           >
             Custom
@@ -421,14 +537,10 @@
         {#if windowKey === 'custom'}
           <div class="stack-tight">
             <label>
-              From<input
-                type="datetime-local"
-                bind:value={customStart}
-                oninput={() => (preview = null)}
-              />
+              From<input type="datetime-local" bind:value={customStart} oninput={scopeEdited} />
             </label>
             <label>
-              To<input type="datetime-local" bind:value={customEnd} oninput={() => (preview = null)} />
+              To<input type="datetime-local" bind:value={customEnd} oninput={scopeEdited} />
             </label>
           </div>
         {/if}
@@ -437,7 +549,7 @@
       <div class="rail-group">
         <label>
           Compare with
-          <select bind:value={compareMode} onchange={() => (preview = null)}>
+          <select bind:value={compareMode} onchange={scopeEdited}>
             {#if windowKey !== 'custom'}
               <option value="preset">
                 {windowOptions.find((w) => w.key === windowKey)?.baseline.replace(/^t/, 'T')}
@@ -450,8 +562,10 @@
         </label>
         {#if compareMode === 'custom'}
           <div class="stack-tight">
-            <label>From<input type="datetime-local" bind:value={compareFrom} /></label>
-            <label>To<input type="datetime-local" bind:value={compareTo} /></label>
+            <label>
+              From<input type="datetime-local" bind:value={compareFrom} oninput={scopeEdited} />
+            </label>
+            <label>To<input type="datetime-local" bind:value={compareTo} oninput={scopeEdited} /></label>
           </div>
         {/if}
       </div>
@@ -465,7 +579,7 @@
               class="link small-link"
               onclick={() => {
                 selectedSensors = []
-                preview = null
+                scopeEdited()
               }}
             >
               All
@@ -506,7 +620,7 @@
       <div class="rail-group">
         <label>
           Focus
-          <select aria-label="Analysis focus" bind:value={objective} onchange={() => (preview = null)}>
+          <select aria-label="Analysis focus" bind:value={objective} onchange={scopeEdited}>
             {#each analysisObjectives as obj}
               <option value={obj.id}>{obj.label}</option>
             {/each}
@@ -520,7 +634,7 @@
             required={objective === 'custom'}
             placeholder="Which room loses heat fastest overnight?"
             bind:value={question}
-            oninput={() => (preview = null)}></textarea>
+            oninput={scopeEdited}></textarea>
         </label>
       </div>
 
@@ -530,15 +644,26 @@
       </label>
 
       <div class="rail-actions">
-        <button type="button" class="secondary" disabled={previewLoading || demo} onclick={loadPreview}>
+        <button
+          type="button"
+          class="secondary"
+          disabled={previewLoading || demo || !sensors.length}
+          onclick={loadPreview}
+        >
           {previewLoading ? 'Loading…' : 'Preview'}
         </button>
-        <button type="submit" class="primary" disabled={running || demo || !overview.ai}>
+        <button
+          type="submit"
+          class="primary"
+          disabled={running || demo || !overview.ai || !sensors.length}
+        >
           <Sparkles size={15} />{running ? 'Analyzing…' : 'Analyze'}
         </button>
       </div>
 
-      {#if !overview.ai}
+      {#if !sensors.length}
+        <p class="rail-hint">No visible sensors. Saved reports are available in History.</p>
+      {:else if !overview.ai}
         <p class="rail-hint">Set <code>OPENAI_API_KEY</code> on the server to analyze.</p>
       {:else}
         <p class="rail-hint">Analyze sends summaries to OpenAI (billable).</p>
@@ -551,14 +676,17 @@
     <div class="stage">
       {#if activeReport}
         <div class="stage-sheet">
-          <AnalysisReport
-            insight={activeReport}
-            csrf={overview.csrf}
-            dataExpired={activeReportExpired}
-            returnTo="analysis"
-            {onViewExplore}
-            onRunAgain={runAgainFrom}
-          />
+          {#key activeReport}
+            <AnalysisReport
+              insight={activeReport}
+              csrf={overview.csrf}
+              {gatewayId}
+              dataExpired={activeReportExpired}
+              returnTo="analysis"
+              {onViewExplore}
+              onRunAgain={runAgainFrom}
+            />
+          {/key}
         </div>
       {:else if preview}
         <section class="stage-sheet brief" aria-label="Scope preview">
@@ -674,6 +802,7 @@
           ? Math.floor(Date.parse(compareTo) / 1000)
           : null}
         {timezone}
+        {gatewayId}
         onOpenExplore={(opts) =>
           onViewExplore({
             title: vizCatalog.find((v) => v.type === chartType)?.label ?? 'Chart',
