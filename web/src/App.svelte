@@ -240,8 +240,7 @@
       if (resetting || controller.signal.aborted || seq !== energySeq) return
       energy = ov.csrf || en.publicVisible ? en : null
     } catch {
-      if (resetting || controller.signal.aborted || seq !== energySeq) return
-      energy = null
+      // Keep the last snapshot. Switching gateways or signing out clears it separately.
     }
   }
   let queue = Promise.resolve()

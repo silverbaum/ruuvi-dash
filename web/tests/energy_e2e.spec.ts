@@ -336,6 +336,29 @@ test('energy burn rate, timing strip, SSE price refresh, tariff edit, meter impo
     })
     await page.reload()
     await expect(burn.locator('.feed-alert')).toContainText('Spot price feed')
+
+    // 9. A failed refresh keeps the last figures instead of removing the panel.
+    await page.unroute('**/api/energy*')
+    await page.route('**/api/energy*', (route) =>
+      route.fulfill({ status: 503, json: { message: 'down' } }),
+    )
+    const failed = page.waitForResponse((r) => r.url().includes('/api/energy') && r.status() === 503)
+    const reading = await fetch(appURL + '/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: {
+          gw_mac: 'GW-ENERGY',
+          tags: {
+            NEW: { id: 'NEW', temperature: 5, humidity: 50, pressure: 101300, timestamp: nowSec },
+          },
+        },
+      }),
+    })
+    expect(reading.status).toBe(200)
+    await failed
+    await page.waitForTimeout(300)
+    await expect(burn).toBeVisible()
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     proc.kill('SIGTERM')
